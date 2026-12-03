@@ -1,0 +1,730 @@
+import { h, chip, field, select, dialog, confirmDialog, toast, emptyState, fmtDate, fmtAgo } from '../ui.js';
+import {
+  get, put, listAssets, assetsMap, saveProject, deleteProject, getTimeline, saveTimeline, listBlueprints,
+  blueprintSuggestions, recordFeedback, createBlueprint, saveTimelineVersion, listTimelineVersions, projectStage, byIndex,
+} from '../store.js';
+import { uid, frameUrl } from '../db.js';
+import { runJob } from '../jobs.js';
+import {
+  formatTimecode, parseTime, framesToSeconds, secondsToFrames, convertFrames, rateLabel, rateKey, parseRateKey, sameRate,
+} from '../time.js';
+import {
+  TRACKS, trackInfo, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack,
+} from '../timeline.js';
+import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
+import { TimelinePlayer } from '../preview.js';
+import { ASPECTS, RATE_OPTIONS } from './projects.js';
+import { state } from '../state.js';
+
+const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
+const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
+const STATUS_KIND = { pending: 'waiting', approved: 'done', modified: 'working', rejected: 'error' };
+
+// A timecode text input that commits whole frames.
+function timeInput(frames, rate, onCommit, attrs = {}) {
+  const input = h('input', { type: 'text', inputmode: 'decimal', class: 'mono tc-input', value: frames === null || frames === undefined ? '' : formatTimecode(frames, rate), spellcheck: 'false', ...attrs });
+  input.addEventListener('change', () => {
+    const f = parseTime(input.value, rate);
+    if (f === null || f < 0) {
+      input.setAttribute('aria-invalid', 'true');
+      toast('Use HH:MM:SS:FF, M:SS.ss, or seconds.', 'error');
+      return;
+    }
+    input.removeAttribute('aria-invalid');
+    input.value = formatTimecode(f, rate);
+    onCommit(f);
+  });
+  return input;
+}
+
+function assetOptions(assets, track) {
+  const list = assets.filter((a) => a.blobId && (track === 'audio' ? true : a.kind === 'video'));
+  const order = track === 'main' ? ['source', 'broll', 'reference', 'music'] : track === 'broll' ? ['broll', 'source', 'reference', 'music'] : ['music', 'source', 'broll', 'reference'];
+  list.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
+  return [['', track === 'main' ? 'Choose footage' : 'No footage yet'], ...list.map((a) => [a.id, `${a.title}${a.role === 'reference' ? ' (reference, analysis only)' : ''}`])];
+}
+
+export async function renderProject(view, { rerender }) {
+  const project = state.projectId ? await get('projects', state.projectId) : null;
+  if (!project) {
+    view.append(emptyState('No project open', 'Open a project from the Projects screen.', h('a', { class: 'btn btn-primary', href: '#projects' }, 'Go to projects')));
+    return;
+  }
+  let tab = TABS.some(([id]) => id === state.projectTab) ? state.projectTab : 'overview';
+  const stageEl = h('span', null, (await projectStage(project)).label);
+  const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Project sections' });
+  const body = h('div', { class: 'tab-body', role: 'tabpanel' });
+  let disposeTab = null;
+
+  view.append(
+    h('header', { class: 'page-head' },
+      h('div', null,
+        h('p', { class: 'eyebrow' }, h('a', { href: '#projects' }, 'Projects'), ' / ', stageEl),
+        h('h1', null, project.title),
+        h('p', { class: 'muted small mono' }, `${project.aspect} · ${project.width}×${project.height} · ${rateLabel(project.rate)}`))),
+    tabBar,
+    body,
+  );
+
+  async function show(id) {
+    tab = id;
+    state.projectTab = id;
+    for (const b of tabBar.children) {
+      const on = b.dataset.tab === id;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    }
+    if (disposeTab) disposeTab();
+    disposeTab = null;
+    body.replaceChildren();
+    projectStage(project).then((st) => (stageEl.textContent = st.label));
+    const fn = { overview: overviewTab, blueprint: blueprintTab, timeline: timelineTab, qa: qaTab }[id];
+    disposeTab = (await fn(body, project, { show, rerender })) || null;
+  }
+  for (const [id, label] of TABS) {
+    tabBar.append(h('button', { role: 'tab', class: 'tab', dataset: { tab: id }, onclick: () => show(id), onkeydown: (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const i = TABS.findIndex(([t]) => t === tab);
+      const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+      show(next).then(() => tabBar.querySelector(`[data-tab="${next}"]`).focus());
+    } }, label));
+  }
+  await show(tab);
+  return () => disposeTab && disposeTab();
+}
+
+// ---- Overview -------------------------------------------------------------------------
+
+async function overviewTab(body, project, { rerender }) {
+  const assets = await listAssets();
+  const videos = assets.filter((a) => a.kind === 'video');
+  const title = h('input', { type: 'text', value: project.title, id: 'ov-title' });
+  const notes = h('textarea', { rows: 3, id: 'ov-notes' }, project.notes || '');
+  const aspect = select(ASPECTS, project.aspect, { id: 'ov-aspect' });
+  const rate = select(RATE_OPTIONS.some(([k]) => k === rateKey(project.rate)) ? RATE_OPTIONS : [[rateKey(project.rate), rateLabel(project.rate)], ...RATE_OPTIONS], rateKey(project.rate), { id: 'ov-rate' });
+  const source = select([['', 'None'], ...videos.map((a) => [a.id, a.title])], project.sourceAssetId || '', { id: 'ov-source' });
+  const reference = select([['', 'None'], ...videos.map((a) => [a.id, a.title])], project.referenceAssetId || '', { id: 'ov-ref' });
+  const tl = await getTimeline(project.id);
+  const versions = await listTimelineVersions(project.id);
+  const bps = await listBlueprints(project.id);
+  const renders = await byIndex('renders', 'projectId', project.id);
+
+  body.append(
+    h('div', { class: 'stats' },
+      h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, 'Timeline length'), h('span', { class: 'stat-value mono' }, formatTimecode(timelineDuration(tl), project.rate))),
+      h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, 'Clips'), h('span', { class: 'stat-value' }, String(tl.tracks.reduce((s, t) => s + t.clips.length, 0)))),
+      h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, 'Saved versions'), h('span', { class: 'stat-value' }, String(versions.length))),
+      h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, 'Blueprints'), h('span', { class: 'stat-value' }, String(bps.length))),
+      h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, 'Render reports'), h('span', { class: 'stat-value' }, String(renders.length)))),
+    h('section', { class: 'panel' },
+      h('div', { class: 'form' },
+        field('Title', title),
+        field('Notes', notes),
+        h('div', { class: 'row-2' }, field('Format', aspect), field('Frame rate', rate, 'Changing it converts every timeline position to the new rate.')),
+        h('div', { class: 'row-2' }, field('Original recording', source), field('Reference', reference, 'Used for measurement only.'))),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-primary', onclick: save }, 'Save changes'),
+        h('button', { class: 'btn', onclick: async () => {
+          project.archived = !project.archived;
+          await saveProject(project);
+          toast(project.archived ? 'Archived' : 'Restored from archive');
+          rerender();
+        } }, project.archived ? 'Unarchive' : 'Archive'),
+        h('button', { class: 'btn btn-danger-ghost', onclick: async () => {
+          if (!(await confirmDialog(`Delete “${project.title}”, its blueprints, timeline, versions and render reports? Your footage stays in the library, and your approve/reject history is kept for Editing DNA.`, { confirm: 'Delete project' }))) return;
+          await deleteProject(project);
+          state.projectId = null;
+          toast('Project deleted');
+          state.go('projects');
+        } }, 'Delete project'))),
+  );
+
+  async function save() {
+    const newRate = parseRateKey(rate.value);
+    if (!sameRate(newRate, project.rate)) {
+      const ok = await confirmDialog(`Convert the timeline from ${rateLabel(project.rate)} to ${rateLabel(newRate)}? Positions are converted exactly and rounded once. Source in/out points don't change.`, { confirm: 'Convert', kind: 'primary', title: 'Change frame rate' });
+      if (!ok) return;
+      const cur = await getTimeline(project.id);
+      await saveTimeline(convertTimelineRate(cur, project.rate, newRate));
+      for (const bp of await listBlueprints(project.id)) {
+        if (bp.status === 'superseded') continue;
+        for (const s of await blueprintSuggestions(bp.id)) {
+          const start = convertFrames(s.start || 0, project.rate, newRate);
+          const end = convertFrames((s.start || 0) + (s.duration || 0), project.rate, newRate);
+          await put('suggestions', { ...s, start, duration: Math.max(s.duration ? 1 : 0, end - start) });
+        }
+      }
+      project.rate = newRate;
+    }
+    Object.assign(project, { title: title.value.trim() || project.title, notes: notes.value, aspect: aspect.value, sourceAssetId: source.value || null, referenceAssetId: reference.value || null });
+    await saveProject(project);
+    toast('Saved');
+    rerender();
+  }
+}
+
+// ---- Blueprint ------------------------------------------------------------------------
+
+async function blueprintTab(body, project, { show }) {
+  const bps = await listBlueprints(project.id);
+  const assets = await listAssets();
+  const amap = new Map(assets.map((a) => [a.id, a]));
+  if (!bps.length) {
+    const src = project.sourceAssetId ? amap.get(project.sourceAssetId) : null;
+    body.append(emptyState('No blueprint yet',
+      'A blueprint is a list of suggested shots, B-roll, captions and audio that you approve or reject one by one. Make one in the Reference Lab, or quickly from your Editing DNA.',
+      h('div', { class: 'actions center' },
+        h('a', { class: 'btn btn-primary', href: '#reference' }, 'Open Reference Lab'),
+        h('button', { class: 'btn', disabled: !src, title: src ? '' : 'Set an original recording in Overview first', onclick: async () => {
+          try {
+            await runJob({ station: 'director', type: 'blueprint', label: `Blueprint for ${project.title}`, projectId: project.id }, async () => {
+              const bp = await createBlueprint(project, { source: src, direction: 'dna', brief: project.notes || '' });
+              return { summary: `Blueprint v${bp.version} ready for review` };
+            });
+            show('blueprint');
+          } catch (e) {
+            toast(e.message, 'error', 6000);
+          }
+        } }, src ? `Quick blueprint from “${src.title}”` : 'Quick blueprint (needs a recording)'))));
+    return;
+  }
+  let current = bps.find((b) => b.status !== 'superseded') || bps[0];
+  const versionSel = select(bps.map((b) => [b.id, `Version ${b.version}${b.status === 'superseded' ? ' (older)' : ''} · ${fmtDate(b.createdAt)}`]), current.id, { id: 'bp-version', 'aria-label': 'Blueprint version' });
+  const filterSel = select([['all', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['modified', 'Modified'], ['rejected', 'Rejected']], 'all', { id: 'bp-filter', 'aria-label': 'Filter suggestions' });
+  const head = h('div');
+  const list = h('ol', { class: 'suggestions' });
+  const foot = h('div', { class: 'sticky-actions' });
+  body.append(h('div', { class: 'toolbar' }, versionSel, filterSel), head, list, foot);
+  let suggestions = [];
+  let srcAnalysis = null;
+
+  versionSel.addEventListener('change', async () => {
+    current = bps.find((b) => b.id === versionSel.value);
+    await load();
+  });
+  filterSel.addEventListener('change', paintList);
+
+  async function load() {
+    suggestions = await blueprintSuggestions(current.id);
+    srcAnalysis = current.sourceAssetId ? await get('analyses', current.sourceAssetId) : null;
+    paintHead();
+    paintList();
+  }
+
+  const readOnly = () => current.status === 'superseded';
+
+  function paintHead() {
+    const counts = { pending: 0, approved: 0, modified: 0, rejected: 0 };
+    for (const s of suggestions) if (s.track) counts[s.status] = (counts[s.status] || 0) + 1;
+    const dir = DIRECTIONS.find((d) => d.id === current.direction);
+    const ref = current.referenceAssetId ? amap.get(current.referenceAssetId) : null;
+    head.replaceChildren(h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' },
+        h('h2', { class: 'panel-title' }, `Blueprint version ${current.version}`),
+        chip(current.status === 'superseded' ? 'Older version' : current.status === 'applied' ? 'Sent to timeline' : 'In review', current.status === 'superseded' ? 'idle' : current.status === 'applied' ? 'done' : 'waiting')),
+      h('p', null, `${dir ? dir.label : 'Editing DNA'}${ref ? ` · reference “${ref.title}”` : ''} · Editing DNA version ${current.dnaVersion}.`),
+      h('p', { class: 'muted small' }, [
+        `About ${current.summary.totalSec.toFixed(1)}s long. Shots aim for ${current.summary.shotSec.toFixed(1)}s, from ${current.summary.shotWhy}.`,
+        current.summary.silenceNote ? ` ${current.summary.silenceNote}.` : '',
+        current.sourceMeasured ? '' : ' The recording wasn’t measured, so pauses and the hook weren’t detected. Measure it in the Reference Lab for a tighter plan.',
+      ].join('')),
+      h('div', { class: 'chips' }, chip(`${counts.pending} pending`, 'waiting'), chip(`${counts.approved} approved`, 'done'), chip(`${counts.modified} modified`, 'working'), chip(`${counts.rejected} rejected`, 'error')),
+      current.brief ? h('details', null, h('summary', null, 'Brief'), h('p', { class: 'prewrap' }, current.brief)) : null));
+    foot.replaceChildren(
+      h('button', { class: 'btn', disabled: readOnly() || !counts.pending, onclick: async () => {
+        for (const s of suggestions.filter((x) => x.status === 'pending' && x.track)) await decide(s, 'approved', false);
+        paintHead();
+        paintList();
+      } }, 'Approve all pending'),
+      h('button', { class: 'btn', disabled: readOnly(), onclick: addSuggestion }, 'Add instruction'),
+      h('button', { class: 'btn btn-primary', disabled: readOnly() || !(counts.approved + counts.modified), onclick: sendToTimeline }, `Send ${counts.approved + counts.modified} approved to timeline`),
+    );
+  }
+
+  async function decide(s, decision, repaint = true) {
+    const before = { ...s };
+    s.status = decision;
+    await put('suggestions', s);
+    await recordFeedback(s, decision, before, { ...s });
+    if (repaint) {
+      paintHead();
+      paintList();
+    }
+  }
+
+  async function edit(s, patch) {
+    const before = { ...s };
+    Object.assign(s, patch);
+    if (s.status !== 'rejected') s.status = 'modified';
+    await put('suggestions', s);
+    await recordFeedback(s, 'modified', before, { ...s });
+    paintHead();
+    const node = list.querySelector(`[data-id="${s.id}"]`);
+    if (node) node.replaceWith(await card(s));
+  }
+
+  async function evidenceThumbs(s) {
+    if (!srcAnalysis?.evidence?.length || s.assetId !== current.sourceAssetId || s.srcIn === null) return null;
+    const src = amap.get(s.assetId);
+    const t = framesToSeconds(s.srcIn, src.rate);
+    const near = [...srcAnalysis.evidence].sort((a, b) => Math.abs(a.sec - t) - Math.abs(b.sec - t))[0];
+    const url = near && (await frameUrl(near.frameId));
+    return url ? h('img', { class: 'sugg-thumb', src: url, alt: `Frame near ${near.sec.toFixed(1)}s` }) : null;
+  }
+
+  async function card(s) {
+    const ro = readOnly();
+    const info = s.track ? trackInfo(s.track) : null;
+    const a = s.assetId ? amap.get(s.assetId) : null;
+    const rows = [];
+    if (s.track) {
+      const trackSel = select(TRACKS.map((t) => [t.id, t.name]), s.track, { disabled: ro, 'aria-label': 'Track' });
+      trackSel.addEventListener('change', () => edit(s, { track: trackSel.value }));
+      rows.push(field('Track', trackSel));
+      if (info.media) {
+        const assetSel = select(assetOptions(assets, s.track), s.assetId || '', { disabled: ro, 'aria-label': 'Footage' });
+        assetSel.addEventListener('change', () => {
+          const na = amap.get(assetSel.value);
+          if (!na) return edit(s, { assetId: null });
+          const len = Math.min(secondsToFrames(framesToSeconds(s.duration, project.rate), na.rate), secondsToFrames(na.durationSec, na.rate, 'floor'));
+          edit(s, { assetId: na.id, srcIn: 0, srcOut: Math.max(1, len), duration: sourceDuration(0, Math.max(1, len), na.rate, project.rate) });
+        });
+        rows.push(field('Footage', assetSel));
+        if (a) {
+          rows.push(h('div', { class: 'row-3' },
+            field('Source in', timeInput(s.srcIn, a.rate, (f) => edit(s, { srcIn: f, duration: sourceDuration(f, Math.max(f + 1, s.srcOut), a.rate, project.rate), srcOut: Math.max(f + 1, s.srcOut) }), { disabled: ro })),
+            field('Source out', timeInput(s.srcOut, a.rate, (f) => edit(s, { srcOut: Math.max(s.srcIn + 1, f), duration: sourceDuration(s.srcIn, Math.max(s.srcIn + 1, f), a.rate, project.rate) }), { disabled: ro })),
+            field('Timeline in', timeInput(s.start, project.rate, (f) => edit(s, { start: f }), { disabled: ro }))));
+        } else {
+          rows.push(field('Timeline in', timeInput(s.start, project.rate, (f) => edit(s, { start: f }), { disabled: ro })));
+        }
+        if (s.track !== 'audio') {
+          const z = h('input', { type: 'checkbox', checked: (s.zoom || 1) > 1, disabled: ro });
+          z.addEventListener('change', () => edit(s, { zoom: z.checked ? 1.12 : 1 }));
+          rows.push(h('label', { class: 'check' }, z, ' Punch in 12%'));
+        } else {
+          const vol = h('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: s.volume ?? 1, disabled: ro, 'aria-label': 'Volume' });
+          vol.addEventListener('change', () => edit(s, { volume: Number(vol.value) }));
+          rows.push(field(`Volume`, vol));
+        }
+      } else {
+        const text = h('textarea', { rows: 2, disabled: ro }, s.text || '');
+        text.addEventListener('change', () => edit(s, { text: text.value }));
+        rows.push(field('Text', text));
+        rows.push(h('div', { class: 'row-2' },
+          field('Timeline in', timeInput(s.start, project.rate, (f) => edit(s, { start: f }), { disabled: ro })),
+          field('Length', timeInput(s.duration, project.rate, (f) => edit(s, { duration: Math.max(1, f) }), { disabled: ro }))));
+      }
+    }
+    const thumb = await evidenceThumbs(s);
+    const node = h('li', { class: `sugg is-${s.status}${s.track ? '' : ' is-note'}`, dataset: { id: s.id } },
+      h('div', { class: 'sugg-head' },
+        h('span', { class: 'sugg-order mono' }, String(s.order + 1).padStart(2, '0')),
+        chip(ACTION_LABEL[s.action] || s.action, s.track || 'note'),
+        h('h3', { class: 'sugg-title' }, s.title),
+        s.track ? chip(s.status, STATUS_KIND[s.status]) : null),
+      h('div', { class: 'sugg-main' },
+        thumb,
+        h('div', { class: 'sugg-text' },
+          s.instruction ? h('p', null, s.instruction) : null,
+          h('p', { class: 'muted small' }, h('strong', null, 'Why: '), s.rationale),
+          s.track ? h('p', { class: 'mono small muted' }, `${formatTimecode(s.start, project.rate)} → ${formatTimecode(s.start + s.duration, project.rate)} · ${s.duration} frames${a ? ` · ${a.title}` : ''}`) : null)),
+      s.track ? h('details', { class: 'sugg-edit' }, h('summary', null, 'Edit'), h('div', { class: 'form' }, rows)) : null,
+      s.track && !ro ? h('div', { class: 'sugg-actions' },
+        h('button', { class: `btn btn-small ${s.status === 'approved' || s.status === 'modified' ? 'btn-on' : ''}`, 'aria-pressed': String(s.status === 'approved' || s.status === 'modified'), onclick: () => decide(s, 'approved') }, 'Approve'),
+        h('button', { class: `btn btn-small ${s.status === 'rejected' ? 'btn-off' : ''}`, 'aria-pressed': String(s.status === 'rejected'), onclick: () => decide(s, 'rejected') }, 'Reject'),
+        s.userAdded ? h('button', { class: 'btn btn-small btn-danger-ghost', onclick: async () => {
+          const { del } = await import('../db.js');
+          await del('suggestions', s.id);
+          suggestions = suggestions.filter((x) => x.id !== s.id);
+          paintHead();
+          paintList();
+        } }, 'Delete') : null) : null);
+    return node;
+  }
+
+  async function paintList() {
+    const f = filterSel.value;
+    list.replaceChildren();
+    for (const s of suggestions.filter((x) => f === 'all' || x.status === f)) list.append(await card(s));
+    if (!list.children.length) list.append(h('li', { class: 'muted' }, 'Nothing here with this filter.'));
+  }
+
+  async function addSuggestion() {
+    const type = select([['main', 'Main shot'], ['broll', 'B-roll'], ['captions', 'Caption'], ['audio', 'Audio']], 'captions', { id: 'add-type' });
+    const t = await dialog({ title: 'Add instruction', body: h('div', { class: 'form' }, field('Type', type)), buttons: [{ label: 'Cancel', value: null }, { label: 'Add', kind: 'primary', value: () => type.value }] });
+    if (!t) return;
+    const total = Math.max(0, ...suggestions.filter((x) => x.track === 'main').map((x) => x.start + x.duration));
+    const s = {
+      id: uid('sg'),
+      blueprintId: current.id,
+      order: Math.max(-1, ...suggestions.map((x) => x.order)) + 1,
+      action: { main: 'main_clip', broll: 'broll', captions: 'caption', audio: 'audio' }[t],
+      track: t,
+      title: { main: 'New shot', broll: 'New B-roll', captions: 'New caption', audio: 'New audio' }[t],
+      instruction: '',
+      rationale: 'Added by you.',
+      evidence: [],
+      assetId: null,
+      srcIn: null,
+      srcOut: null,
+      start: t === 'main' ? total : 0,
+      duration: secondsToFrames(2, project.rate),
+      zoom: 1,
+      text: '',
+      volume: 1,
+      status: 'approved',
+      userAdded: true,
+    };
+    await put('suggestions', s);
+    suggestions.push(s);
+    paintHead();
+    await paintList();
+    list.querySelector(`[data-id="${s.id}"] details`)?.setAttribute('open', '');
+  }
+
+  async function sendToTimeline() {
+    const tl = await getTimeline(project.id);
+    const hasClips = tl.tracks.some((t) => t.clips.length);
+    if (hasClips) {
+      const ok = await confirmDialog('Replace the current timeline with the approved suggestions? The current timeline is saved as a version first, so you can restore it.', { confirm: 'Replace timeline', kind: 'primary', title: 'Send to timeline' });
+      if (!ok) return;
+      await saveTimelineVersion(project, tl, 'Before applying a blueprint');
+    }
+    await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
+      const next = suggestionsToTimeline(project.id, suggestions);
+      await saveTimeline(next);
+      await put('blueprints', { ...current, status: 'applied' });
+      const { version } = await saveTimelineVersion(project, next, `From blueprint v${current.version}`);
+      return { summary: `Timeline v${version.version} assembled` };
+    });
+    toast('Timeline assembled');
+    show('timeline');
+  }
+
+  await load();
+}
+
+// ---- Timeline -------------------------------------------------------------------------
+
+async function timelineTab(body, project, { show }) {
+  let tl = await getTimeline(project.id);
+  let amap = await assetsMap();
+  const assets = [...amap.values()];
+  const r = project.rate;
+  let selected = state.focusClipId;
+  state.focusClipId = null;
+
+  const canvas = h('canvas', { class: 'preview-canvas', 'aria-label': 'Timeline preview' });
+  const tcNow = h('span', { class: 'mono tc-now' }, formatTimecode(0, r));
+  const tcTotal = h('span', { class: 'mono muted' });
+  const scrub = h('input', { type: 'range', min: 0, max: 1, value: 0, step: 1, class: 'scrub', 'aria-label': 'Playhead' });
+  const playBtn = h('button', { class: 'btn btn-primary play-btn', 'aria-label': 'Play' }, 'Play');
+  const tracksEl = h('div', { class: 'tl' });
+  const inspector = h('div', { class: 'panel inspector' });
+  const versionsEl = h('div');
+
+  body.append(
+    h('div', { class: 'tl-layout' },
+      h('section', { class: 'panel player' }, h('div', { class: 'canvas-wrap' }, canvas),
+        h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal),
+        scrub),
+      inspector),
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Tracks'),
+        h('div', { class: 'head-actions' },
+          h('button', { class: 'btn btn-small', onclick: () => addClip('main') }, '+ Shot'),
+          h('button', { class: 'btn btn-small', onclick: () => addClip('broll') }, '+ B-roll'),
+          h('button', { class: 'btn btn-small', onclick: () => addClip('captions') }, '+ Caption'),
+          h('button', { class: 'btn btn-small', onclick: () => addClip('audio') }, '+ Audio'),
+          h('button', { class: 'btn btn-small', onclick: async () => {
+            tl = rippleMain(tl);
+            await commit('Closed gaps on the main track');
+          } }, 'Close gaps'))),
+      h('div', { class: 'tl-scroll' }, tracksEl)),
+    h('section', { class: 'panel' }, versionsEl),
+  );
+
+  let refreshSplit = () => {};
+  const player = new TimelinePlayer({ canvas, project, timeline: tl, assets: amap, onTime: (f) => {
+    tcNow.textContent = formatTimecode(f, r);
+    scrub.value = f;
+    refreshSplit();
+    const ph = tracksEl.querySelector('.playhead');
+    if (ph) ph.style.left = `${(f / Math.max(1, total())) * 100}%`;
+  } });
+  const total = () => Math.max(1, timelineDuration(tl));
+  await player.load();
+  player.onEnd = () => (playBtn.textContent = 'Play');
+  playBtn.addEventListener('click', async () => {
+    if (player.playing) {
+      player.pause();
+      playBtn.textContent = 'Play';
+      playBtn.setAttribute('aria-label', 'Play');
+    } else {
+      await player.play();
+      playBtn.textContent = 'Pause';
+      playBtn.setAttribute('aria-label', 'Pause');
+    }
+  });
+  scrub.addEventListener('input', () => {
+    if (player.playing) {
+      player.pause();
+      playBtn.textContent = 'Play';
+    }
+    player.seek(Number(scrub.value));
+  });
+
+  async function commit(message) {
+    for (const t of tl.tracks) sortTrack(t);
+    await saveTimeline(tl);
+    await player.update(tl, amap);
+    paintTracks();
+    paintInspector();
+    if (message) toast(message);
+  }
+
+  function paintTracks() {
+    const T = total();
+    scrub.max = String(T - 1);
+    tcTotal.textContent = formatTimecode(T, r);
+    tracksEl.replaceChildren();
+    // Ruler
+    const ruler = h('div', { class: 'tl-row tl-ruler' }, h('div', { class: 'tl-label' }), h('div', { class: 'tl-lane' }));
+    const lane0 = ruler.lastChild;
+    const totalSec = framesToSeconds(T, r);
+    const stepSec = [1, 2, 5, 10, 15, 30, 60].find((s) => totalSec / s <= 10) || 120;
+    for (let s = 0; s <= totalSec - stepSec * 0.4; s += stepSec) {
+      lane0.append(h('span', { class: 'tick mono', style: { left: `${(secondsToFrames(s, r) / T) * 100}%` } }, `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`));
+    }
+    tracksEl.append(ruler);
+    for (const t of tl.tracks) {
+      const lane = h('div', { class: 'tl-lane', onclick: (e) => {
+        if (e.target !== lane) return;
+        const rect = lane.getBoundingClientRect();
+        player.seek(Math.round(((e.clientX - rect.left) / rect.width) * T));
+      } });
+      for (const c of t.clips) {
+        const a = c.assetId ? amap.get(c.assetId) : null;
+        const label = t.id === 'captions' ? c.text || c.title : c.title || a?.title || 'Clip';
+        lane.append(h('button', {
+          class: `clip clip-${t.id}${c.id === selected ? ' selected' : ''}${t.clips.some((o) => o !== c && o.start < clipEnd(c) && c.start < clipEnd(o)) ? ' overlap' : ''}${trackInfo(t.id).media && !c.assetId ? ' placeholder' : ''}`,
+          style: { left: `${(c.start / T) * 100}%`, width: `${Math.max(0.6, (c.duration / T) * 100)}%` },
+          title: `${label} · ${formatTimecode(c.start, r)}–${formatTimecode(clipEnd(c), r)}`,
+          'aria-pressed': String(c.id === selected),
+          onclick: () => {
+            selected = c.id;
+            if (!player.playing) player.seek(c.start);
+            paintTracks();
+            paintInspector();
+          },
+        }, h('span', null, label)));
+      }
+      tracksEl.append(h('div', { class: 'tl-row' }, h('div', { class: 'tl-label' }, trackInfo(t.id).name), lane));
+    }
+    const ph = h('div', { class: 'playhead', 'aria-hidden': 'true' });
+    ph.style.left = `${(player.frame / T) * 100}%`;
+    tracksEl.append(h('div', { class: 'tl-row tl-overlay' }, h('div', { class: 'tl-label' }), h('div', { class: 'tl-lane-overlay' }, ph)));
+  }
+
+  function paintInspector() {
+    inspector.replaceChildren();
+    refreshSplit = () => {};
+    const found = selected ? findClip(tl, selected) : null;
+    if (!found) {
+      inspector.append(h('h2', { class: 'panel-title' }, 'Clip'), h('p', { class: 'muted' }, 'Select a clip on the tracks to edit it. Positions are whole frames at ' + rateLabel(r) + '.'));
+      return;
+    }
+    const { track, clip } = found;
+    const info = trackInfo(track.id);
+    const a = clip.assetId ? amap.get(clip.assetId) : null;
+    const set = async (patch, msg) => {
+      Object.assign(clip, patch);
+      await commit(msg);
+    };
+    const title = h('input', { type: 'text', value: clip.title || '', 'aria-label': 'Clip title' });
+    title.addEventListener('change', () => set({ title: title.value }));
+    const rows = [field('Title', title)];
+    if (info.media) {
+      const assetSel = select(assetOptions(assets, track.id), clip.assetId || '', { 'aria-label': 'Footage' });
+      assetSel.addEventListener('change', () => {
+        const na = amap.get(assetSel.value);
+        if (!na) return set({ assetId: null });
+        const want = secondsToFrames(framesToSeconds(clip.duration, r), na.rate);
+        const len = Math.max(1, Math.min(want, secondsToFrames(na.durationSec, na.rate, 'floor')));
+        set({ assetId: na.id, srcIn: 0, srcOut: len, duration: sourceDuration(0, len, na.rate, r) });
+      });
+      rows.push(field('Footage', assetSel));
+      if (a) {
+        rows.push(h('div', { class: 'row-2' },
+          field('Source in', timeInput(clip.srcIn, a.rate, (f) => {
+            const out = Math.max(f + 1, clip.srcOut);
+            set({ srcIn: f, srcOut: out, duration: sourceDuration(f, out, a.rate, r) });
+          })),
+          field('Source out', timeInput(clip.srcOut, a.rate, (f) => {
+            const out = Math.max(clip.srcIn + 1, f);
+            set({ srcOut: out, duration: sourceDuration(clip.srcIn, out, a.rate, r) });
+          }))));
+        rows.push(h('p', { class: 'muted small' }, `Source is ${a.title}, ${rateLabel(a.rate)}${a.rateEstimated ? ' (estimated)' : ''}, ${formatTimecode(secondsToFrames(a.durationSec, a.rate, 'floor'), a.rate)} long.`));
+      }
+    }
+    rows.push(h('div', { class: 'row-2' },
+      field('Timeline in', timeInput(clip.start, r, (f) => set({ start: f }))),
+      field('Length', timeInput(clip.duration, r, (f) => {
+        if (info.media && a) {
+          const out = clip.srcIn + Math.max(1, convertFrames(f, r, a.rate));
+          set({ duration: Math.max(1, f), srcOut: out });
+        } else set({ duration: Math.max(1, f) });
+      }))));
+    if (track.id === 'captions') {
+      const text = h('textarea', { rows: 3 }, clip.text || '');
+      text.addEventListener('change', () => set({ text: text.value }));
+      rows.push(field('Text', text));
+    }
+    if (track.id === 'main' || track.id === 'broll') {
+      const z = h('input', { type: 'checkbox', checked: (clip.zoom || 1) > 1 });
+      z.addEventListener('change', () => set({ zoom: z.checked ? 1.12 : 1 }));
+      rows.push(h('label', { class: 'check' }, z, ' Punch in 12%'));
+    }
+    if (track.id === 'main' || track.id === 'audio') {
+      const vol = h('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: clip.volume ?? 1, 'aria-label': 'Volume' });
+      const out = h('output', { class: 'mono small' }, `${Math.round((clip.volume ?? 1) * 100)}%`);
+      vol.addEventListener('input', () => (out.textContent = `${Math.round(vol.value * 100)}%`));
+      vol.addEventListener('change', () => set({ volume: Number(vol.value) }));
+      rows.push(field('Volume', h('div', { class: 'range-row' }, vol, out)));
+    }
+    const splitBtn = h('button', { class: 'btn btn-small', onclick: () => split(track, clip), title: 'Move the playhead inside this clip to split it' }, 'Split at playhead');
+    refreshSplit = () => (splitBtn.disabled = !(player.frame > clip.start && player.frame < clipEnd(clip)));
+    refreshSplit();
+    inspector.append(
+      h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `${info.name} clip`), h('span', { class: 'mono small muted' }, `${formatTimecode(clip.start, r)}–${formatTimecode(clipEnd(clip), r)}`)),
+      h('div', { class: 'form' }, rows),
+      h('div', { class: 'actions' },
+        splitBtn,
+        h('button', { class: 'btn btn-small btn-danger-ghost', onclick: async () => {
+          track.clips = track.clips.filter((c) => c !== clip);
+          selected = null;
+          await commit('Clip removed');
+        } }, 'Remove clip')));
+  }
+
+  async function split(track, clip) {
+    const f = player.frame;
+    if (!(f > clip.start && f < clipEnd(clip))) return;
+    const first = f - clip.start;
+    const second = { ...clip, id: uid('c'), title: `${clip.title || 'Clip'} (2)`, start: f, duration: clipEnd(clip) - f, suggestionId: null };
+    if (clip.assetId) {
+      const a = amap.get(clip.assetId);
+      const cut = clip.srcIn + convertFrames(first, r, a.rate);
+      second.srcIn = cut;
+      clip.srcOut = cut;
+    }
+    clip.duration = first;
+    track.clips.push(second);
+    selected = second.id;
+    await commit('Split');
+  }
+
+  async function addClip(trackId) {
+    const t = getTrack(tl, trackId);
+    const info = trackInfo(trackId);
+    const at = trackId === 'main' ? Math.max(0, ...t.clips.map(clipEnd)) : player.frame;
+    const c = { id: uid('c'), title: info.name, assetId: null, srcIn: null, srcOut: null, start: at, duration: secondsToFrames(2, r), zoom: 1, text: '', volume: trackId === 'audio' ? 0.3 : 1 };
+    if (info.media) {
+      const opts = assetOptions(assets, trackId).filter(([v]) => v);
+      if (!opts.length) {
+        toast('Import footage in the Footage Library first.', 'error');
+        return;
+      }
+      const sel = select(opts, opts[0][0], { id: 'add-asset' });
+      const pick = await dialog({ title: `Add to ${info.name}`, body: h('div', { class: 'form' }, field('Footage', sel, trackId === 'main' ? 'Added at the end of the main track, full length.' : 'Added at the playhead.')), buttons: [{ label: 'Cancel', value: null }, { label: 'Add', kind: 'primary', value: () => sel.value }] });
+      if (!pick) return;
+      const a = amap.get(pick);
+      const len = trackId === 'main' ? secondsToFrames(a.durationSec, a.rate, 'floor') : Math.min(secondsToFrames(trackId === 'audio' ? framesToSeconds(total(), r) : 2.5, a.rate), secondsToFrames(a.durationSec, a.rate, 'floor'));
+      Object.assign(c, { assetId: a.id, title: a.title, srcIn: 0, srcOut: Math.max(1, len), duration: sourceDuration(0, Math.max(1, len), a.rate, r) });
+    } else {
+      c.text = 'Your caption';
+      c.title = 'Caption';
+    }
+    t.clips.push(c);
+    selected = c.id;
+    await commit();
+  }
+
+  async function paintVersions() {
+    const versions = await listTimelineVersions(project.id);
+    versionsEl.replaceChildren(
+      h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Versions'),
+        h('button', { class: 'btn btn-small btn-primary', onclick: async () => {
+          const note = h('input', { type: 'text', placeholder: 'e.g. Tighter intro', id: 'ver-note' });
+          const ok = await dialog({ title: 'Save version', body: h('div', { class: 'form' }, field('Note', note, 'A version is a frozen copy. Renders always point at a saved version.')), buttons: [{ label: 'Cancel', value: null }, { label: 'Save version', kind: 'primary', value: () => note.value }] });
+          if (ok === null) return;
+          const res = await runJob({ station: 'editor', type: 'version', label: `Save version of ${project.title}`, projectId: project.id }, async () => {
+            const out = await saveTimelineVersion(project, tl, ok);
+            return { ...out, summary: out.created ? `Saved version ${out.version.version}` : `No changes since version ${out.version.version}` };
+          });
+          toast(res.created ? `Saved version ${res.version.version}` : `Nothing changed since version ${res.version.version}`);
+          paintVersions();
+        } }, 'Save version')),
+      versions.length ? h('ul', { class: 'versions' }, versions.map((v) => h('li', null,
+        h('span', { class: 'mono' }, `v${v.version}`),
+        h('span', { class: 'version-note' }, v.note || 'No note', h('span', { class: 'muted small' }, ` · ${fmtAgo(v.createdAt)} · ${v.hash.slice(0, 8)}`)),
+        h('button', { class: 'btn btn-small', onclick: async () => {
+          if (!(await confirmDialog(`Restore version ${v.version}? Your current timeline is saved as a version first.`, { confirm: 'Restore', kind: 'primary', title: 'Restore version' }))) return;
+          await saveTimelineVersion(project, tl, 'Before restoring an older version');
+          tl = JSON.parse(JSON.stringify(v.timeline));
+          selected = null;
+          await commit(`Restored version ${v.version}`);
+          paintVersions();
+        } }, 'Restore')))) : h('p', { class: 'muted' }, 'No saved versions yet.'));
+  }
+
+  if (!tl.tracks.some((t) => t.clips.length)) {
+    body.prepend(h('div', { class: 'panel callout-soft' }, h('p', null, 'The timeline is empty. Approve suggestions in the ', h('button', { class: 'link', onclick: () => show('blueprint') }, 'Blueprint'), ' tab and send them here, or add clips with the buttons below.')));
+  }
+  paintTracks();
+  paintInspector();
+  paintVersions();
+  if (selected) {
+    const f = findClip(tl, selected);
+    if (f) await player.seek(f.clip.start);
+  }
+  return () => player.destroy();
+}
+
+// ---- QA -------------------------------------------------------------------------------
+
+async function qaTab(body, project, { show }) {
+  const tl = await getTimeline(project.id);
+  const amap = await assetsMap();
+  const issues = checkTimeline(tl, project, amap);
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const i of issues) counts[i.severity]++;
+  const renders = (await byIndex('renders', 'projectId', project.id)).sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+  await runJob({ station: 'qa', type: 'timeline-qa', label: `Check ${project.title}`, projectId: project.id }, async () => ({ summary: counts.error ? `${counts.error} problem${counts.error === 1 ? '' : 's'} to fix` : 'Timeline passes structural checks' }));
+
+  body.append(h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Timeline checks'),
+      h('div', { class: 'chips' }, chip(`${counts.error} errors`, counts.error ? 'error' : 'done'), chip(`${counts.warning} warnings`, counts.warning ? 'waiting' : 'done'), chip(`${counts.info} notes`, 'idle'))),
+    h('p', { class: 'muted small' }, 'Checks structure only: missing media, ranges, overlaps, gaps, and placeholders. Picture and sound are checked by the render worker.'),
+    issues.length ? h('ul', { class: 'issues' }, issues.map((i) => h('li', { class: `issue is-${i.severity}` },
+      chip(i.severity, i.severity === 'error' ? 'error' : i.severity === 'warning' ? 'waiting' : 'idle'),
+      h('span', null, i.message),
+      i.clipId ? h('button', { class: 'btn btn-small', onclick: () => {
+        state.focusClipId = i.clipId;
+        show('timeline');
+      } }, 'Show') : null))) : h('p', { class: 'ok-text' }, 'No problems found. Save a version and export it from the Render Queue.')));
+
+  body.append(h('section', { class: 'panel' },
+    h('h2', { class: 'panel-title' }, 'Render reports'),
+    renders.length ? h('ul', { class: 'reports' }, renders.map((rr) => {
+      const rep = rr.report;
+      const w = rep.qa?.warnings || [];
+      return h('li', { class: 'report' },
+        h('div', { class: 'panel-head' },
+          h('strong', null, `${rep.output.file}`),
+          chip(rep.verified ? 'Verified' : 'Not verified', rep.verified ? 'done' : 'error')),
+        h('p', { class: 'muted small mono' }, `Timeline v${rep.timelineVersion ?? '?'} · ${rep.output.width}×${rep.output.height} · ${rep.output.durationSec.toFixed(2)}s · ${rep.qa?.loudness?.integrated ?? '?'} LUFS · imported ${fmtAgo(rr.importedAt)}`),
+        w.length ? h('ul', { class: 'issues' }, w.map((x) => h('li', { class: `issue is-${x.severity}` }, chip(x.severity, x.severity === 'error' ? 'error' : x.severity === 'warning' ? 'waiting' : 'idle'), h('span', null, x.message)))) : h('p', { class: 'ok-text small' }, 'No QA warnings.'));
+    })) : h('p', { class: 'muted' }, 'No render reports yet. Export from the Render Queue, run the worker, then import its report there.')));
+}

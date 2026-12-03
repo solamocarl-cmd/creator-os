@@ -1,0 +1,7 @@
+node_modules/
+tests/e2e/fixtures/
+tests/e2e/out/
+*.partial.mp4
+*.partial2.mp4
+*.zip
+package-lock.json

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Creator OS</title>
+  <meta name="description" content="Local-first video production studio: reference measurement, footage library, Editing DNA, editable blueprints and frame-accurate timelines.">
+  <meta name="theme-color" content="#12161d" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme: light)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#view">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#studio" aria-label="Creator OS studio">
+      <img src="assets/icon.svg" alt="" width="28" height="28">
+      <span>Creator OS</span>
+    </a>
+    <span id="activity" class="activity" hidden></span>
+  </header>
+  <div class="shell">
+    <nav id="nav" class="nav" aria-label="Main"></nav>
+    <main id="view" class="view" tabindex="-1"></main>
+  </div>
+  <noscript><p class="noscript">Creator OS needs JavaScript.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

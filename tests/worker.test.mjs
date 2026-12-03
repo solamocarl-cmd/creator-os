@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildPlan, renderKey, loudnessCorrection, wrapText, DEFAULT_SETTINGS } from '../worker/plan.mjs';
+
+const R30 = { num: 30, den: 1 };
+const NTSC = { num: 30000, den: 1001 };
+
+function pkg(extra = {}) {
+  return {
+    format: 'creator-os-package',
+    project: { id: 'p', title: 'T', rate: R30, aspect: '9:16', width: 540, height: 960 },
+    timeline: {
+      rate: R30,
+      aspect: '9:16',
+      tracks: [
+        { id: 'main', clips: [
+          { id: 'a', title: 'A', assetId: 's', srcIn: 0, srcOut: 90, start: 0, duration: 90, zoom: 1, volume: 1 },
+          { id: 'b', title: 'B', assetId: 's', srcIn: 300, srcOut: 360, start: 90, duration: 60, zoom: 1.12, volume: 1 },
+        ] },
+        { id: 'broll', clips: [{ id: 'c', title: 'C', assetId: 'r', srcIn: 25, srcOut: 75, start: 30, duration: 60, zoom: 1, volume: 1 }] },
+        { id: 'captions', clips: [{ id: 'd', title: 'D', text: 'Hello there world', start: 0, duration: 45 }] },
+        { id: 'audio', clips: [{ id: 'e', title: 'E', assetId: 'm', srcIn: 0, srcOut: 150, start: 0, duration: 150, volume: 0.25 }] },
+      ],
+    },
+    assets: [
+      { id: 's', title: 'S', rate: NTSC, size: 10 },
+      { id: 'r', title: 'R', rate: { num: 25, den: 1 }, size: 20 },
+      { id: 'm', title: 'M', rate: R30, size: 30 },
+    ],
+    ...extra,
+  };
+}
+
+const media = new Map([
+  ['s', { path: '/m/s.mp4', hasAudio: true }],
+  ['r', { path: '/m/r.webm', hasAudio: false }],
+  ['m', { path: '/m/m.m4a', hasAudio: true }],
+]);
+
+test('plan: inputs are trimmed at the source rate and placed at the project rate', () => {
+  const plan = buildPlan(pkg(), media, { fontFile: 'font.ttf' });
+  assert.equal(plan.totalFrames, 150);
+  assert.equal(plan.totalSec, 5);
+  const a = plan.args;
+  // second main clip: srcIn 300 at 30000/1001 = 10.01 s
+  const i = a.indexOf('/m/s.mp4', a.indexOf('/m/s.mp4') + 1);
+  assert.equal(a[i - 5], '-ss');
+  assert.equal(a[i - 4], '10.01');
+  assert.equal(a[i - 2], '2');
+  // b-roll: 25 fps, srcIn 25 = 1 s
+  const j = a.indexOf('/m/r.webm');
+  assert.equal(a[j - 4], '1');
+  const fc = a[a.indexOf('-filter_complex') + 1];
+  assert.match(fc, /setpts=PTS-STARTPTS\+\(90\*1\/30\)\/TB/);
+  assert.match(fc, /scale=606:1076/); // 12% punch-in on 540x960, even sizes
+  assert.match(fc, /trim=end_frame=150/);
+  assert.match(fc, /adelay=0:all=1/);
+  assert.match(fc, /volume=0.25/);
+  assert.match(fc, /drawtext=fontfile=font.ttf:textfile=cap_0_0.txt/);
+  assert.ok(!/\[2:a\]/.test(fc), 'b-roll audio is not mixed');
+  assert.deepEqual(plan.captionFiles.map((c) => c.text), ['Hello there world']);
+});
+
+test('plan: placeholders are skipped with a warning, and no font means no captions', () => {
+  const p = pkg();
+  p.timeline.tracks[1].clips[0].assetId = null;
+  const plan = buildPlan(p, media, { fontFile: null });
+  const codes = plan.warnings.map((w) => w.code);
+  assert.ok(codes.includes('placeholder-skipped'));
+  assert.ok(codes.includes('no-font'));
+});
+
+test('plan: empty main track is refused', () => {
+  const p = pkg();
+  p.timeline.tracks[0].clips = [];
+  assert.throws(() => buildPlan(p, media, {}), /main track is empty/);
+});
+
+test('render key changes with the timeline and settings, not with key order', () => {
+  const a = renderKey(pkg(), DEFAULT_SETTINGS);
+  assert.equal(a, renderKey(pkg(), { ...DEFAULT_SETTINGS }));
+  const p = pkg();
+  p.timeline.tracks[0].clips[0].duration = 89;
+  assert.notEqual(a, renderKey(p, DEFAULT_SETTINGS));
+  assert.notEqual(a, renderKey(pkg(), { ...DEFAULT_SETTINGS, crf: 18 }));
+});
+
+test('loudness correction', () => {
+  const s = { loudnessTarget: -14, truePeak: -1.5 };
+  assert.equal(loudnessCorrection({ integrated: -14.2, truePeak: -5 }, s), null);
+  assert.deepEqual(loudnessCorrection({ integrated: -20, truePeak: -10 }, s), { gainDb: 6, limit: null });
+  const lim = loudnessCorrection({ integrated: -20, truePeak: -3 }, s);
+  assert.equal(lim.gainDb, 6);
+  assert.ok(lim.limit > 0.7 && lim.limit < 0.85);
+  assert.equal(loudnessCorrection({ integrated: -Infinity, truePeak: -Infinity }, s), null);
+});
+
+test('wrapText', () => {
+  assert.deepEqual(wrapText('one two three four', 9), ['one two', 'three', 'four']);
+  assert.equal(wrapText('a '.repeat(50), 3).length, 4);
+});

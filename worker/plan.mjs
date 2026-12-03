@@ -1,0 +1,207 @@
+// Turns an exported Creator OS package into an FFmpeg command. Pure: no file or process access.
+
+import { framesToSeconds, aspectSize } from '../js/time.js';
+import { stableStringify } from '../js/timeline.js';
+import { createHash } from 'node:crypto';
+
+export const DEFAULT_SETTINGS = {
+  crf: 20,
+  preset: 'medium',
+  audioBitrate: '192k',
+  loudnessTarget: -14,
+  truePeak: -1.5,
+};
+
+const even = (n) => Math.max(2, Math.ceil(n / 2) * 2);
+const sec = (frames, rate) => Number(framesToSeconds(frames, rate).toFixed(6));
+
+export function renderKey(pkg, settings) {
+  const h = createHash('sha256');
+  h.update(stableStringify({
+    timeline: pkg.timeline,
+    settings,
+    assets: (pkg.assets || []).map((a) => ({ id: a.id, size: a.size, rate: a.rate })),
+  }));
+  return h.digest('hex');
+}
+
+export function wrapText(text, maxChars) {
+  const words = String(text).replace(/\s+/g, ' ').trim().split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    if (!line) line = w;
+    else if ((line + ' ' + w).length <= maxChars) line += ' ' + w;
+    else {
+      lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, 4);
+}
+
+/**
+ * pkg: parsed project.json
+ * media: Map(assetId -> { path, hasAudio })
+ * opts: { settings, fontFile: relative font name or null, captionFile: (i, j) => relative name }
+ * returns { args, captionFiles: [{ name, text }], totalFrames, width, height, warnings }
+ */
+export function buildPlan(pkg, media, opts = {}) {
+  const settings = { ...DEFAULT_SETTINGS, ...(opts.settings || {}) };
+  const rate = pkg.timeline.rate || pkg.project.rate;
+  const R = `${rate.num}/${rate.den}`;
+  const { width: W, height: H } = pkg.project.width && pkg.project.height
+    ? { width: pkg.project.width, height: pkg.project.height }
+    : aspectSize(pkg.timeline.aspect || pkg.project.aspect || '9:16');
+  const tracks = Object.fromEntries(pkg.timeline.tracks.map((t) => [t.id, t.clips]));
+  const assetById = new Map((pkg.assets || []).map((a) => [a.id, a]));
+  const warnings = [];
+
+  const allClips = Object.values(tracks).flat();
+  const mainClips = tracks.main || [];
+  const totalFrames = Math.max(0, ...mainClips.map((c) => c.start + c.duration));
+  if (!totalFrames) throw new Error('The main track is empty, so there is nothing to render.');
+  const overrun = allClips.filter((c) => c.start + c.duration > totalFrames);
+  if (overrun.length) warnings.push({ severity: 'warning', code: 'trimmed-to-main', message: `${overrun.length} clip(s) run past the end of the main video and are cut off at ${sec(totalFrames, rate)}s.` });
+  const totalSec = sec(totalFrames, rate);
+
+  const args = ['-hide_banner', '-nostdin', '-y'];
+  const filters = [];
+  let inputIndex = 0;
+  const audioLabels = [];
+
+  filters.push(`color=c=black:s=${W}x${H}:r=${R}:d=${totalSec},format=yuv420p[base0]`);
+  let base = 'base0';
+  let step = 0;
+
+  const visual = [
+    ...mainClips.map((c) => ({ c, track: 'main' })),
+    ...(tracks.broll || []).map((c) => ({ c, track: 'broll' })),
+  ].filter(({ c }) => c.start < totalFrames);
+
+  const audioOnly = (tracks.audio || []).filter((c) => c.start < totalFrames);
+
+  const addInput = (clip, m, assetRate) => {
+    const srcIn = sec(clip.srcIn, assetRate);
+    const dur = sec(Math.min(clip.duration, totalFrames - clip.start), rate);
+    args.push('-ss', String(srcIn), '-t', String(dur), '-i', m.path);
+    return { idx: inputIndex++, dur };
+  };
+
+  for (const { c, track } of visual) {
+    if (!c.assetId) {
+      warnings.push({ severity: 'warning', code: 'placeholder-skipped', message: `“${c.title || 'clip'}” on ${track} has no footage and was left out.` });
+      continue;
+    }
+    const m = media.get(c.assetId);
+    const a = assetById.get(c.assetId);
+    if (!m || !a) throw new Error(`Media for “${c.title || c.assetId}” is missing from the package.`);
+    const { idx } = addInput(c, m, a.rate);
+    const frames = Math.min(c.duration, totalFrames - c.start);
+    const z = Math.max(1, Number(c.zoom) || 1);
+    const label = `v${step}`;
+    filters.push(
+      `[${idx}:v]fps=${R},scale=${even(W * z)}:${even(H * z)}:force_original_aspect_ratio=increase,` +
+      `crop=${W}:${H},setsar=1,format=yuv420p,trim=end_frame=${frames},` +
+      `setpts=PTS-STARTPTS+(${c.start}*${rate.den}/${rate.num})/TB[${label}]`,
+    );
+    const next = `base${step + 1}`;
+    filters.push(`[${base}][${label}]overlay=eof_action=pass:x=0:y=0[${next}]`);
+    base = next;
+    step++;
+    if (track === 'main' && m.hasAudio) audioLabels.push(audioChain(idx, c, rate, frames));
+  }
+
+  for (const c of audioOnly) {
+    if (!c.assetId) {
+      warnings.push({ severity: 'warning', code: 'placeholder-skipped', message: `Audio “${c.title || 'clip'}” has no file and was left out.` });
+      continue;
+    }
+    const m = media.get(c.assetId);
+    const a = assetById.get(c.assetId);
+    if (!m || !a) throw new Error(`Media for “${c.title || c.assetId}” is missing from the package.`);
+    if (!m.hasAudio) {
+      warnings.push({ severity: 'warning', code: 'no-audio-stream', message: `“${a.title}” has no audio stream, so the audio clip “${c.title}” is silent.` });
+      continue;
+    }
+    const { idx } = addInput(c, m, a.rate);
+    audioLabels.push(audioChain(idx, c, rate, Math.min(c.duration, totalFrames - c.start)));
+  }
+
+  function audioChain(idx, c, r, frames) {
+    const label = `a${audioLabels.length}`;
+    const delayMs = Math.round((c.start * r.den * 1000) / r.num);
+    const vol = Math.max(0, Math.min(2, Number(c.volume ?? 1)));
+    filters.push(
+      `[${idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+      `atrim=end=${sec(frames, r)},asetpts=PTS-STARTPTS,volume=${vol},adelay=${delayMs}:all=1[${label}]`,
+    );
+    return label;
+  }
+
+  // Captions: one drawtext per line, text read from files so nothing needs escaping.
+  const captionFiles = [];
+  const caps = (tracks.captions || []).filter((c) => String(c.text || '').trim() && c.start < totalFrames);
+  if (caps.length && !opts.fontFile) {
+    warnings.push({ severity: 'warning', code: 'no-font', message: 'No font file was found, so captions were not drawn. Pass --font /path/to/font.ttf.' });
+  } else if (caps.length) {
+    const fontSize = Math.round(Math.min(W, H) * 0.068);
+    const lineH = Math.round(fontSize * 1.3);
+    const maxChars = Math.max(8, Math.floor((W * 0.86) / (fontSize * 0.56)));
+    caps.forEach((c, i) => {
+      const lines = wrapText(c.text, maxChars);
+      const a = sec(c.start, rate);
+      const b = sec(Math.min(c.start + c.duration, totalFrames), rate);
+      const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2);
+      lines.forEach((line, j) => {
+        const name = opts.captionFile ? opts.captionFile(i, j) : `cap_${i}_${j}.txt`;
+        captionFiles.push({ name, text: line });
+        const next = `base${step + 1}`;
+        filters.push(
+          `[${base}]drawtext=fontfile=${opts.fontFile}:textfile=${name}:expansion=none:` +
+          `fontsize=${fontSize}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=${Math.round(fontSize * 0.28)}:` +
+          `x=(w-text_w)/2:y=${blockTop + j * lineH}:enable='between(t,${a},${b})'[${next}]`,
+        );
+        base = next;
+        step++;
+      });
+    });
+  }
+
+  filters.push(`[${base}]trim=end_frame=${totalFrames},setpts=PTS-STARTPTS[vout]`);
+
+  if (audioLabels.length) {
+    const mixIn = audioLabels.map((l) => `[${l}]`).join('');
+    filters.push(
+      `${mixIn}amix=inputs=${audioLabels.length}:normalize=0:dropout_transition=0,` +
+      `apad,atrim=end=${totalSec}[aout]`,
+    );
+  } else {
+    filters.push(`anullsrc=r=48000:cl=stereo,atrim=end=${totalSec}[aout]`);
+    warnings.push({ severity: 'warning', code: 'silent', message: 'No clip has audio, so the render has a silent audio track.' });
+  }
+
+  args.push(
+    '-filter_complex', filters.join(';\n'),
+    '-map', '[vout]', '-map', '[aout]',
+    '-c:v', 'libx264', '-preset', settings.preset, '-crf', String(settings.crf),
+    '-pix_fmt', 'yuv420p', '-r', R,
+    '-c:a', 'aac', '-b:a', settings.audioBitrate, '-ar', '48000',
+    '-movflags', '+faststart',
+  );
+
+  return { args, captionFiles, totalFrames, totalSec, width: W, height: H, rate, warnings, settings };
+}
+
+// Gain that brings measured loudness to the target without pushing the peak past the
+// ceiling. Returns null when no correction is needed or the audio is silent.
+export function loudnessCorrection(measured, settings) {
+  const { integrated, truePeak } = measured || {};
+  if (!Number.isFinite(integrated) || integrated < -60) return null;
+  const gain = settings.loudnessTarget - integrated;
+  if (Math.abs(gain) < 0.5) return null;
+  const peakAfter = Number.isFinite(truePeak) ? truePeak + gain : -Infinity;
+  const limit = peakAfter > settings.truePeak ? Math.pow(10, (settings.truePeak - 0.5) / 20) : null;
+  return { gainDb: Number(gain.toFixed(2)), limit: limit ? Number(limit.toFixed(4)) : null };
+}

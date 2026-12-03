@@ -1,0 +1,126 @@
+// App shell: routing, navigation, service worker, startup.
+
+import { openDb } from './db.js';
+import { recoverInterruptedJobs, onJobs } from './jobs.js';
+import { h, clearNode, toast } from './ui.js';
+import { activeDna } from './store.js';
+import { state } from './state.js';
+import { renderStudio } from './screens/studio.js';
+import { renderProjects } from './screens/projects.js';
+import { renderProject } from './screens/project.js';
+import { renderReference } from './screens/reference.js';
+import { renderFootage } from './screens/footage.js';
+import { renderDna } from './screens/dna.js';
+import { renderRenderQueue } from './screens/render.js';
+
+const ROUTES = {
+  studio: { render: renderStudio, nav: 'studio', title: 'Studio' },
+  projects: { render: renderProjects, nav: 'projects', title: 'Projects' },
+  project: { render: renderProject, nav: 'projects', title: 'Project' },
+  reference: { render: renderReference, nav: 'reference', title: 'Reference Lab' },
+  footage: { render: renderFootage, nav: 'footage', title: 'Footage Library' },
+  dna: { render: renderDna, nav: 'dna', title: 'Editing DNA' },
+  render: { render: renderRenderQueue, nav: 'render', title: 'Render Queue' },
+};
+
+const NAV = [
+  ['studio', 'Studio', 'M3 10l9-6 9 6-9 6-9-6zm0 4l9 6 9-6'],
+  ['projects', 'Projects', 'M3 6h7l2 2h9v11H3z'],
+  ['reference', 'References', 'M4 5h16v14H4zM9 9l6 3-6 3z'],
+  ['footage', 'Footage', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
+  ['dna', 'DNA', 'M7 3c0 6 10 6 10 12s-10 6-10 6M17 3c0 6-10 6-10 12M8 7h8M8 17h8'],
+  ['render', 'Render', 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3'],
+];
+
+let cleanup = null;
+let rendering = 0;
+
+function icon(path) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', path);
+  svg.append(p);
+  return svg;
+}
+
+function buildNav() {
+  const nav = document.getElementById('nav');
+  clearNode(nav);
+  for (const [id, label, path] of NAV) {
+    nav.append(h('a', { href: `#${id}`, class: 'nav-item', dataset: { nav: id } }, icon(path), h('span', null, label)));
+  }
+}
+
+async function route() {
+  const ticket = ++rendering;
+  const name = (location.hash || '#studio').slice(1).split(/[/?]/)[0];
+  const r = ROUTES[name] || ROUTES.studio;
+  document.querySelectorAll('.nav-item').forEach((a) => {
+    const on = a.dataset.nav === r.nav;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  if (typeof cleanup === 'function') {
+    try {
+      cleanup();
+    } catch {}
+  }
+  cleanup = null;
+  const view = document.getElementById('view');
+  clearNode(view);
+  view.setAttribute('aria-busy', 'true');
+  document.title = `${r.title} · Creator OS`;
+  try {
+    const result = await r.render(view, { rerender: route });
+    if (ticket !== rendering) {
+      if (typeof result === 'function') result();
+      return;
+    }
+    cleanup = result;
+  } catch (e) {
+    console.error(e);
+    view.append(h('div', { class: 'empty' }, h('h3', null, 'This screen failed to load'), h('p', null, e.message || String(e))));
+  } finally {
+    view.removeAttribute('aria-busy');
+  }
+  if (!location.hash.includes('?keep')) window.scrollTo({ top: 0 });
+}
+
+async function start() {
+  buildNav();
+  try {
+    await openDb();
+  } catch (e) {
+    document.getElementById('view').append(h('div', { class: 'empty' }, h('h3', null, "Storage isn't available"), h('p', null, `${e.message || e}. Creator OS stores projects and media in this browser's IndexedDB. Private windows and some embedded views block it.`)));
+    return;
+  }
+  await recoverInterruptedJobs();
+  await activeDna();
+  window.addEventListener('hashchange', route);
+  onJobs((job) => {
+    const pill = document.getElementById('activity');
+    if (!pill) return;
+    if (job.status === 'running') {
+      pill.hidden = false;
+      pill.textContent = `${job.label} · ${job.progress || 0}%`;
+    } else {
+      pill.hidden = true;
+      if (job.status === 'failed') toast(`${job.label} failed: ${job.error}`, 'error', 6000);
+    }
+  });
+  await route();
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
+  }
+}
+
+export function go(name) {
+  if (location.hash === `#${name}`) route();
+  else location.hash = name;
+}
+
+state.go = go;
+start();

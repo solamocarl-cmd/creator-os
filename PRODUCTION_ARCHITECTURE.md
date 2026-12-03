@@ -1,0 +1,80 @@
+# Creator OS 2.0 — Production Architecture
+
+## Product boundary
+
+Creator OS is an AI video production assistant, not a replacement for a full nonlinear editor. The first dependable output is an approved, timestamped edit plan plus source media references. The production worker later turns that plan into rendered media and interchange files.
+
+## Services
+
+1. **Web app:** project management, media uploads, Reference Lab, Editing DNA, timeline editing, approvals, render queue, and isometric studio UI.
+2. **API/orchestrator:** authentication, ownership checks, workflow state transitions, idempotency, job dependencies, and approval gates.
+3. **Media ingestion worker:** probe metadata, make proxies, sample frames, detect scene changes, extract audio, and generate thumbnails.
+4. **AI analysis service:** inspect sampled frames and transcripts; return structured observations and recommendations with provenance and confidence.
+5. **Footage indexing service:** create scene-level descriptions, tags, transcripts, and embeddings for user-owned media.
+6. **Timeline service:** store frame-based tracks and clips, validate source ranges, map blueprints into timeline decisions, and export an interchange package.
+7. **Render worker:** perform FFmpeg renders, update progress, preserve source media, retry safely, and verify output integrity.
+8. **QA service:** run technical checks on the final rendered file and return timestamped warnings.
+
+## Job orchestration
+
+The bots are visual clients for typed jobs, not autonomous agents that chat with each other. A centralized orchestrator creates jobs, records dependency IDs, applies retry policies, and emits events. UI bot states must be derived from job state.
+
+Jobs and projects have separate state:
+
+- **Job status** (every job type): `queued → running → succeeded | failed | cancelled`, plus an attempt count.
+- **Project stage** (derived from data): `draft → reviewing plan → editing → rendered`, plus `archived`.
+
+Approval is a person's decision recorded on blueprint suggestions, not a job status. Failure states must include an actionable error and a safe retry path. Renders are made idempotent with a key built from the timeline version's content hash, the render settings and the source files, not from job IDs (a retry gets a new job ID).
+
+## Reference analysis contract
+
+Input:
+- Reference asset ID
+- Original asset ID
+- Sampled frame paths and timecodes
+- Transcript segments when available
+- User creative brief
+- Editing DNA profile version
+
+Output:
+- Observed visual/audio characteristics
+- Inferred style recommendations
+- Per-observation frame/timecode evidence
+- Confidence and caveats
+- Proposed shot instructions
+
+Never claim to know exact editing software, fonts, or effects unless the evidence supports it. Do not reproduce the source video's copyrighted footage, audio, or distinctive assets.
+
+## Editing DNA contract
+
+Editing DNA is user-controlled, versioned data. Explicit settings always outrank inferred preferences. Feedback may be proposed as a profile change, but should not silently rewrite the active profile. Store the feedback event and the profile version used for each project.
+
+## Footage memory contract
+
+Every indexed scene references a source asset and exact start/end timecodes. Search results should include a thumbnail, source filename, scene description, relevant transcript, tags, and preview action. Reuse requires user approval and must preserve the source file.
+
+## Timeline contract
+
+Use integer frame positions and an explicit project frame rate stored as an exact fraction (`30000/1001`, never `29.97`). Source in/out points are whole frames at the source's own rate; variable-frame-rate sources are conformed to the project rate by the render worker. Renders reference a saved, hashed timeline version, never the live timeline. Keep source in/out points separate from timeline positions. The timeline is the canonical edit decision structure; rendered MP4 is a derived artifact. Use OpenTimelineIO as an interchange adapter where it is supported, not as the renderer.
+
+## First production MVP acceptance test
+
+- Upload a short reference video and a short original recording.
+- Extract metadata, sample frames, and transcript.
+- Generate a structured, evidence-backed reference profile.
+- Compare it with one saved Editing DNA profile.
+- Search an indexed footage library and return exact source ranges.
+- Generate an editable shot plan.
+- Approve and reject individual suggestions.
+- Assemble a frame-based timeline.
+- Render a new MP4 using a worker without modifying source files.
+- Run file integrity and technical QA.
+- Download the MP4 and project package.
+
+## Current build boundary (2.0)
+
+The browser app implements local persistence (IndexedDB), media import with frame-rate estimation, in-browser measurement of references and recordings (cuts from frame differences; pauses, talking time and loudest moment from decoded audio), evidence frames, versioned Editing DNA with feedback-based proposals, rule-based editable blueprints, a frame-based timeline with canvas preview and versions, structural QA, ZIP package export, render report import, and a real-time draft recorder.
+
+`worker/render.mjs` implements the render worker and QA service locally: frame-rate conforming, punch-ins, captions, audio mixing, loudness correction to −14 LUFS, output verification, black/silence/freeze/loudness checks, source-preservation checks, idempotent output, and a JSON report.
+
+Not yet built: cloud storage and auth, a hosted job queue, AI interpretation, transcription, semantic search, and editor-specific interchange formats.

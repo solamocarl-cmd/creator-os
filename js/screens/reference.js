@@ -1,0 +1,281 @@
+import { h, field, select, toast, progressBar, emptyState } from '../ui.js';
+import { listAssets, listProjects, createProject, createBlueprint, activeDna, get } from '../store.js';
+import { analyzeAsset } from '../media.js';
+import { runJob } from '../jobs.js';
+import { frameUrl } from '../db.js';
+import { formatSeconds } from '../time.js';
+import { DIRECTIONS, PACING_SHOT_SEC, targetShotLength } from '../blueprint.js';
+import { importFiles, assetMetaLine, previewDialog } from './footage.js';
+import { state } from '../state.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+
+// Shot strip: each shot is a bar whose width is its share of the video; height is its length.
+function shotStrip(analysis) {
+  const W = 600;
+  const H = 70;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H + 18}`, class: 'chart', role: 'img', 'aria-label': `${analysis.shotCount} shots, average ${analysis.avgShotSec}s` });
+  const D = analysis.durationSec;
+  const maxLen = Math.max(...analysis.shots.map((s) => s.end - s.start), 1);
+  svg.append(svgEl('line', { x1: 0, y1: H, x2: W, y2: H, class: 'chart-axis' }));
+  for (const s of analysis.shots) {
+    const x = (s.start / D) * W;
+    const w = Math.max(1, ((s.end - s.start) / D) * W - 1.5);
+    const bh = Math.max(3, ((s.end - s.start) / maxLen) * (H - 6));
+    const r = svgEl('rect', { x: x.toFixed(1), y: (H - bh).toFixed(1), width: w.toFixed(1), height: bh.toFixed(1), rx: 1.5, class: 'chart-bar' });
+    const t = svgEl('title', {});
+    t.textContent = `${formatSeconds(s.start)}–${formatSeconds(s.end)} (${(s.end - s.start).toFixed(2)}s)`;
+    r.append(t);
+    svg.append(r);
+  }
+  const lab = (x, text, anchor) => {
+    const el = svgEl('text', { x, y: H + 14, class: 'chart-label', 'text-anchor': anchor });
+    el.textContent = text;
+    svg.append(el);
+  };
+  lab(0, '0:00', 'start');
+  lab(W, formatSeconds(D), 'end');
+  return svg;
+}
+
+function levelLine(analysis) {
+  const data = analysis.energy || [];
+  if (!data.length) return null;
+  const W = 600;
+  const H = 50;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H + 18}`, class: 'chart', role: 'img', 'aria-label': 'Audio level over time with pauses shaded' });
+  const D = analysis.durationSec;
+  for (const [a, b] of analysis.silences || []) {
+    svg.append(svgEl('rect', { x: ((a / D) * W).toFixed(1), y: 0, width: Math.max(1, ((b - a) / D) * W).toFixed(1), height: H, class: 'chart-shade' }));
+  }
+  const step = W / Math.max(1, data.length - 1);
+  const d = data.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${(H - v * (H - 4)).toFixed(1)}`).join('');
+  svg.append(svgEl('path', { d: `${d}L${W},${H}L0,${H}Z`, class: 'chart-area' }));
+  svg.append(svgEl('path', { d, class: 'chart-line' }));
+  if (analysis.loudest) {
+    const x = (analysis.loudest.start / D) * W;
+    svg.append(svgEl('rect', { x: x.toFixed(1), y: 0, width: Math.max(2, ((analysis.loudest.end - analysis.loudest.start) / D) * W).toFixed(1), height: H, class: 'chart-mark' }));
+  }
+  svg.append(svgEl('line', { x1: 0, y1: H, x2: W, y2: H, class: 'chart-axis' }));
+  const t = svgEl('text', { x: 0, y: H + 14, class: 'chart-label' });
+  t.textContent = 'Shaded: pauses · Outlined: loudest 3 s';
+  svg.append(t);
+  return svg;
+}
+
+function stat(label, value, note) {
+  return h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, label), h('span', { class: 'stat-value' }, value), note ? h('span', { class: 'stat-note' }, note) : null);
+}
+
+async function evidenceGrid(analysis) {
+  const grid = h('div', { class: 'evidence' });
+  for (const e of analysis.evidence || []) {
+    const url = await frameUrl(e.frameId);
+    if (!url) continue;
+    grid.append(h('figure', null, h('img', { src: url, alt: e.label, loading: 'lazy' }), h('figcaption', { class: 'mono' }, e.label)));
+  }
+  return grid;
+}
+
+export async function renderReference(view) {
+  const assets = await listAssets();
+  const videos = assets.filter((a) => a.kind === 'video' && a.blobId);
+  const refOptions = [['', 'Choose a reference video'], ...videos.filter((a) => a.role === 'reference').map((a) => [a.id, a.title]), ...videos.filter((a) => a.role !== 'reference').map((a) => [a.id, `${a.title} (${a.role})`])];
+  const srcOptions = [['', 'Choose your recording'], ...videos.filter((a) => a.role === 'source').map((a) => [a.id, a.title]), ...videos.filter((a) => a.role !== 'source' && a.role !== 'reference').map((a) => [a.id, `${a.title} (${a.role})`])];
+
+  const refSel = select(refOptions, state.refId || refOptions.find(([v]) => v && videos.find((a) => a.id === v)?.role === 'reference')?.[0] || '', { id: 'ref-asset' });
+  const srcSel = select(srcOptions, state.srcId || srcOptions.find(([v]) => v && videos.find((a) => a.id === v)?.role === 'source')?.[0] || '', { id: 'src-asset' });
+  const refUpload = h('input', { type: 'file', accept: 'video/*', id: 'ref-upload', class: 'visually-hidden' });
+  const srcUpload = h('input', { type: 'file', accept: 'video/*', id: 'src-upload', class: 'visually-hidden' });
+  const results = h('div', { class: 'stack' });
+  const plan = h('div');
+
+  view.append(
+    h('header', { class: 'page-head' },
+      h('div', null, h('p', { class: 'eyebrow' }, 'Reference Lab'), h('h1', null, 'Learn from a reference')),
+      h('p', { class: 'muted page-sub' }, 'Measures pacing and audio in your browser: shot lengths from frame differences, pauses and loud moments from the soundtrack. No AI is used, and nothing is uploaded.')),
+    h('section', { class: 'panel' },
+      h('div', { class: 'row-2' },
+        h('div', { class: 'stack-sm' },
+          field('Reference video', refSel, 'A video whose pacing you want to learn from. It is only measured, never used in your edit.'),
+          h('label', { class: 'btn btn-small', for: 'ref-upload' }, 'Upload a reference'), refUpload),
+        h('div', { class: 'stack-sm' },
+          field('Your original recording', srcSel, 'The footage you want to edit.'),
+          h('label', { class: 'btn btn-small', for: 'src-upload' }, 'Upload a recording'), srcUpload)),
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', id: 'measure-btn', onclick: () => measure(false) }, 'Measure both'),
+        h('button', { class: 'btn', onclick: () => measure(true) }, 'Measure again'))),
+    results,
+    plan,
+  );
+
+  const onUpload = (input, role, sel) => input.addEventListener('change', async () => {
+    const f = input.files[0];
+    input.value = '';
+    if (!f) return;
+    toast(`Importing ${f.name}…`);
+    const [a] = await importFiles([f], role, (_a, err) => err && toast(err.message, 'error', 6000));
+    if (a) {
+      if (role === 'reference') state.refId = a.id;
+      else state.srcId = a.id;
+      sel.append(h('option', { value: a.id }, a.title));
+      sel.value = a.id;
+      toast(`Imported “${a.title}”`);
+    }
+  });
+  onUpload(refUpload, 'reference', refSel);
+  onUpload(srcUpload, 'source', srcSel);
+  refSel.addEventListener('change', () => (state.refId = refSel.value));
+  srcSel.addEventListener('change', () => (state.srcId = srcSel.value));
+
+  async function ensureAnalysis(asset, force, label) {
+    let a = force ? null : await get('analyses', asset.id);
+    if (a) return a;
+    const bar = progressBar(0);
+    const msg = h('span', { class: 'muted small' }, `Measuring ${asset.title}…`);
+    const row = h('div', { class: 'panel progress-panel' }, msg, bar);
+    results.append(row);
+    try {
+      a = await runJob({ station: 'reference', type: 'analyze', label: `${label}: ${asset.title}` }, (u) => analyzeAsset(asset, (p, m) => {
+        u(p, m);
+        bar.set(p);
+        msg.textContent = `${m} · ${asset.title}`;
+      }));
+      return a;
+    } finally {
+      row.remove();
+    }
+  }
+
+  async function measure(force) {
+    const all = await listAssets();
+    const ref = all.find((a) => a.id === refSel.value);
+    const src = all.find((a) => a.id === srcSel.value);
+    if (!src) {
+      toast('Choose or upload your original recording first.', 'error');
+      return;
+    }
+    results.replaceChildren();
+    plan.replaceChildren();
+    try {
+      const refA = ref ? await ensureAnalysis(ref, force, 'Measure reference') : null;
+      const srcA = await ensureAnalysis(src, force, 'Measure recording');
+      await show(ref, refA, src, srcA);
+    } catch (e) {
+      results.append(h('div', { class: 'panel error-panel' }, h('strong', null, 'Measuring failed. '), e.message));
+    }
+  }
+
+  async function show(ref, refA, src, srcA) {
+    const dna = await activeDna();
+    results.replaceChildren();
+    if (ref && refA) {
+      const sec = h('section', { class: 'panel' },
+        h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `Reference profile · ${ref.title}`), h('button', { class: 'btn btn-small', onclick: () => previewDialog(ref) }, 'Watch')),
+        h('p', { class: 'muted small mono' }, assetMetaLine(ref)),
+        refA.shotCount ? h('div', { class: 'stats' },
+          stat('Shots', String(refA.shotCount)),
+          stat('Average shot', `${refA.avgShotSec}s`, `median ${refA.medianShotSec}s`),
+          stat('Cuts per minute', String(refA.cutsPerMin)),
+          stat('First cut', refA.firstCutSec !== null ? `${refA.firstCutSec.toFixed(2)}s` : 'none'),
+          stat('Talking time', refA.activeRatio !== undefined ? `${Math.round(refA.activeRatio * 100)}%` : '–', 'share of time above the pause level'),
+          stat('Level', refA.rmsDb !== undefined ? `${refA.rmsDb} dBFS` : '–', 'RMS, not LUFS')) : null,
+        refA.shots ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Shot lengths'), shotStrip(refA)) : null,
+        refA.energy?.length ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Audio level'), levelLine(refA)) : null,
+        h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence?.length || 0})`), await evidenceGrid(refA)),
+        h('ul', { class: 'notes' }, (refA.notes || []).map((n) => h('li', { class: 'muted small' }, n))));
+      results.append(sec);
+    } else {
+      results.append(h('div', { class: 'panel callout-soft' }, h('p', null, 'No reference chosen. The blueprint will follow your Editing DNA only.')));
+    }
+
+    results.append(h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `Your recording · ${src.title}`), h('button', { class: 'btn btn-small', onclick: () => previewDialog(src) }, 'Watch')),
+      h('p', { class: 'muted small mono' }, assetMetaLine(src)),
+      h('div', { class: 'stats' },
+        stat('Length', formatSeconds(src.durationSec)),
+        stat('Pauses', srcA.hasAudio === false ? 'no audio' : String((srcA.silences || []).filter(([a, b]) => b - a >= dna.prefs.minSilenceSec).length), `${dna.prefs.minSilenceSec}s or longer`),
+        stat('Removable', srcA.silences ? `${(srcA.silences || []).filter(([a, b]) => b - a >= dna.prefs.minSilenceSec).reduce((s, [a, b]) => s + (b - a - 0.2), 0).toFixed(1)}s` : '–', 'if pauses are trimmed'),
+        stat('Loudest 3 s', srcA.loudest ? `${formatSeconds(srcA.loudest.start)}` : '–', 'hook candidate')),
+      srcA.energy?.length ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Audio level'), levelLine(srcA)) : null,
+      h('ul', { class: 'notes' }, (srcA.notes || []).map((n) => h('li', { class: 'muted small' }, n)))));
+
+    // Comparison with Editing DNA
+    const dnaShot = PACING_SHOT_SEC[dna.prefs.pacing];
+    const rows = [
+      ['Shot length', refA?.avgShotSec ? `${refA.avgShotSec}s average` : '–', `${dnaShot}s (${dna.prefs.pacing})`],
+      ['Opening', refA?.firstCutSec != null ? `first cut at ${refA.firstCutSec.toFixed(2)}s` : '–', `${dna.prefs.hookSeconds}s hook, ${dna.prefs.hookStrategy === 'loudest' ? 'loudest moment first' : 'from the start'}`],
+      ['Pauses', refA?.activeRatio !== undefined ? `${Math.round(refA.activeRatio * 100)}% talking` : '–', dna.prefs.trimSilence ? `trim pauses over ${dna.prefs.minSilenceSec}s` : 'keep pauses'],
+      ['Length', refA ? formatSeconds(refA.durationSec) : '–', `${dna.prefs.targetLengthSec}s target`],
+    ];
+    results.append(h('section', { class: 'panel' },
+      h('h2', { class: 'panel-title' }, `Reference vs your Editing DNA (version ${dna.version})`),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', null, h('tr', null, h('th', null, ''), h('th', null, 'Reference (measured)'), h('th', null, 'Your DNA (explicit)'))),
+        h('tbody', null, rows.map(([a, b, c]) => h('tr', null, h('th', { scope: 'row' }, a), h('td', null, b), h('td', null, c)))))),
+      h('p', { class: 'muted small' }, 'Your explicit settings win unless you pick a direction that follows the reference below.')));
+
+    // Blueprint form
+    const hasRef = !!refA?.avgShotSec;
+    const dirSel = h('div', { class: 'radio-list', role: 'radiogroup', 'aria-label': 'Creative direction' });
+    const preview = h('p', { class: 'muted small' });
+    for (const d of DIRECTIONS) {
+      const input = h('input', { type: 'radio', name: 'direction', value: d.id, id: `dir-${d.id}`, disabled: d.needsReference && !hasRef, checked: hasRef ? d.id === 'match' : d.id === 'dna' });
+      input.addEventListener('change', updatePreview);
+      dirSel.append(h('label', { class: 'radio', for: `dir-${d.id}` }, input, d.label));
+    }
+    function updatePreview() {
+      const dir = dirSel.querySelector('input:checked')?.value || 'dna';
+      const t = targetShotLength(dir, dna.prefs, refA);
+      preview.textContent = `Shots will aim for about ${t.sec.toFixed(1)}s, from ${t.why}.`;
+    }
+    updatePreview();
+    const brief = h('textarea', { rows: 3, id: 'brief', placeholder: 'First line becomes the title card. Mention what to show, e.g.:\nMy 5am coffee routine\ncoffee, kitchen, sunrise' });
+    const projects = await listProjects({ includeArchived: false });
+    const projSel = select([['__new', 'New project'], ...projects.map((p) => [p.id, p.title])], state.projectId && projects.find((p) => p.id === state.projectId) ? state.projectId : '__new', { id: 'bp-project' });
+    const newTitle = h('input', { type: 'text', id: 'bp-new-title', value: src.title });
+    const newTitleField = field('New project title', newTitle);
+    projSel.addEventListener('change', () => (newTitleField.hidden = projSel.value !== '__new'));
+    newTitleField.hidden = projSel.value !== '__new';
+
+    plan.replaceChildren(h('section', { class: 'panel' },
+      h('h2', { class: 'panel-title' }, 'Create a blueprint'),
+      h('div', { class: 'form' },
+        h('fieldset', { class: 'fieldset' }, h('legend', null, 'Creative direction'), dirSel, preview),
+        field('Brief', brief, 'B-roll is matched to these words using your footage tags.'),
+        h('div', { class: 'row-2' }, field('Project', projSel), newTitleField),
+        h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', id: 'create-bp', onclick: async (e) => {
+          e.target.disabled = true;
+          try {
+            let project = projSel.value === '__new' ? await createProject({ title: newTitle.value.trim() || src.title }) : await get('projects', projSel.value);
+            const dir = dirSel.querySelector('input:checked')?.value || 'dna';
+            await runJob({ station: 'director', type: 'blueprint', label: `Blueprint for ${project.title}`, projectId: project.id }, async (u) => {
+              u(30, 'Building shots');
+              const bp = await createBlueprint(project, { source: src, reference: ref || null, direction: dir, brief: brief.value });
+              return { summary: `Blueprint v${bp.version} ready for review` };
+            });
+            toast('Blueprint ready. Review each suggestion.');
+            state.openProject(project.id, 'blueprint');
+          } catch (err) {
+            toast(err.message, 'error', 6000);
+            e.target.disabled = false;
+          }
+        } }, 'Create blueprint')))));
+  }
+
+  // Show existing results without re-measuring.
+  const all = await listAssets();
+  const src = all.find((a) => a.id === srcSel.value);
+  const ref = all.find((a) => a.id === refSel.value);
+  if (src) {
+    const srcA = await get('analyses', src.id);
+    const refA = ref ? await get('analyses', ref.id) : null;
+    if (srcA && (!ref || refA)) await show(ref, refA, src, srcA);
+  } else if (!videos.length) {
+    results.append(emptyState('No videos yet', 'Upload a reference and your recording above, or import them in the Footage Library.'));
+  }
+}
