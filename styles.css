@@ -336,6 +336,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .studio-hint { margin: 0; padding: 8px 14px; border-top: 2px solid var(--line); }
 .studio-hint-swipe { display: none; }
 @media (max-width: 760px) { .studio-hint-swipe { display: inline; } }
+.studio-hint-give { display: none; }
+@media (hover: none) { .studio-hint-drop { display: none; } .studio-hint-give { display: inline; } }
 .studio-motion { position: absolute; top: 10px; right: 10px; z-index: 2; gap: 6px; background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(4px); }
 .studio-motion svg { width: 12px; height: 12px; fill: currentColor; }
 .studio-motion span { font-family: var(--font-pixel); font-size: 0.72rem; letter-spacing: 0.04em; }

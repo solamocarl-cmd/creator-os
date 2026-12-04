@@ -259,6 +259,15 @@ const toWorld = (sx, sy) => {
   const b = 2 * (sy - OY);
   return [(a + b) / 2, (b - a) / 2];
 };
+// A 1-pixel rectangle outline (drop targets).
+function outline(ctx, x, y, w, h, c) {
+  x = Math.round(x);
+  y = Math.round(y);
+  rect(ctx, x, y, w, 1, c);
+  rect(ctx, x, y + h - 1, w, 1, c);
+  rect(ctx, x, y + 1, 1, h - 2, c);
+  rect(ctx, x + w - 1, y + 1, 1, h - 2, c);
+}
 function line(ctx, x0, y0, x1, y1, c) {
   ctx.fillStyle = c;
   x0 = Math.round(x0);
@@ -620,6 +629,11 @@ function monitorBox(i, n) {
   const by = Math.round(sy);
   return { cx, mx: cx - 17, my: by - 30, base: by };
 }
+// Where a computer's screen is, as a fraction of the canvas (used by tests to drop files).
+export function monitorAnchor(i, n) {
+  const m = monitorBox(i, n);
+  return { x: m.cx / W, y: (m.my + 8) / H };
+}
 function labelLines(role) {
   const s = role.toUpperCase();
   return s.length > 9 && s.includes(' ') ? s.split(' ') : [s];
@@ -889,7 +903,10 @@ function drawParticles(ctx, list) {
 }
 
 // ---- The scene -----------------------------------------------------------------------------
-export function createStudio(host, stations, onOpen) {
+// opts.dropHint(st) → short words shown over a computer while a file is dragged onto it.
+// opts.onDrop(st, { files, text }) → a file (or a link) was dropped on that computer.
+// opts.onGive(st) → the "Give a file" button on a bot's card (for touch screens).
+export function createStudio(host, stations, onOpen, opts = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'studio-canvas';
   canvas.setAttribute('role', 'img');
@@ -912,6 +929,7 @@ export function createStudio(host, stations, onOpen) {
   let pointer = null;
   let highlighted = null;
   let pop = null;
+  let drag = null; // { st } while a file is dragged over the room
   let t = 0;
   let last = performance.now();
   let raf = 0;
@@ -1319,6 +1337,22 @@ export function createStudio(host, stations, onOpen) {
       });
     }
 
+    // A file is being dragged over the room: every computer shows it can take it, and the
+    // one under the file glows.
+    if (drag) {
+      const pulse = still() ? 1 : 0.5 + 0.5 * Math.sin(t * 8);
+      for (let i = 0; i < n; i++) {
+        const st = stations[i];
+        const m = monitorBox(i, n);
+        const top = monitorTop(i, n, st) - 2;
+        const on = drag.st === st;
+        ctx.globalAlpha = on ? 0.55 + pulse * 0.45 : 0.35;
+        outline(ctx, m.mx - 3, top, 40, m.base - top + 3, on ? '#ffe066' : '#4cc9f0');
+        if (on) outline(ctx, m.mx - 5, top - 2, 44, m.base - top + 7, 'rgba(255,224,102,0.5)');
+      }
+      ctx.globalAlpha = 1;
+    }
+
     // Zone under the pointer: a glowing outline on the floor.
     if (hoverZone && placed) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 6);
@@ -1369,6 +1403,15 @@ export function createStudio(host, stations, onOpen) {
         const [hx, hy] = headOf(tb);
         bubble(ctx, hx, hy - (tb.state === 'waiting' ? 12 : 1), [tb.st.bot.toUpperCase(), lineFor(tb)], [CREW[tb.st.id]?.color ? shade(CREW[tb.st.id].color, -0.45) : INK, INK]);
       }
+    }
+    if (drag) {
+      if (drag.st) {
+        const i = stations.indexOf(drag.st);
+        const m = monitorBox(i, n);
+        const hint = opts.dropHint?.(drag.st);
+        bubble(ctx, m.cx, monitorTop(i, n, drag.st) - 3, hint ? [`DROP FOR ${drag.st.bot.toUpperCase()}`, hint] : [`DROP FOR ${drag.st.bot.toUpperCase()}`], ['#b0306f', INK]);
+      } else bubble(ctx, W / 2, 26, ['DROP IT ON A COMPUTER'], ['#b0306f']);
+      return;
     }
     if (hoverZone && !hoverBot) {
       const r = hoverZone.rect || (() => {
@@ -1442,6 +1485,7 @@ export function createStudio(host, stations, onOpen) {
     hoverBot = nextBot;
     hoverZone = h.kind === 'zone' ? h.zone : null;
     hover = h.kind === 'bot' ? h.bot.st.id : h.kind === 'monitor' ? h.st.id : null;
+    canvas.dataset.under = h.kind ? `${h.kind}${hover ? `:${hover}` : ''}` : '';
     canvas.style.cursor = h.kind === 'bot' || h.kind === 'monitor' || h.kind === 'zone' ? 'pointer' : h.kind === 'floor' && !still() ? 'crosshair' : '';
     redraw();
   };
@@ -1500,6 +1544,73 @@ export function createStudio(host, stations, onOpen) {
   canvas.addEventListener('pointerleave', onLeave);
   canvas.addEventListener('click', onClick);
 
+  // ---- Drag and drop a file onto a computer ------------------------------------------------
+  // Generous targets: the nearest computer within reach of the file, not just its exact pixels.
+  function monitorNear(e) {
+    const r = canvas.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * W;
+    const y = ((e.clientY - r.top) / r.height) * H;
+    let best = null;
+    let bestD = 40;
+    for (let i = 0; i < n; i++) {
+      const m = monitorBox(i, n);
+      const d = Math.hypot(x - m.cx, (y - (m.my + 8)) * 1.3);
+      if (d < bestD) {
+        bestD = d;
+        best = stations[i];
+      }
+    }
+    return best;
+  }
+  const carriesFile = (e) => [...(e.dataTransfer?.types || [])].some((ty) => ty === 'Files' || ty === 'text/uri-list' || ty === 'text/plain');
+  const onDragOver = (e) => {
+    if (!opts.onDrop || !carriesFile(e)) return;
+    e.preventDefault();
+    const st = monitorNear(e);
+    e.dataTransfer.dropEffect = st ? 'copy' : 'none';
+    if (st && drag?.st !== st) {
+      const b = bots[stations.indexOf(st)];
+      if (!still()) b.jump = b.jump || JUMP;
+      say(b, 'FOR ME?', 1.2);
+    }
+    if (!drag || drag.st !== st) {
+      drag = { st };
+      closePop();
+      start();
+      redraw();
+    }
+  };
+  const onDragLeave = (e) => {
+    if (e.relatedTarget && canvas.contains(e.relatedTarget)) return;
+    drag = null;
+    redraw();
+  };
+  const onDrop = (e) => {
+    if (!opts.onDrop || !carriesFile(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const st = monitorNear(e);
+    drag = null;
+    // Read everything now: the browser empties the drop data once this handler returns.
+    const files = [...(e.dataTransfer.files || [])];
+    const text = files.length ? '' : e.dataTransfer.getData('text/uri-list').split('\n').find((l) => l && !l.startsWith('#')) || e.dataTransfer.getData('text/plain') || '';
+    if (!st) {
+      const b = nearest(available(), RX / 2, RY / 2) || bots[0];
+      say(b, 'ON A COMPUTER!', 1.8);
+      b.jump = JUMP;
+      redraw();
+      return;
+    }
+    const m = monitorBox(stations.indexOf(st), n);
+    burst('spark', m.cx, m.my + 8, 12, { speed: [25, 60], life: [0.4, 0.8], color: '#ffe066' });
+    redraw();
+    opts.onDrop(st, { files, text: text.trim() });
+  };
+  canvas.addEventListener('dragenter', onDragOver);
+  canvas.addEventListener('dragover', onDragOver);
+  canvas.addEventListener('dragleave', onDragLeave);
+  canvas.addEventListener('drop', onDrop);
+
   // ---- A bot's card ------------------------------------------------------------------------------
   function openPop(b) {
     closePop();
@@ -1548,7 +1659,19 @@ export function createStudio(host, stations, onOpen) {
       burst('heart', ...headOf(b), 5, { speed: [8, 18], up: 14, life: [0.8, 1.3], color: '#ff6fae' });
       redraw();
     };
-    actions.append(open, hi);
+    actions.append(open);
+    if (opts.onGive) {
+      const give = document.createElement('button');
+      give.type = 'button';
+      give.className = 'btn btn-small';
+      give.textContent = 'Give a file';
+      give.onclick = () => {
+        closePop();
+        opts.onGive(b.st);
+      };
+      actions.append(give);
+    }
+    actions.append(hi);
     el.append(head, p, actions);
     host.append(el);
     b.paused = true;
@@ -1646,6 +1769,24 @@ export function createStudio(host, stations, onOpen) {
       highlighted = id;
       redraw();
     },
+    // A bot reacts to something you gave it: 'yes' (hearts) or 'no' (a puff).
+    react(id, words, mood = 'yes') {
+      const i = stations.findIndex((st) => st.id === id);
+      if (i < 0) return;
+      const b = bots[i];
+      b.jump = JUMP;
+      say(b, words, 2.4);
+      if (placed) {
+        if (mood === 'no') burst('puff', ...headOf(b), 5, { speed: [5, 14], up: 10, life: [0.8, 1.3], color: 'rgba(190,190,220,0.8)' });
+        else burst('heart', ...headOf(b), 5, { speed: [8, 18], up: 14, life: [0.8, 1.3], color: '#ff6fae' });
+      }
+      start();
+      redraw();
+    },
+    // Is a file being dragged over the room right now? (for tests and the page)
+    get dragging() {
+      return drag ? drag.st?.id || '' : null;
+    },
     destroy() {
       stop();
       closePop();
@@ -1655,6 +1796,10 @@ export function createStudio(host, stations, onOpen) {
       document.removeEventListener('visibilitychange', onVis);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onDocDown);
+      canvas.removeEventListener('dragenter', onDragOver);
+      canvas.removeEventListener('dragover', onDragOver);
+      canvas.removeEventListener('dragleave', onDragLeave);
+      canvas.removeEventListener('drop', onDrop);
       darkMq.removeEventListener('change', onScheme);
       canvas.remove();
     },
