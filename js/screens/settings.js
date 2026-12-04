@@ -5,6 +5,7 @@ import { h, field, select, toast, fmtAgo, progressBar, dialog } from '../ui.js';
 import { getMeta, setMeta, all } from '../store.js';
 import { CLAUDE_MODELS, hasClaudeKey, setClaudeKey, testClaudeKey } from '../ai-claude.js';
 import { ASR_MODELS } from '../ai-local.js';
+import { motionChoice, setMotion, deviceReducesMotion } from '../motion.js';
 import { cloudConfig, setCloudConfig, cloudUser, sendSignInCode, verifySignInCode, signOut, runSync, describeCounts, syncStatus } from '../cloud.js';
 
 const LANGUAGES = [
@@ -18,10 +19,26 @@ export async function renderSettings(view, { rerender }) {
     h('header', { class: 'page-head' },
       h('div', null, h('p', { class: 'eyebrow' }, 'This browser'), h('h1', null, 'Settings')),
       h('p', { class: 'muted page-sub' }, 'API keys and sign-in sessions are kept in this browser only. They are never included in backups, exports or sync.')),
+    displayPanel(),
     await claudePanel(rerender),
     await localAiPanel(),
     await cloudPanel(rerender),
   );
+}
+
+function displayPanel() {
+  const choice = select([
+    ['auto', `Follow my device${deviceReducesMotion() ? ' (currently off)' : ' (currently on)'}`],
+    ['on', 'On'],
+    ['off', 'Off'],
+  ], motionChoice(), { id: 'motion-setting' });
+  choice.onchange = () => {
+    setMotion(choice.value);
+    toast(choice.value === 'off' ? 'Animations off' : choice.value === 'on' ? 'Animations on' : 'Animations follow your device');
+  };
+  return h('section', { class: 'panel', id: 'settings-display' },
+    h('h2', { class: 'panel-title' }, 'Display'),
+    field('Animations', choice, 'The studio crew, sparkles and screen transitions. "Follow my device" turns them off when your phone or computer is set to reduce motion. Saved in this browser.'));
 }
 
 async function claudePanel(rerender) {

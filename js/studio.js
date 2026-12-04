@@ -11,6 +11,8 @@
 // same information as buttons for keyboard and screen-reader use. Clicking a bot or a monitor
 // opens its screen.
 
+import { motionOn, onMotion } from './motion.js';
+
 // ---- 3x5 pixel font -----------------------------------------------------------------
 const GLYPHS = {
   A: '010101111101101', B: '110101110101110', C: '011100100100011', D: '110101101101110', E: '111100110100111',
@@ -21,7 +23,7 @@ const GLYPHS = {
   Z: '111001010100111', 0: '111101101101111', 1: '010110010010111', 2: '110001010100111', 3: '110001010001110',
   4: '101101111001001', 5: '111100110001110', 6: '011100111101111', 7: '111001010010010', 8: '111101111101111',
   9: '111101111001110', '!': '010010010000010', '?': '110001010000010', '.': '000000000000010', '-': '000000111000000',
-  ':': '000010000010000', '%': '101001010100101', ' ': '000000000000000',
+  ':': '000010000010000', '%': '101001010100101', ' ': '000000000000000', ',': '000000000010100', "'": '010010000000000',
 };
 const textWidth = (s, k = 1) => (s.length * 4 - 1) * k;
 function text(ctx, s, x, y, color, k = 1) {
@@ -228,14 +230,89 @@ const PLANTS = [{ x: 12, y: 12, big: true }, { x: 320, y: 120, big: true }, { x:
 const WINDOW = { u0: 150, z0: 54, w: 168, h: 22 };
 
 const SPOTS = [
-  ...STOOLS.map((s, i) => ({ id: `stool${i}`, x: s.x, y: s.y, pose: 'sit', lift: 8, look: [-1, -1], dur: [7, 14] })),
-  { id: 'arcade0', x: 22, y: 90, pose: 'play', look: [-1, -1], dur: [6, 12], cab: 0 },
-  { id: 'arcade1', x: 22, y: 110, pose: 'play', look: [-1, -1], dur: [6, 12], cab: 1 },
-  { id: 'dance', x: 42, y: 100, pose: 'dance', look: [0, 0], dur: [4, 8] },
-  { id: 'pong0', x: PONG.x0 - 8, y: PONG.y0 + PONG.d / 2, pose: 'pong', look: [1, 1], dur: [6, 12] },
-  { id: 'pong1', x: PONG.x0 + PONG.w + 8, y: PONG.y0 + PONG.d / 2, pose: 'pong', look: [-1, -1], dur: [6, 12] },
-  ...BEANBAGS.map((b, i) => ({ id: `bean${i}`, x: b.x, y: b.y, pose: 'lounge', lift: 3, look: [0, -1], dur: [8, 16] })),
+  ...STOOLS.map((s, i) => ({ id: `stool${i}`, x: s.x, y: s.y, pose: 'sit', lift: 8, look: [-1, -1], dur: [5, 10] })),
+  { id: 'arcade0', x: 22, y: 90, pose: 'play', look: [-1, -1], dur: [5, 9], cab: 0 },
+  { id: 'arcade1', x: 22, y: 110, pose: 'play', look: [-1, -1], dur: [5, 9], cab: 1 },
+  { id: 'dance', x: 42, y: 100, pose: 'dance', look: [0, 0], dur: [4, 7] },
+  { id: 'pong0', x: PONG.x0 - 8, y: PONG.y0 + PONG.d / 2, pose: 'pong', look: [1, 1], dur: [5, 9] },
+  { id: 'pong1', x: PONG.x0 + PONG.w + 8, y: PONG.y0 + PONG.d / 2, pose: 'pong', look: [-1, -1], dur: [5, 9] },
+  ...BEANBAGS.map((b, i) => ({ id: `bean${i}`, x: b.x, y: b.y, pose: 'lounge', lift: 3, look: [0, -1], dur: [6, 11] })),
 ];
+
+// Click these to send a bot over.
+const ZONES = [
+  { id: 'cafe', name: 'CAFE', spots: ['stool0', 'stool1', 'stool2'], box: [0, 26, 0, 34, 72, 22] },
+  { id: 'arcade', name: 'ARCADE', spots: ['arcade0', 'arcade1'], box: [0, 82, 0, 24, 118, 34] },
+  { id: 'dance', name: 'DANCE PAD', spots: ['dance'], floor: [PAD.x0, PAD.y0, PAD.x0 + PAD.w, PAD.y0 + PAD.d] },
+  { id: 'pong', name: 'PING-PONG', spots: ['pong0', 'pong1'], floor: [PONG.x0 - 4, PONG.y0 - 4, PONG.x0 + PONG.w + 4, PONG.y0 + PONG.d + 4], box: [PONG.x0, PONG.y0, 0, PONG.x0 + PONG.w, PONG.y0 + PONG.d, 10] },
+  { id: 'tv', name: 'TV LOUNGE', spots: ['bean0', 'bean1'], floor: [RUG.x0, RUG.y0, RUG.x0 + RUG.w, RUG.y0 + RUG.d], box: [TV.x0, TV.y0, 0, TV.x0 + TV.w, TV.y0 + TV.d, 28] },
+];
+for (const z of ZONES) {
+  if (!z.box) continue;
+  const [x0, y0, z0, x1, y1, z1] = z.box;
+  const pts = [];
+  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const zz of [z0, z1]) pts.push(iso(x, y, zz));
+  z.rect = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+}
+const toWorld = (sx, sy) => {
+  const a = sx - OX;
+  const b = 2 * (sy - OY);
+  return [(a + b) / 2, (b - a) / 2];
+};
+function line(ctx, x0, y0, x1, y1, c) {
+  ctx.fillStyle = c;
+  x0 = Math.round(x0);
+  y0 = Math.round(y0);
+  x1 = Math.round(x1);
+  y1 = Math.round(y1);
+  const dx = Math.abs(x1 - x0);
+  const dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    ctx.fillRect(x0, y0, 1, 1);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x0 += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y0 += sy;
+    }
+  }
+}
+// A diamond outline on the floor around a world point.
+function floorRing(ctx, wx, wy, r, c) {
+  const a = iso(wx - r, wy - r);
+  const b = iso(wx + r, wy - r);
+  const d = iso(wx + r, wy + r);
+  const e = iso(wx - r, wy + r);
+  line(ctx, a[0], a[1], b[0], b[1], c);
+  line(ctx, b[0], b[1], d[0], d[1], c);
+  line(ctx, d[0], d[1], e[0], e[1], c);
+  line(ctx, e[0], e[1], a[0], a[1], c);
+}
+// A speech bubble whose tail points at (x, y).
+function bubble(ctx, x, y, lines, colors) {
+  const w = Math.max(...lines.map((l) => textWidth(l))) + 8;
+  const h = lines.length * 7 + 5;
+  const bx = Math.max(2, Math.min(W - w - 2, Math.round(x - w / 2)));
+  const by = Math.max(2, Math.round(y - h - 3));
+  rect(ctx, bx, by, w, h, INK);
+  rect(ctx, bx + 1, by + 1, w - 2, h - 2, '#ffffff');
+  rect(ctx, bx + 1, by + h - 2, w - 2, 1, '#e3defa');
+  const tx = Math.max(bx + 3, Math.min(bx + w - 5, Math.round(x) - 1));
+  rect(ctx, tx, by + h - 1, 3, 1, '#ffffff');
+  rect(ctx, tx - 1, by + h - 1, 1, 2, INK);
+  rect(ctx, tx + 3, by + h - 1, 1, 2, INK);
+  rect(ctx, tx, by + h, 3, 1, INK);
+  rect(ctx, tx + 1, by + h, 1, 1, '#ffffff');
+  rect(ctx, tx + 1, by + h + 1, 1, 1, INK);
+  lines.forEach((l, k) => text(ctx, l, Math.round(bx + (w - textWidth(l)) / 2), by + 3 + k * 7, colors[k] || INK));
+}
 
 function deskBox(i, n) {
   const step = Math.min(40, Math.floor((RX - 56) / Math.max(1, n)));
@@ -548,8 +625,11 @@ function labelLines(role) {
   return s.length > 9 && s.includes(' ') ? s.split(' ') : [s];
 }
 
-function drawMonitor(ctx, i, n, st, s, t, hovered, P) {
-  const { cx, mx, my, base } = monitorBox(i, n);
+function drawMonitor(ctx, i, n, st, s, t, hovered, P, fx = {}) {
+  const box0 = monitorBox(i, n);
+  const { cx, mx, base } = box0;
+  // Waking up: a little hop.
+  const my = box0.my - (fx.wake != null && fx.wake < 1 ? Math.round(Math.sin(fx.wake * Math.PI) * 4) : 0);
   const state = s?.state || 'idle';
   const awake = state !== 'idle';
   // Light from an awake screen on the desk.
@@ -585,7 +665,15 @@ function drawMonitor(ctx, i, n, st, s, t, hovered, P) {
   // The face on the screen.
   const blink = (t + i * 0.7) % 3.4 < 0.12;
   const look = Math.round(Math.sin(t * 0.8 + i)) || 0;
-  if (state === 'idle') {
+  if (state === 'idle' && fx.peek) {
+    // Hovered while asleep: one sleepy peek at the pointer.
+    const lx = Math.max(-1, Math.min(1, fx.lookX || 0));
+    rect(ctx, sx + 5 + lx, sy + 6, 3, 2, MON.face);
+    rect(ctx, sx + 18 + lx, sy + 6, 3, 2, MON.face);
+    rect(ctx, sx + 4, sy + 5, 5, 1, MON.faceDim);
+    rect(ctx, sx + 17, sy + 5, 5, 1, MON.faceDim);
+    bits(ctx, ['010', '101', '010'], sx + 11, sy + 10, MON.faceDim);
+  } else if (state === 'idle') {
     // Asleep: closed eyes, flat mouth, Zs drifting up.
     bits(ctx, ['10001', '01110'], sx + 4, sy + 6, MON.faceDim);
     bits(ctx, ['10001', '01110'], sx + 17, sy + 6, MON.faceDim);
@@ -625,6 +713,11 @@ function drawMonitor(ctx, i, n, st, s, t, hovered, P) {
     }
   }
 
+  if (fx.wake != null && fx.wake < 1) {
+    ctx.globalAlpha = Math.max(0, 1 - fx.wake * 1.6);
+    rect(ctx, sx, sy, 26, 17, '#ffffff');
+    ctx.globalAlpha = 1;
+  }
   // Role label on top of the monitor, like a taped sticky note.
   const lines = labelLines(st.role);
   const w = Math.max(...lines.map((l) => textWidth(l))) + 6;
@@ -648,11 +741,16 @@ function drawBot(ctx, bot, t, P) {
   const [fx, fy] = iso(bot.x, bot.y);
   const x = Math.round(fx) - 7;
   const lift = bot.lift || 0;
-  const y = Math.round(fy) - 13 - lift;
+  // Standing still, bots breathe: the body dips a pixel now and then.
+  const breathe = !bot.walking && !lift && bot.pose !== 'sit' ? Math.floor(t * 1.7 + bot.i * 0.61) % 2 : 0;
+  const y = Math.round(fy) - 13 - lift + breathe;
+  const feetY = Math.round(fy) - 1 - lift;
   if (bot.pose !== 'sit') {
     ctx.fillStyle = P.shadow;
-    ctx.fillRect(x + 2, Math.round(fy), 10, 2);
+    ctx.fillRect(x + 2 + (lift > 3 ? 1 : 0), Math.round(fy), lift > 3 ? 8 : 10, 2);
   }
+  const feet = bot.walking ? (bot.frame ? FEET.a : FEET.b) : FEET.stand;
+  for (let c = 0; c < 14; c++) if (feet[c] === 'd') rect(ctx, x + c, feetY, 1, 1, shade(col, -0.45));
   BODY.forEach((row, r) => {
     for (let c = 0; c < 14; c++) {
       const k = row[c];
@@ -661,8 +759,6 @@ function drawBot(ctx, bot, t, P) {
       ctx.fillRect(x + c, y + r, 1, 1);
     }
   });
-  const feet = bot.walking ? (bot.frame ? FEET.a : FEET.b) : FEET.stand;
-  for (let c = 0; c < 14; c++) if (feet[c] === 'd') rect(ctx, x + c, y + 12, 1, 1, shade(col, -0.45));
 
   // Eyes: white with blue pupils that look where the bot is heading.
   const mood = bot.mood;
@@ -728,6 +824,10 @@ function drawBot(ctx, bot, t, P) {
     ctx.globalAlpha = 1 - p;
     rect(ctx, x + 13 + (Math.floor(t * 3) % 2), y + 5 - Math.round(p * 6), 1, 2, '#ffffff');
     ctx.globalAlpha = 1;
+  } else if (bot.pose === 'wave') {
+    const up = Math.floor(t * 6) % 2;
+    rect(ctx, x + 14, y + 2 + up * 2, 2, 3, col);
+    rect(ctx, x + 14, y + 2 + up * 2, 2, 1, shade(col, 0.35));
   } else if (bot.pose === 'pong') {
     const right = bot.lookX > 0;
     rect(ctx, right ? x + 13 : x - 2, y + 6 - (Math.floor(t * 4) % 2), 3, 3, '#ff3f6c');
@@ -755,6 +855,39 @@ function drawBot(ctx, bot, t, P) {
   }
 }
 
+// ---- Particles: confetti, hearts, sparkles, puffs and floor rings ---------------------------------
+const CONFETTI = ['#ff4fd8', '#4cc9f0', '#7dffb2', '#ffe066', '#a78bfa', '#ff7a6b'];
+const HEART = ['01010', '11111', '11111', '01110', '00100'];
+function stepParticles(list, dt) {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const p = list[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      list.splice(i, 1);
+      continue;
+    }
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += (p.g || 0) * dt;
+    p.vx *= 1 - Math.min(1, dt * (p.drag || 0));
+  }
+}
+function drawParticles(ctx, list) {
+  for (const p of list) {
+    const a = Math.min(1, p.life / (p.max * 0.4));
+    ctx.globalAlpha = a;
+    if (p.kind === 'confetti') rect(ctx, Math.round(p.x), Math.round(p.y), 1, p.spin ? 2 : 1, p.c);
+    else if (p.kind === 'heart') bits(ctx, HEART, Math.round(p.x) - 2, Math.round(p.y) - 2, p.c);
+    else if (p.kind === 'spark') {
+      const big = p.life > p.max / 2;
+      rect(ctx, Math.round(p.x) - (big ? 1 : 0), Math.round(p.y), big ? 3 : 1, 1, p.c);
+      rect(ctx, Math.round(p.x), Math.round(p.y) - (big ? 1 : 0), 1, big ? 3 : 1, p.c);
+    } else if (p.kind === 'puff') disc(ctx, Math.round(p.x), Math.round(p.y), Math.round(1 + (1 - p.life / p.max) * 3), p.c);
+    else if (p.kind === 'ring') floorRing(ctx, p.wx, p.wy, 2 + (1 - p.life / p.max) * 12, p.c);
+    ctx.globalAlpha = 1;
+  }
+}
+
 // ---- The scene -----------------------------------------------------------------------------
 export function createStudio(host, stations, onOpen) {
   const canvas = document.createElement('canvas');
@@ -763,7 +896,7 @@ export function createStudio(host, stations, onOpen) {
   canvas.style.aspectRatio = `${W} / ${H}`;
   host.append(canvas);
   const ctx = canvas.getContext('2d');
-  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const still = () => !motionOn();
   const darkMq = matchMedia('(prefers-color-scheme: dark)');
   const theme = () => document.documentElement.dataset.theme || (darkMq.matches ? 'dark' : 'light');
   const n = stations.length;
@@ -772,7 +905,13 @@ export function createStudio(host, stations, onOpen) {
   let P = null;
   let bg = null;
   let states = {};
+  let prevStates = null;
   let hover = null;
+  let hoverBot = null;
+  let hoverZone = null;
+  let pointer = null;
+  let highlighted = null;
+  let pop = null;
   let t = 0;
   let last = performance.now();
   let raf = 0;
@@ -781,9 +920,12 @@ export function createStudio(host, stations, onOpen) {
   let placed = false;
   let centered = false;
   const taken = new Map();
+  const particles = [];
+  const wakeAt = new Map();
   const rand = (a, b) => a + Math.random() * (b - a);
+  const JUMP = 0.45;
 
-  const bots = stations.map((st, i) => ({ st, i, x: 0, y: 0, path: [], target: null, mode: 'activity', pose: 'idle', timer: 0, lookX: 0, lookY: 0, walking: false, frame: 0, step: 0, blink: false, nextBlink: 1 + Math.random() * 3, lift: 0, state: 'idle', mood: 'calm' }));
+  const bots = stations.map((st, i) => ({ st, i, x: 0, y: 0, path: [], target: null, mode: 'activity', pose: 'idle', timer: 0, lookX: 0, lookY: 0, walking: false, frame: 0, step: 0, blink: false, nextBlink: 1 + Math.random() * 3, lift: 0, state: 'idle', mood: 'calm', jump: 0, say: null, sayUntil: 0, paused: false }));
 
   function release(b) {
     for (const [id, who] of taken) if (who === b) taken.delete(id);
@@ -802,14 +944,18 @@ export function createStudio(host, stations, onOpen) {
       const x = rand(60, RX - 24);
       const y = rand(36, RY - 10);
       const i = Math.floor(y / CS) * GC + Math.floor(x / CS);
-      if (!grid[i]) return { x, y, pose: 'idle', dur: [1.2, 4], look: [0, 0] };
+      if (!grid[i]) return { x, y, pose: 'idle', dur: [0.8, 2.4], look: [0, 0] };
     }
-    return { x: 120, y: 70, pose: 'idle', dur: [1.2, 4], look: [0, 0] };
+    return { x: 120, y: 100, pose: 'idle', dur: [0.8, 2.4], look: [0, 0] };
   }
   function chooseNext(b) {
     const free = SPOTS.filter((s) => !taken.has(s.id) || taken.get(s.id) === b);
-    if (free.length && Math.random() < 0.62) goTo(b, free[Math.floor(Math.random() * free.length)]);
+    if (free.length && Math.random() < 0.6) goTo(b, free[Math.floor(Math.random() * free.length)]);
     else goTo(b, roamPoint());
+  }
+  function say(b, words, secs = 2.2) {
+    b.say = words;
+    b.sayUntil = t + secs;
   }
   function settle(b, target) {
     const dest = target === 'desk' ? deskSpot(b.i, n) : target;
@@ -826,6 +972,10 @@ export function createStudio(host, stations, onOpen) {
       b.pose = target.pose;
       b.timer = rand(...target.dur);
       [b.lookX, b.lookY] = target.look;
+      if (target.pose === 'wave') {
+        say(b, 'HI THERE!', 2.4);
+        b.jump = JUMP;
+      }
     }
   }
   // Without motion, idle bots each keep one hangout spot.
@@ -837,8 +987,8 @@ export function createStudio(host, stations, onOpen) {
       const s = states[b.st.id]?.state || 'idle';
       if (AT_DESK.has(s)) settle(b, 'desk');
       else {
-        const spot = reduceMotion.matches ? restFor(b) : order.shift();
-        if (spot && (!taken.has(spot.id))) {
+        const spot = still() ? restFor(b) : order.shift();
+        if (spot && !taken.has(spot.id)) {
           taken.set(spot.id, b);
           settle(b, spot);
           b.timer = rand(1, spot.dur[1]);
@@ -877,17 +1027,19 @@ export function createStudio(host, stations, onOpen) {
       b.state = s?.state || 'idle';
       b.mood = b.state === 'done' ? 'happy' : b.state === 'error' ? 'sad' : 'calm';
       const atDesk = AT_DESK.has(b.state);
-      if (reduceMotion.matches) {
+      if (still()) {
         if (atDesk && b.target !== 'desk') {
           release(b);
           settle(b, 'desk');
-        } else if (!atDesk && b.target === 'desk') {
+        } else if (!atDesk && (b.target === 'desk' || b.mode === 'walk')) {
           const spot = restFor(b);
+          release(b);
           taken.set(spot.id, b);
           settle(b, spot);
         }
-        b.lift = b.pose === 'sit' || b.pose === 'lounge' ? b.target.lift : 0;
+        b.lift = (b.pose === 'sit' || b.pose === 'lounge') && b.target?.lift ? b.target.lift : 0;
         b.blink = false;
+        b.jump = 0;
         if (b.mode === 'desk') [b.lookX, b.lookY] = [0, -1];
         continue;
       }
@@ -900,78 +1052,139 @@ export function createStudio(host, stations, onOpen) {
           b.nextBlink = 2 + Math.random() * 3.5;
         }
       }
-      if (atDesk && b.target !== 'desk') goTo(b, 'desk');
-      else if (!atDesk && b.target === 'desk') {
-        // The job finished: stretch for a moment, then go and do something else.
-        if (b.mode === 'desk') {
-          b.mode = 'activity';
-          b.pose = 'idle';
-          b.target = { x: b.x, y: b.y, pose: 'idle', dur: [0.6, 1.4], look: [0, 1] };
-          b.timer = rand(0.6, 1.4);
-        } else chooseNext(b);
-      }
-
-      if (b.mode === 'walk') {
-        const speed = atDesk ? 44 : 21;
-        let budget = speed * dt;
-        while (budget > 0 && b.path.length) {
-          const [tx, ty] = b.path[0];
-          const dx = tx - b.x;
-          const dy = ty - b.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist <= budget) {
-            b.x = tx;
-            b.y = ty;
-            budget -= dist;
-            b.path.shift();
-          } else {
-            b.x += (dx / dist) * budget;
-            b.y += (dy / dist) * budget;
-            b.step += budget;
-            budget = 0;
-            // Look the way it's walking, on screen.
-            const sdx = dx - dy;
-            const sdy = (dx + dy) / 2;
-            const len = Math.hypot(sdx, sdy) || 1;
-            b.lookX = Math.abs(sdx) / len > 0.35 ? Math.sign(sdx) : 0;
-            b.lookY = Math.abs(sdy) / len > 0.35 ? Math.sign(sdy) : 0;
-          }
-        }
-        b.walking = b.path.length > 0;
-        b.frame = Math.floor(b.step / 3) % 2;
-        b.lift = b.walking && b.frame ? 1 : 0;
-        if (!b.path.length) settle(b, b.target);
-      } else if (b.mode === 'desk') {
+      if (b.paused) {
+        // Someone is looking at this bot's card: it stays put and looks back.
         b.walking = false;
-        b.lookX = 0;
-        b.lookY = -1;
-        // Typing bob while working; hopping while it needs you.
-        b.lift = b.state === 'working' ? (Math.floor((t + b.i * 0.2) * 4) % 2) : b.state === 'waiting' ? Math.max(0, Math.round(Math.sin((t + b.i) * 6) * 3)) : 0;
+        b.lift = (b.pose === 'sit' || b.pose === 'lounge') && b.target?.lift ? b.target.lift : 0;
       } else {
-        b.walking = false;
-        b.timer -= dt;
-        const base = b.target?.lift || 0;
-        if (b.pose === 'sit' || b.pose === 'lounge') b.lift = base;
-        else if (b.pose === 'play') {
-          b.lift = Math.floor((t + b.i) * 5) % 2;
-          b.lookX = -1;
-          b.lookY = Math.floor((t + b.i) * 1.3) % 2 ? -1 : 0;
-        } else if (b.pose === 'pong') {
-          [b.lookX, b.lookY] = b.target.look;
-          b.lift = Math.floor((t + b.i * 0.3) * 3) % 2;
-        } else if (b.pose === 'dance') {
-          b.lift = Math.max(0, Math.round(Math.abs(Math.sin((t + b.i) * 5)) * 4));
-          b.lookX = Math.floor(t * 2) % 2 ? 1 : -1;
-        } else {
-          b.lift = b.mood === 'happy' && (t + b.i) % 2.2 < 0.25 ? 2 : 0;
-          if (Math.random() < dt * 0.8) {
-            b.lookX = [-1, 0, 1][Math.floor(Math.random() * 3)];
-            b.lookY = [-1, 0, 0, 1][Math.floor(Math.random() * 4)];
-          }
+        if (atDesk && b.target !== 'desk') {
+          goTo(b, 'desk');
+          say(b, 'TO MY DESK!', 1.6);
+        } else if (!atDesk && b.target === 'desk') {
+          // The job finished: stretch for a moment, then go and do something else.
+          if (b.mode === 'desk') {
+            b.mode = 'activity';
+            b.pose = 'idle';
+            b.target = { x: b.x, y: b.y, pose: 'idle', dur: [0.6, 1.4], look: [0, 1] };
+            b.timer = rand(0.6, 1.4);
+          } else chooseNext(b);
         }
-        if (b.timer <= 0) chooseNext(b);
+
+        if (b.mode === 'walk') {
+          const speed = atDesk ? 46 : 27;
+          let budget = speed * dt;
+          while (budget > 0 && b.path.length) {
+            const [tx, ty] = b.path[0];
+            const dx = tx - b.x;
+            const dy = ty - b.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= budget) {
+              b.x = tx;
+              b.y = ty;
+              budget -= dist;
+              b.path.shift();
+            } else {
+              b.x += (dx / dist) * budget;
+              b.y += (dy / dist) * budget;
+              b.step += budget;
+              budget = 0;
+              // Look the way it's walking, on screen.
+              const sdx = dx - dy;
+              const sdy = (dx + dy) / 2;
+              const len = Math.hypot(sdx, sdy) || 1;
+              b.lookX = Math.abs(sdx) / len > 0.35 ? Math.sign(sdx) : 0;
+              b.lookY = Math.abs(sdy) / len > 0.35 ? Math.sign(sdy) : 0;
+            }
+          }
+          b.walking = b.path.length > 0;
+          b.frame = Math.floor(b.step / 3) % 2;
+          b.lift = b.walking && b.frame ? 1 : 0;
+          if (!b.path.length) settle(b, b.target);
+        } else if (b.mode === 'desk') {
+          b.walking = false;
+          b.lookX = 0;
+          b.lookY = -1;
+          // Typing bob while working; hopping while it needs you.
+          b.lift = b.state === 'working' ? (Math.floor((t + b.i * 0.2) * 4) % 2) : b.state === 'waiting' ? Math.max(0, Math.round(Math.sin((t + b.i) * 6) * 3)) : 0;
+        } else {
+          b.walking = false;
+          b.timer -= dt;
+          const base = b.target?.lift || 0;
+          if (b.pose === 'sit' || b.pose === 'lounge') b.lift = base;
+          else if (b.pose === 'play') {
+            b.lift = Math.floor((t + b.i) * 5) % 2;
+            b.lookX = -1;
+            b.lookY = Math.floor((t + b.i) * 1.3) % 2 ? -1 : 0;
+          } else if (b.pose === 'pong') {
+            [b.lookX, b.lookY] = b.target.look;
+            b.lift = Math.floor((t + b.i * 0.3) * 3) % 2;
+          } else if (b.pose === 'dance') {
+            b.lift = Math.max(0, Math.round(Math.abs(Math.sin((t + b.i) * 5)) * 4));
+            b.lookX = Math.floor(t * 2) % 2 ? 1 : -1;
+          } else if (b.pose === 'wave') {
+            b.lift = Math.max(0, Math.round(Math.sin(t * 8) * 2));
+            b.lookY = 1;
+          } else {
+            b.lift = b.mood === 'happy' && (t + b.i) % 2.2 < 0.25 ? 2 : 0;
+            if (Math.random() < dt * 0.8) {
+              b.lookX = [-1, 0, 1][Math.floor(Math.random() * 3)];
+              b.lookY = [-1, 0, 0, 1][Math.floor(Math.random() * 4)];
+            }
+          }
+          if (b.timer <= 0) chooseNext(b);
+        }
+      }
+      // Eyes follow the pointer when it's close and the bot isn't busy with something.
+      const free = b.paused || b === hoverBot || (b.mode === 'activity' && ['idle', 'wave', 'lounge', 'sit'].includes(b.pose));
+      if (pointer && free) {
+        const [fx, fy] = iso(b.x, b.y);
+        const dx = pointer.x - fx;
+        const dy = pointer.y - (fy - 8 - b.lift);
+        if (Math.hypot(dx, dy) < 150) {
+          b.lookX = Math.abs(dx) > 5 ? Math.sign(dx) : 0;
+          b.lookY = Math.abs(dy) > 5 ? Math.sign(dy) : 0;
+        }
+      }
+      if (b.jump > 0) {
+        b.jump = Math.max(0, b.jump - dt);
+        b.lift += Math.round(Math.sin(Math.PI * (1 - b.jump / JUMP)) * 7);
       }
     }
+  }
+
+  // ---- Effects ----
+  function burst(kind, x, y, count, opts = {}) {
+    if (still()) return;
+    for (let i = 0; i < count && particles.length < 320; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = rand(opts.speed?.[0] ?? 20, opts.speed?.[1] ?? 60);
+      const max = rand(opts.life?.[0] ?? 0.8, opts.life?.[1] ?? 1.5);
+      particles.push({
+        kind, x, y, max, life: max,
+        vx: Math.cos(a) * sp * (opts.spreadX ?? 1),
+        vy: opts.up ? -Math.abs(Math.sin(a) * sp) - (opts.up || 0) : Math.sin(a) * sp,
+        g: opts.g ?? 0, drag: opts.drag ?? 0,
+        c: opts.color || CONFETTI[Math.floor(Math.random() * CONFETTI.length)], spin: Math.random() < 0.5,
+      });
+    }
+  }
+  function ring(wx, wy, c = '#ffe066') {
+    if (still()) return;
+    particles.push({ kind: 'ring', wx, wy, x: 0, y: 0, vx: 0, vy: 0, max: 0.7, life: 0.7, c });
+  }
+  const headOf = (b) => {
+    const [fx, fy] = iso(b.x, b.y);
+    return [fx, fy - 14 - b.lift];
+  };
+
+  function lineFor(b) {
+    const s = states[b.st.id];
+    if (b.state === 'working') return `WORKING ${s?.job?.progress || 0}%`;
+    if (b.state === 'waiting') return 'NEEDS YOU!';
+    if (b.state === 'error') return 'OOPS, IT FAILED';
+    if (b.mode === 'walk') return b.target === 'desk' ? 'TO MY DESK!' : 'ON MY WAY';
+    const byPose = { sit: 'COFFEE BREAK', play: 'HIGH SCORE!', dance: 'DANCE BREAK', pong: 'PING... PONG!', lounge: 'WATCHING TV', wave: 'HI THERE!' };
+    return byPose[b.pose] || (b.state === 'done' ? 'ALL DONE!' : 'NOTHING TO DO');
   }
 
   // ---- Live parts of the room ----
@@ -985,6 +1198,17 @@ export function createStudio(host, stations, onOpen) {
         const u = u0 + 2 + Math.floor(rnd() * (w - 4));
         const z = z0 + 8 + Math.floor(rnd() * (h - 10));
         if (Math.floor(tt * 1.4 + i * 1.9) % 6 !== 0) planeRect(ctx, 'y', 0, u, z, 1, 1, P.star);
+      }
+      // Now and then a shooting star.
+      const sp = (tt * 0.13) % 1;
+      if (sp < 0.12) {
+        const u = u0 + 20 + Math.round((sp / 0.12) * (w - 40));
+        const z = z0 + h - 4 - Math.round((sp / 0.12) * 6);
+        for (let j = 0; j < 6; j++) {
+          ctx.globalAlpha = 1 - j / 6;
+          planeRect(ctx, 'y', 0, u - j * 2, z + Math.round(j * 0.5), 2, 1, P.star);
+        }
+        ctx.globalAlpha = 1;
       }
     }
     const [mx, my] = iso(u0 + 34, 0, z0 + 15);
@@ -1017,12 +1241,13 @@ export function createStudio(host, stations, onOpen) {
   }
   function drawSigns(tt, anyWorking) {
     const flick = (seed) => Math.floor(tt * 10 + seed) % 41 === 0;
+    const hz = (id) => hoverZone?.id === id;
     neonSign('y', 'ON AIR', 62, 76, 2, anyWorking && !flick(0), P.neon, P.neonGlow);
-    neonSign('x', 'CAFE', 64, 72, 2, !flick(13), P.neon, P.neonGlow);
-    neonSign('x', 'ARCADE', 127, 74, 2, !flick(27), P.neon2, P.neon2Glow);
+    neonSign('x', 'CAFE', 64, 72, 2, !flick(13) || hz('cafe'), P.neon, hz('cafe') ? 'rgba(255,79,216,0.45)' : P.neonGlow);
+    neonSign('x', 'ARCADE', 127, 74, 2, !flick(27) || hz('arcade'), P.neon2, hz('arcade') ? 'rgba(76,201,240,0.45)' : P.neon2Glow);
     // Coin lights under the arcade sign.
     ['#ff3f6c', '#ffe066', '#7dffb2', '#4cc9f0'].forEach((c, i) => {
-      const on = Math.floor(tt * 3) % 4 === i;
+      const on = Math.floor(tt * (hz('arcade') ? 9 : 3)) % 4 === i;
       planeRect(ctx, 'x', 0, 116 - i * 8, 56, 3, 3, on ? c : shade(c, -0.55));
     });
   }
@@ -1038,13 +1263,14 @@ export function createStudio(host, stations, onOpen) {
       rect(ctx, x - 2, top + 1, 5, 1, '#ffd98a');
     }
   }
+  const atSpot = (id) => bots.some((b) => b.target?.id === id && b.mode === 'activity');
   function drawArcade(tt) {
     CABINETS.forEach((cab, ci) => {
       const playing = atSpot(`arcade${ci}`);
       const bgc = ci ? '#1b0f3a' : '#0f1a3a';
       planeRect(ctx, 'x', 14, cab.y0 + 2, 16, 12, 12, '#05060f');
       planeRect(ctx, 'x', 14, cab.y0 + 3, 17, 10, 10, bgc);
-      if (playing || reduceMotion.matches) {
+      if (playing || still()) {
         // A tiny game: a ship that moves and a falling block.
         const u = cab.y0 + 4 + (Math.floor(tt * 4 + ci * 3) % 8);
         planeRect(ctx, 'x', 14, u, 18, 2, 1, ci ? '#ffe066' : '#7dffb2');
@@ -1057,7 +1283,7 @@ export function createStudio(host, stations, onOpen) {
     });
   }
   function drawPad(tt) {
-    const dancing = atSpot('dance');
+    const dancing = atSpot('dance') || hoverZone?.id === 'dance';
     const cols = ['#ff4fd8', '#4cc9f0', '#7dffb2', '#ffe066', '#a78bfa', '#ffffff'];
     const tw = PAD.w / 4;
     const td = PAD.d / 4;
@@ -1070,20 +1296,46 @@ export function createStudio(host, stations, onOpen) {
     }
   }
 
-  const atSpot = (id) => bots.some((b) => b.target?.id === id && b.mode === 'activity');
   function draw() {
     if (!bg) return;
     ctx.setTransform(k, 0, 0, k, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(bg, 0, 0);
-    const tt = reduceMotion.matches ? 0 : t;
+    const tt = still() ? 0 : t;
     const anyWorking = Object.values(states).some((s) => s.state === 'working');
     drawWindow(tt);
-    drawSigns(tt, anyWorking || reduceMotion.matches);
+    drawSigns(tt, anyWorking || still());
     drawPad(tt);
     drawArcade(tt);
     drawLamps();
-    for (let i = 0; i < n; i++) drawMonitor(ctx, i, n, stations[i], states[stations[i].id], tt, hover === stations[i].id, P);
+    for (let i = 0; i < n; i++) {
+      const st = stations[i];
+      const w0 = wakeAt.get(i);
+      const m = monitorBox(i, n);
+      drawMonitor(ctx, i, n, st, states[st.id], tt, hover === st.id || highlighted === st.id, P, {
+        wake: w0 != null && !still() ? (t - w0) / 0.5 : null,
+        peek: hover === st.id && !hoverBot,
+        lookX: pointer ? Math.sign(Math.round((pointer.x - m.cx) / 12)) : 0,
+      });
+    }
+
+    // Zone under the pointer: a glowing outline on the floor.
+    if (hoverZone && placed) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+      ctx.globalAlpha = still() ? 0.8 : 0.45 + pulse * 0.45;
+      for (const id of hoverZone.spots) {
+        const s = SPOTS.find((q) => q.id === id);
+        floorRing(ctx, s.x, s.y, 6, taken.has(id) ? '#ff6b8b' : '#ffe066');
+      }
+      ctx.globalAlpha = 1;
+    }
+    // The bot picked in the crew list gets a spotlight ring.
+    const hb = highlighted && bots.find((b) => b.st.id === highlighted);
+    if (hb && placed) {
+      const r = 7 + (still() ? 0 : Math.round(Math.sin(t * 5) * 1.5));
+      floorRing(ctx, hb.x, hb.y, r, '#ffe066');
+      floorRing(ctx, hb.x, hb.y, r + 2, 'rgba(255,224,102,0.45)');
+    }
 
     // Furniture and bots, back to front.
     const items = [
@@ -1091,24 +1343,42 @@ export function createStudio(host, stations, onOpen) {
       ...BEANBAGS.map((b) => ({ key: b.x + b.y, draw: () => drawBeanbag(ctx, b, P) })),
       ...PLANTS.map((p) => ({ key: p.x + p.y, draw: () => drawPlant(ctx, p, P) })),
       { key: PONG.x0 + PONG.w / 2 + PONG.y0 + PONG.d / 2, draw: () => drawPongTable(ctx, P) },
-      ...(atSpot('pong0') || atSpot('pong1') || reduceMotion.matches ? [{ key: PONG.x0 + PONG.w / 2 + PONG.y0 + PONG.d / 2 + 0.5, draw: () => drawBall(ctx, tt) }] : []),
-      { key: TV.x0 + TV.w / 2 + TV.y0 + TV.d / 2, draw: () => drawTv(ctx, P, tt, atSpot('bean0') || atSpot('bean1')) },
+      ...(atSpot('pong0') || atSpot('pong1') || still() ? [{ key: PONG.x0 + PONG.w / 2 + PONG.y0 + PONG.d / 2 + 0.5, draw: () => drawBall(ctx, tt) }] : []),
+      { key: TV.x0 + TV.w / 2 + TV.y0 + TV.d / 2, draw: () => drawTv(ctx, P, tt, atSpot('bean0') || atSpot('bean1') || hoverZone?.id === 'tv') },
       ...(placed ? bots : []).map((b) => ({ key: b.x + b.y + 0.01, draw: () => drawBot(ctx, b, tt, P) })),
     ].sort((a, b) => a.key - b.key);
     for (const it of items) it.draw();
+    drawParticles(ctx, particles);
 
-    // Name tag over the hovered bot.
-    if (hover) {
-      const b = bots.find((x) => x.st.id === hover);
-      if (b) {
-        const [fx, fy] = iso(b.x, b.y);
-        const name = b.st.bot.toUpperCase();
-        const w = textWidth(name) + 6;
-        const nx = Math.max(1, Math.min(W - w - 1, Math.round(fx - w / 2)));
-        const ny = Math.round(fy) - 13 - b.lift - (b.state === 'waiting' ? 25 : 14);
-        rect(ctx, nx, ny, w, 9, INK);
-        text(ctx, name, nx + 3, ny + 2, '#ffffff');
+    if (hb && placed) {
+      const [hx, hy] = headOf(hb);
+      const bob = still() ? 0 : Math.round(Math.abs(Math.sin(t * 4)) * 3);
+      bits(ctx, ['1111111', '0111110', '0011100', '0001000'], Math.round(hx) - 3, Math.round(hy) - 12 - bob, '#ffe066');
+    }
+    // Speech: the hovered bot says its name and what it's up to; others say short things.
+    if (placed) {
+      for (const b of bots) {
+        if (b === hoverBot || (pop && pop.bot === b)) continue;
+        if (b.say && t < b.sayUntil) {
+          const [hx, hy] = headOf(b);
+          bubble(ctx, hx, hy - (b.state === 'waiting' ? 12 : 1), [b.say], [INK]);
+        }
       }
+      const tb = hoverBot && hoverBot !== pop?.bot ? hoverBot : null;
+      if (tb) {
+        const [hx, hy] = headOf(tb);
+        bubble(ctx, hx, hy - (tb.state === 'waiting' ? 12 : 1), [tb.st.bot.toUpperCase(), lineFor(tb)], [CREW[tb.st.id]?.color ? shade(CREW[tb.st.id].color, -0.45) : INK, INK]);
+      }
+    }
+    if (hoverZone && !hoverBot) {
+      const r = hoverZone.rect || (() => {
+        const [x0, y0, x1, y1] = hoverZone.floor;
+        const pts = [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)];
+        return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+      })();
+      const free = hoverZone.spots.some((id) => !taken.has(id));
+      const lines = still() ? [hoverZone.name] : [hoverZone.name, free ? 'CLICK TO SEND A BOT' : 'ALL TAKEN'];
+      bubble(ctx, (r[0] + r[2]) / 2, r[1] - 2, lines, ['#b0306f', INK]);
     }
   }
 
@@ -1116,10 +1386,12 @@ export function createStudio(host, stations, onOpen) {
     raf = 0;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!reduceMotion.matches) t += dt;
+    if (!still()) t += dt;
     stepBots(dt);
+    stepParticles(particles, dt);
+    if (pop) placePop();
     draw();
-    if (visible && !reduceMotion.matches && !document.hidden) raf = requestAnimationFrame(frame);
+    if (visible && !still() && !document.hidden) raf = requestAnimationFrame(frame);
   }
   function start() {
     if (raf || !bg) return;
@@ -1130,44 +1402,190 @@ export function createStudio(host, stations, onOpen) {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
   }
+  const redraw = () => {
+    if (!raf) draw();
+  };
 
-  // What's under the pointer: a bot first (front to back), then a monitor.
+  // ---- Pointer: what's under it -------------------------------------------------------------
   function hit(e) {
     const r = canvas.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * W;
     const y = ((e.clientY - r.top) / r.height) * H;
+    const out = { x, y };
+    if (!placed) return out;
     const b = [...bots].sort((a, c) => c.x + c.y - (a.x + a.y)).find((q) => {
       const [fx, fy] = iso(q.x, q.y);
       return x >= fx - 9 && x <= fx + 9 && y >= fy - 18 - q.lift && y <= fy + 2;
     });
-    if (b) return b.st;
+    if (b) return { ...out, kind: 'bot', bot: b };
     for (let i = n - 1; i >= 0; i--) {
       const m = monitorBox(i, n);
-      if (x >= m.cx - 22 && x <= m.cx + 22 && y >= monitorTop(i, n, stations[i]) && y <= m.base + 2) return stations[i];
+      if (x >= m.cx - 22 && x <= m.cx + 22 && y >= monitorTop(i, n, stations[i]) && y <= m.base + 2) return { ...out, kind: 'monitor', st: stations[i] };
     }
-    return null;
+    const [wx, wy] = toWorld(x, y);
+    for (const z of ZONES) {
+      const inRect = z.rect && x >= z.rect[0] && x <= z.rect[2] && y >= z.rect[1] && y <= z.rect[3];
+      const onFloor = z.floor && wx >= z.floor[0] && wx <= z.floor[2] && wy >= z.floor[1] && wy <= z.floor[3];
+      if (inRect || onFloor) return { ...out, kind: 'zone', zone: z };
+    }
+    if (wx > 6 && wx < RX - 6 && wy > 30 && wy < RY - 6 && !grid[Math.floor(wy / CS) * GC + Math.floor(wx / CS)]) return { ...out, kind: 'floor', wx, wy };
+    return out;
   }
+  const available = () => bots.filter((b) => !AT_DESK.has(b.state) && !b.paused);
+  const nearest = (list, wx, wy) => list.sort((a, b) => Math.hypot(a.x - wx, a.y - wy) - Math.hypot(b.x - wx, b.y - wy))[0];
+
   const onMove = (e) => {
-    const st = hit(e);
-    const id = st?.id || null;
-    canvas.style.cursor = st ? 'pointer' : '';
-    if (id !== hover) {
-      hover = id;
-      if (!raf) draw();
-    }
+    const h = hit(e);
+    pointer = { x: h.x, y: h.y };
+    const nextBot = h.kind === 'bot' ? h.bot : null;
+    if (nextBot && nextBot !== hoverBot && !still()) nextBot.jump = nextBot.jump || JUMP;
+    hoverBot = nextBot;
+    hoverZone = h.kind === 'zone' ? h.zone : null;
+    hover = h.kind === 'bot' ? h.bot.st.id : h.kind === 'monitor' ? h.st.id : null;
+    canvas.style.cursor = h.kind === 'bot' || h.kind === 'monitor' || h.kind === 'zone' ? 'pointer' : h.kind === 'floor' && !still() ? 'crosshair' : '';
+    redraw();
   };
   const onLeave = () => {
+    pointer = null;
     hover = null;
+    hoverBot = null;
+    hoverZone = null;
     canvas.style.cursor = '';
-    if (!raf) draw();
+    redraw();
   };
   const onClick = (e) => {
-    const st = hit(e);
-    if (st) onOpen(st);
+    const h = hit(e);
+    if (h.kind === 'bot') {
+      const b = h.bot;
+      if (pop?.bot === b) closePop();
+      else openPop(b);
+      b.jump = JUMP;
+      burst('heart', ...headOf(b), 4, { speed: [8, 18], up: 14, life: [0.8, 1.3], color: '#ff6fae' });
+    } else if (h.kind === 'monitor') {
+      closePop();
+      const m = monitorBox(stations.indexOf(h.st), n);
+      burst('spark', m.cx, m.my + 10, 8, { speed: [20, 45], life: [0.3, 0.6], color: '#ffe066' });
+      onOpen(h.st);
+    } else if (h.kind === 'zone') {
+      closePop();
+      if (still()) return;
+      const z = h.zone;
+      const spot = z.spots.map((id) => SPOTS.find((s) => s.id === id)).find((s) => !taken.has(s.id));
+      if (!spot) {
+        const who = taken.get(z.spots[0]);
+        if (who) {
+          who.jump = JUMP;
+          say(who, 'BUSY HERE!', 1.6);
+        }
+        return;
+      }
+      const b = nearest(available().filter((q) => !z.spots.includes(q.target?.id)), spot.x, spot.y);
+      if (!b) return;
+      goTo(b, spot);
+      say(b, 'ON MY WAY!', 1.6);
+      b.jump = JUMP;
+      ring(spot.x, spot.y);
+    } else if (h.kind === 'floor') {
+      closePop();
+      if (still()) return;
+      const b = nearest(available(), h.wx, h.wy);
+      if (!b) return;
+      goTo(b, { x: h.wx, y: h.wy, pose: 'wave', dur: [2.5, 3.5], look: [0, 1] });
+      say(b, 'COMING!', 1.4);
+      ring(h.wx, h.wy);
+    } else closePop();
+    redraw();
   };
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerleave', onLeave);
   canvas.addEventListener('click', onClick);
+
+  // ---- A bot's card ------------------------------------------------------------------------------
+  function openPop(b) {
+    closePop();
+    const s = states[b.st.id];
+    const el = document.createElement('div');
+    el.className = 'studio-pop';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', `${b.st.bot}, ${b.st.role}`);
+    const head = document.createElement('div');
+    head.className = 'studio-pop-head';
+    const dot = document.createElement('span');
+    dot.className = 'studio-pop-dot';
+    dot.style.background = CREW[b.st.id]?.color || '#fff';
+    const name = document.createElement('strong');
+    name.textContent = b.st.bot;
+    const role = document.createElement('span');
+    role.className = 'muted small';
+    role.textContent = b.st.role;
+    const x = document.createElement('button');
+    x.className = 'studio-pop-x';
+    x.type = 'button';
+    x.setAttribute('aria-label', 'Close');
+    x.textContent = '×';
+    x.onclick = () => closePop();
+    head.append(dot, name, role, x);
+    const p = document.createElement('p');
+    p.className = 'small studio-pop-text';
+    p.textContent = s && s.state !== 'idle' ? s.text : b.st.does;
+    const actions = document.createElement('div');
+    actions.className = 'studio-pop-actions';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'btn btn-small btn-primary';
+    open.textContent = `Open ${b.st.role}`;
+    open.onclick = () => {
+      closePop();
+      onOpen(b.st);
+    };
+    const hi = document.createElement('button');
+    hi.type = 'button';
+    hi.className = 'btn btn-small';
+    hi.textContent = 'Say hi';
+    hi.onclick = () => {
+      b.jump = JUMP;
+      say(b, ['HELLO!', 'HEY!', 'HI HI!', 'YO!'][Math.floor(Math.random() * 4)], 1.6);
+      burst('heart', ...headOf(b), 5, { speed: [8, 18], up: 14, life: [0.8, 1.3], color: '#ff6fae' });
+      redraw();
+    };
+    actions.append(open, hi);
+    el.append(head, p, actions);
+    host.append(el);
+    b.paused = true;
+    pop = { el, bot: b };
+    placePop();
+    requestAnimationFrame(() => el.classList.add('in'));
+    open.focus({ preventScroll: true });
+  }
+  function placePop() {
+    if (!pop) return;
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    const [hx, hy] = headOf(pop.bot);
+    const px = (hx / W) * cw;
+    const py = (hy / H) * ch;
+    const w = pop.el.offsetWidth || 220;
+    const left = Math.max(w / 2 + 6, Math.min(cw - w / 2 - 6, px));
+    const below = py - (pop.el.offsetHeight || 120) - 34 < 0;
+    pop.el.style.left = `${left}px`;
+    pop.el.style.top = below ? `${((iso(pop.bot.x, pop.bot.y)[1] + 4) / H) * ch}px` : `${py - 30}px`;
+    pop.el.classList.toggle('below', below);
+  }
+  function closePop() {
+    if (!pop) return;
+    pop.bot.paused = false;
+    pop.el.remove();
+    pop = null;
+    redraw();
+  }
+  const onKey = (e) => {
+    if (e.key === 'Escape' && pop) closePop();
+  };
+  const onDocDown = (e) => {
+    if (pop && !pop.el.contains(e.target) && e.target !== canvas) closePop();
+  };
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('pointerdown', onDocDown);
 
   const ro = new ResizeObserver(() => layout());
   ro.observe(host);
@@ -1181,11 +1599,11 @@ export function createStudio(host, stations, onOpen) {
   document.addEventListener('visibilitychange', onVis);
   const onScheme = () => layout();
   darkMq.addEventListener('change', onScheme);
-  const onMotion = () => {
+  const offMotion = onMotion(() => {
+    stepBots(0);
     layout();
     start();
-  };
-  reduceMotion.addEventListener('change', onMotion);
+  });
 
   layout();
   start();
@@ -1194,19 +1612,50 @@ export function createStudio(host, stations, onOpen) {
     update(next) {
       states = next;
       if (!placed) place();
+      // React to changes: a monitor wakes up, confetti when a job is done, a puff on failure.
+      if (prevStates) {
+        stations.forEach((st, i) => {
+          const a = prevStates[st.id] || 'idle';
+          const b = next[st.id]?.state || 'idle';
+          if (a === b) return;
+          const m = monitorBox(i, n);
+          const bot = bots[i];
+          if ((b === 'working' || b === 'waiting') && a !== 'working' && a !== 'waiting') {
+            wakeAt.set(i, t);
+            burst('spark', m.cx, m.my + 4, 10, { speed: [25, 55], life: [0.4, 0.8], color: '#ffe066' });
+          }
+          if (b === 'done') {
+            burst('confetti', m.cx, m.my - 6, 36, { speed: [30, 80], up: 30, g: 120, drag: 1.5, life: [1.2, 2] });
+            bot.jump = JUMP;
+            say(bot, 'ALL DONE!', 2.6);
+          }
+          if (b === 'error') {
+            burst('puff', m.cx + 10, m.my - 2, 6, { speed: [5, 14], up: 10, life: [0.8, 1.4], color: 'rgba(190,190,220,0.8)' });
+            say(bot, 'OOPS!', 2.4);
+          }
+        });
+      }
+      prevStates = Object.fromEntries(stations.map((st) => [st.id, next[st.id]?.state || 'idle']));
       const words = { idle: 'asleep', working: 'working', waiting: 'waiting for you', done: 'done', error: 'stuck on an error' };
       canvas.setAttribute('aria-label', `Studio. ${stations.map((st) => `${st.bot}, ${st.role}: ${words[next[st.id]?.state || 'idle']}`).join('. ')}.`);
       stepBots(0);
       draw();
       start();
     },
+    highlight(id) {
+      highlighted = id;
+      redraw();
+    },
     destroy() {
       stop();
+      closePop();
       ro.disconnect();
       io.disconnect();
+      offMotion();
       document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDocDown);
       darkMq.removeEventListener('change', onScheme);
-      reduceMotion.removeEventListener('change', onMotion);
       canvas.remove();
     },
   };

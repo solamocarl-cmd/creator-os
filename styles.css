@@ -331,8 +331,29 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 /* On narrow screens the room keeps a readable size and scrolls sideways inside its panel. */
 .studio-scene { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
 @media (max-width: 760px) { .studio-canvas { width: 720px; max-width: none; } }
-.studio-hint { display: none; margin: 0; padding: 8px 14px; }
-@media (max-width: 760px) { .studio-hint { display: block; } }
+.studio-panel { position: relative; }
+.studio-scene { position: relative; }
+.studio-hint { margin: 0; padding: 8px 14px; border-top: 2px solid var(--line); }
+.studio-hint-swipe { display: none; }
+@media (max-width: 760px) { .studio-hint-swipe { display: inline; } }
+.studio-motion { position: absolute; top: 10px; right: 10px; z-index: 2; gap: 6px; background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(4px); }
+.studio-motion svg { width: 12px; height: 12px; fill: currentColor; }
+.studio-motion span { font-family: var(--font-pixel); font-size: 0.72rem; letter-spacing: 0.04em; }
+
+/* A bot's card, over the scene. */
+.studio-pop { position: absolute; z-index: 3; width: min(250px, 80vw); transform: translate(-50%, calc(-100% + 6px)) scale(0.92); opacity: 0; padding: 10px 12px 12px; background: var(--surface); color: var(--fg); border: 2px solid var(--accent); border-radius: 4px; box-shadow: 0 4px 0 var(--hard), 0 0 24px var(--glow); transition: opacity 0.16s, transform 0.18s cubic-bezier(.3,1.6,.5,1); }
+.studio-pop.in { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+.studio-pop.below { transform: translate(-50%, 4px) scale(0.92); }
+.studio-pop.below.in { transform: translate(-50%, 10px) scale(1); }
+.studio-pop::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: 12px; height: 12px; background: var(--surface); border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: translateX(-50%) rotate(45deg); }
+.studio-pop.below::after { bottom: auto; top: -8px; transform: translateX(-50%) rotate(225deg); }
+.studio-pop-head { display: flex; align-items: center; gap: 8px; }
+.studio-pop-head strong { font-family: var(--font-pixel); font-weight: 700; letter-spacing: 0.03em; }
+.studio-pop-dot { width: 12px; height: 12px; border-radius: 2px; box-shadow: 0 0 0 2px var(--hard); }
+.studio-pop-x { margin-left: auto; appearance: none; border: 0; background: transparent; color: var(--muted); font-size: 1.3rem; line-height: 1; width: 28px; height: 28px; cursor: pointer; border-radius: 3px; }
+.studio-pop-x:hover { color: var(--fg); background: var(--surface-2); }
+.studio-pop-text { margin: 6px 0 10px; color: var(--muted); }
+.studio-pop-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.35; } }
 
 .roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -507,9 +528,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .history > li { padding: 8px 0; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
 .diff { margin: 0; padding-left: 1.2em; color: var(--muted); }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
-}
+/* Animations follow the Display setting (by default, the device's reduce-motion setting). */
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after { animation: none !important; transition: none !important; }
+:root[data-motion="off"] .px-burst { display: none; }
 
 #media-probe-host { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; overflow: hidden; opacity: 0.01; pointer-events: none; }
 #media-probe-host video { width: 2px; height: 2px; }
@@ -583,6 +604,67 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   .nav-item { border-left: 3px solid transparent; }
   .nav-item.active { border-left-color: var(--accent); background: var(--surface-2); color: var(--fg); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .btn { transition: none; }
-}
+
+
+/* ---- Interactive effects ------------------------------------------------------------------
+   Off when the Display setting turns animations off (see the data-motion rule above). */
+@keyframes view-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.view.entering > * { animation: view-in 0.42s cubic-bezier(.2,.9,.3,1.15) both; }
+.view.entering > *:nth-child(2) { animation-delay: 0.05s; }
+.view.entering > *:nth-child(3) { animation-delay: 0.1s; }
+.view.entering > *:nth-child(4) { animation-delay: 0.15s; }
+.view.entering > *:nth-child(5) { animation-delay: 0.2s; }
+.view.entering > *:nth-child(n+6) { animation-delay: 0.25s; }
+
+/* Buttons lift on hover, and primary buttons get a moving shine. */
+.btn { position: relative; overflow: hidden; transition: transform 0.12s cubic-bezier(.3,1.6,.5,1), box-shadow 0.12s, filter 0.15s, border-color 0.15s; }
+.btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 5px 0 var(--btn-shadow); }
+.btn-primary:hover:not(:disabled) { box-shadow: 0 5px 0 color-mix(in srgb, var(--accent) 45%, #000), 0 0 22px var(--glow); }
+.btn:active:not(:disabled) { transform: translateY(2px); transition-duration: 0.04s; }
+.btn-primary::after { content: ""; position: absolute; top: -20%; bottom: -20%; left: -60%; width: 40%; background: linear-gradient(100deg, transparent, rgba(255,255,255,0.45), transparent); transform: skewX(-18deg); pointer-events: none; }
+.btn-primary:hover:not(:disabled)::after { animation: shine 0.7s ease-out; }
+@keyframes shine { to { left: 130%; } }
+
+/* Pixels that fly out of a pressed button. */
+.px-burst { position: fixed; z-index: 400; width: 5px; height: 5px; margin: -2px 0 0 -2px; pointer-events: none; animation: px-burst 0.5s cubic-bezier(.2,.8,.4,1) forwards; }
+@keyframes px-burst { from { transform: translate(0, 0) scale(1); opacity: 1; } to { transform: translate(var(--dx), var(--dy)) scale(0.4); opacity: 0; } }
+
+/* Navigation: icons hop on hover, the active one glows. */
+.nav-item svg, .topbar-link svg { transition: transform 0.18s cubic-bezier(.3,1.8,.5,1); }
+.nav-item:hover svg, .topbar-link:hover svg { transform: translateY(-3px) rotate(-6deg); }
+.nav-item.active svg { filter: drop-shadow(0 0 6px var(--glow)); }
+.topbar-link:hover svg { transform: rotate(60deg); }
+.brand img, .brand svg { transition: transform 0.3s cubic-bezier(.3,1.8,.5,1); }
+.brand:hover img, .brand:hover svg { transform: rotate(-12deg) scale(1.1); }
+
+/* The neon line under the top bar shimmers. */
+.topbar::after { background: linear-gradient(90deg, var(--accent), var(--accent-2), #ffe066, var(--accent)); background-size: 300% 100%; animation: shimmer 6s linear infinite; opacity: 0.8; }
+@keyframes shimmer { to { background-position: 300% 0; } }
+
+/* Cards and crew rows respond to the pointer. */
+.card { transition: transform 0.16s cubic-bezier(.3,1.6,.5,1), box-shadow 0.16s, border-color 0.16s; }
+.card-click:hover { transform: translateY(-4px); box-shadow: 0 8px 0 var(--hard), 0 0 20px var(--glow); }
+.card-thumb img { transition: transform 0.4s; }
+.card-click:hover .card-thumb img { transform: scale(1.05); }
+.roster-btn { transition: background 0.15s, transform 0.15s; }
+.roster-btn:hover, .roster-btn:focus-visible { transform: translateX(4px); }
+.roster-btn:hover .lamp-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+.is-working .lamp-dot { box-shadow: 0 0 10px var(--accent); }
+.is-done .lamp-dot { background: var(--ok); }
+.is-error .lamp-dot { background: var(--err); animation: pulse 0.5s infinite alternate; }
+
+/* Busy things look busy: chips pulse, progress stripes move. */
+.chip-working { animation: chip-glow 1.2s ease-in-out infinite alternate; }
+@keyframes chip-glow { to { box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 55%, transparent); } }
+.progress-fill { background-size: 16px 100%; animation: stripes 0.6s linear infinite; }
+@keyframes stripes { to { background-position: 16px 0; } }
+
+/* Toasts pop in. */
+@keyframes toast-in { from { opacity: 0; transform: translateY(14px) scale(0.92); } to { opacity: 1; transform: none; } }
+.toast { animation: toast-in 0.28s cubic-bezier(.3,1.6,.5,1); }
+
+/* Panels glow faintly at the edge when you're working in them. */
+.panel { transition: border-color 0.2s, box-shadow 0.2s; }
+.panel:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+input, select, textarea { transition: border-color 0.15s, box-shadow 0.15s; }
+input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }

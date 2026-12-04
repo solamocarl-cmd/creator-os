@@ -3,6 +3,10 @@ import { STATIONS, listJobs, stationState, onJobs } from '../jobs.js';
 import { createStudio } from '../studio.js';
 import { listProjects, listAssets, listBlueprints, blueprintSuggestions } from '../store.js';
 import { state } from '../state.js';
+import { motionOn, setMotion, onMotion } from '../motion.js';
+
+const ICON_PAUSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z"/></svg>';
+const ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>';
 
 const STATE_LABEL = { idle: 'Idle', working: 'Working', waiting: 'Needs you', done: 'Done', error: 'Failed' };
 
@@ -27,6 +31,14 @@ export async function renderStudio(view) {
   const roster = h('ul', { class: 'roster' });
   const feed = h('ol', { class: 'feed' });
   const intro = h('div');
+  const motionBtn = h('button', { class: 'btn btn-small studio-motion', type: 'button', onclick: () => setMotion(motionOn() ? 'off' : 'on') });
+  const syncMotion = () => {
+    const on = motionOn();
+    motionBtn.innerHTML = `${on ? ICON_PAUSE : ICON_PLAY}<span>${on ? 'Pause' : 'Play'}</span>`;
+    motionBtn.setAttribute('aria-label', on ? 'Pause the studio animation' : 'Play the studio animation');
+  };
+  syncMotion();
+  const offMotion = onMotion(syncMotion);
 
   view.append(
     h('header', { class: 'page-head' },
@@ -37,7 +49,10 @@ export async function renderStudio(view) {
         h('button', { class: 'btn btn-primary', onclick: () => state.go('projects') }, 'New project'),
         h('button', { class: 'btn', onclick: () => state.go('footage') }, 'Import footage'))),
     intro,
-    h('section', { class: 'panel studio-panel' }, sceneHost, h('p', { class: 'studio-hint muted small' }, 'Swipe the room sideways to see the café and the arcade.')),
+    h('section', { class: 'panel studio-panel' }, sceneHost, motionBtn,
+      h('p', { class: 'studio-hint muted small' },
+        h('span', { class: 'studio-hint-swipe' }, 'Swipe sideways to see the whole room. '),
+        'Tap a bot to meet it. Tap the café, arcade, dance pad, ping-pong table, TV or the floor to send someone over.')),
     h('section', { class: 'studio-grid' },
       h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Crew'), roster),
       h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Recent activity'), feed)),
@@ -75,7 +90,7 @@ export async function renderStudio(view) {
     for (const st of STATIONS) {
       const sState = states[st.id];
       roster.append(h('li', { class: `roster-item is-${sState.state}` },
-        h('button', { class: 'roster-btn', onclick: () => open(st) },
+        h('button', { class: 'roster-btn', onclick: () => open(st), onmouseenter: () => scene.highlight(st.id), onmouseleave: () => scene.highlight(null), onfocus: () => scene.highlight(st.id), onblur: () => scene.highlight(null) },
           h('span', { class: 'lamp-dot', 'aria-hidden': 'true' }),
           h('span', { class: 'roster-text' },
             h('strong', null, `${st.bot} · ${st.role}`),
@@ -106,6 +121,7 @@ export async function renderStudio(view) {
   });
   return () => {
     off();
+    offMotion();
     clearTimeout(timer);
     scene.destroy();
   };

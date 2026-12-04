@@ -15,6 +15,28 @@ import { renderRenderQueue } from './screens/render.js';
 import { renderSettings } from './screens/settings.js';
 import { cloudConfig, cloudUser, finishLinkSignIn, runSync } from './cloud.js';
 import { getMeta } from './store.js';
+import { applyMotion, motionOn } from './motion.js';
+
+// A little burst of pixels from buttons and nav items when they're pressed.
+function pixelBurst(e) {
+  if (!motionOn() || e.button > 0) return;
+  const el = e.target.closest?.('.btn:not(:disabled), .nav-item, .topbar-link, .roster-btn, .chip-btn');
+  if (!el) return;
+  const colors = ['var(--accent)', 'var(--accent-2)', '#ffe066', '#7dffb2'];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.random() * 0.5;
+    const d = 18 + Math.random() * 18;
+    const s = document.createElement('span');
+    s.className = 'px-burst';
+    s.style.left = `${e.clientX}px`;
+    s.style.top = `${e.clientY}px`;
+    s.style.setProperty('--dx', `${Math.cos(a) * d}px`);
+    s.style.setProperty('--dy', `${Math.sin(a) * d}px`);
+    s.style.background = colors[i % colors.length];
+    s.addEventListener('animationend', () => s.remove());
+    document.body.append(s);
+  }
+}
 
 const ROUTES = {
   studio: { render: renderStudio, nav: 'studio', title: 'Studio' },
@@ -76,6 +98,9 @@ async function route() {
   cleanup = null;
   const view = document.getElementById('view');
   clearNode(view);
+  view.classList.remove('entering');
+  void view.offsetWidth;
+  view.classList.add('entering');
   view.setAttribute('aria-busy', 'true');
   document.title = `${r.title} · Creator OS`;
   try {
@@ -95,6 +120,8 @@ async function route() {
 }
 
 async function start() {
+  applyMotion();
+  document.addEventListener('pointerdown', pixelBurst);
   buildNav();
   try {
     await openDb();
