@@ -1,7 +1,10 @@
 // App-shell service worker. Shell files are cached so the app opens offline; media lives in
 // IndexedDB and never passes through here. Bump VERSION when shell files change.
+// The ONNX runtime WASM (about 26 MB) and AI models are not precached: they are fetched
+// the first time you transcribe or index footage, then kept (WASM here, models in the
+// transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v2.0.0';
+const VERSION = 'creator-os-v2.1.0';
 const SHELL = [
   './',
   './index.html',
@@ -10,26 +13,42 @@ const SHELL = [
   './assets/icon.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',
+  './js/ai-claude.js',
+  './js/ai-local.js',
   './js/app.js',
-  './js/state.js',
+  './js/blueprint.js',
+  './js/cloud.js',
   './js/db.js',
-  './js/ui.js',
+  './js/jobs.js',
+  './js/loudness.js',
+  './js/media.js',
+  './js/preview.js',
+  './js/probe.js',
+  './js/render-browser.js',
+  './js/semantic.js',
+  './js/state.js',
+  './js/store.js',
+  './js/studio.js',
+  './js/sync.js',
   './js/time.js',
   './js/timeline.js',
-  './js/blueprint.js',
-  './js/media.js',
-  './js/jobs.js',
+  './js/ui.js',
+  './js/words.js',
   './js/zip.js',
-  './js/store.js',
-  './js/preview.js',
-  './js/studio.js',
-  './js/screens/studio.js',
-  './js/screens/projects.js',
-  './js/screens/project.js',
-  './js/screens/reference.js',
-  './js/screens/footage.js',
+  './js/screens/claude-ui.js',
   './js/screens/dna.js',
+  './js/screens/footage.js',
+  './js/screens/project.js',
+  './js/screens/projects.js',
+  './js/screens/reference.js',
   './js/screens/render.js',
+  './js/screens/settings.js',
+  './js/screens/studio.js',
+  './js/workers/ai-worker.js',
+  './js/vendor/anthropic.js',
+  './js/vendor/mediabunny.js',
+  './js/vendor/supabase.js',
+  './js/vendor/transformers.js',
 ];
 
 self.addEventListener('install', (event) => {

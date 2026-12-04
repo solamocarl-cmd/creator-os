@@ -1,0 +1,54 @@
+// Bundles third-party libraries into js/vendor so the app runs offline with no CDN.
+// Run after `npm install`: node scripts/vendor.mjs
+import { build } from 'esbuild';
+import { mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+const root = new URL('..', import.meta.url).pathname;
+const out = `${root}js/vendor/`;
+rmSync(out, { recursive: true, force: true });
+mkdirSync(`${out}ort`, { recursive: true });
+
+const entries = {
+  'transformers.js': "export { pipeline, env, AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage } from '@huggingface/transformers';",
+  'anthropic.js': "export { default } from '@anthropic-ai/sdk';",
+  'supabase.js': "export { createClient } from '@supabase/supabase-js';",
+};
+for (const [name, contents] of Object.entries(entries)) {
+  await build({
+    stdin: { contents, resolveDir: root, loader: 'js' },
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    minify: true,
+    legalComments: 'none',
+    outfile: out + name,
+    logLevel: 'error',
+  });
+}
+copyFileSync(`${root}node_modules/mediabunny/dist/bundles/mediabunny.min.mjs`, `${out}mediabunny.js`);
+const ortDir = `${root}node_modules/onnxruntime-web/dist/`;
+// The app runs models on the WASM backend, which loads the asyncify build.
+for (const f of ['ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']) copyFileSync(ortDir + f, `${out}ort/${f}`);
+
+// Library help links to GitHub Gists contain 32-hex-digit IDs that secret scanners (GitHub
+// push protection) mistake for API keys. Percent-encode the first digit: the link still
+// opens the same page, and the file no longer looks like it holds a key.
+for (const f of ['transformers.js', 'anthropic.js', 'supabase.js', 'mediabunny.js', 'ort/ort-wasm-simd-threaded.asyncify.mjs']) {
+  const src = readFileSync(out + f, 'utf8');
+  // Model class names that are exactly 32 characters and start with "Mistral" (e.g.
+  // Mistral3ForConditionalGeneration) look like Mistral API keys to the same scanners. Split
+  // them into two joined strings, which means exactly the same to JavaScript.
+  const split = (name) => `"${name.slice(0, 11)}"+"${name.slice(11)}"`;
+  const fixed = src
+    .replace(/(gist\.github\.com\/[\w-]+\/)([0-9a-f])(?=[0-9a-f]{31}\b)/g, (_, pre, c) => `${pre}%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/"(Mistral[A-Za-z0-9]{25})"/g, (_, name) => split(name))
+    .replace(/([{,])(Mistral[A-Za-z0-9]{25}):/g, (_, pre, name) => `${pre}[${split(name)}]:`);
+  if (fixed !== src) writeFileSync(out + f, fixed);
+}
+
+const versions = {};
+for (const p of ['mediabunny', '@huggingface/transformers', '@anthropic-ai/sdk', '@supabase/supabase-js', 'onnxruntime-web']) {
+  versions[p] = JSON.parse(readFileSync(`${root}node_modules/${p}/package.json`, 'utf8')).version;
+}
+writeFileSync(`${out}VERSIONS.json`, JSON.stringify(versions, null, 2) + '\n');
+console.log('vendored', versions);

@@ -1,4 +1,4 @@
-# Creator OS 2.0 — Production Architecture
+# Creator OS 2.1 — Production Architecture
 
 ## Product boundary
 
@@ -71,10 +71,22 @@ Use integer frame positions and an explicit project frame rate stored as an exac
 - Run file integrity and technical QA.
 - Download the MP4 and project package.
 
-## Current build boundary (2.0)
+## Current build boundary (2.1)
 
-The browser app implements local persistence (IndexedDB), media import with frame-rate estimation, in-browser measurement of references and recordings (cuts from frame differences; pauses, talking time and loudest moment from decoded audio), evidence frames, versioned Editing DNA with feedback-based proposals, rule-based editable blueprints, a frame-based timeline with canvas preview and versions, structural QA, ZIP package export, render report import, and a real-time draft recorder.
+Most services above now run in the browser, so one device can do the whole MVP acceptance test:
 
-`worker/render.mjs` implements the render worker and QA service locally: frame-rate conforming, punch-ins, captions, audio mixing, loudness correction to −14 LUFS, output verification, black/silence/freeze/loudness checks, source-preservation checks, idempotent output, and a JSON report.
+- **Media ingestion:** `js/probe.js` reads container packet timing for exact frame rates and variable-rate detection. `js/media.js` makes thumbnails and evidence frames and measures cuts and audio.
+- **AI analysis:** `js/ai-claude.js` sends measurements, up to 12 evidence frames and the transcript to Claude, using the user's own API key. It uses a JSON-schema response with per-claim evidence, adaptive thinking, and server-side model fallback. Interpretations are stored as `ai` records with the frame IDs Claude saw. DNA suggestions are validated and applied only as a new, user-accepted DNA version. Directing returns sentence indexes (hook, cuts) that are range-checked before use.
+- **Footage indexing:** Whisper (word timestamps, aligned to measured silences) and CLIP image embeddings run on-device in a Web Worker (`js/ai-local.js`). Search covers metadata, transcript text and visual similarity, and every result has an exact source time.
+- **Timeline and captions:** captions are built from transcripts (`js/words.js`); they respect cuts and hand-made captions.
+- **Render and QA:** `js/render-browser.js` encodes with WebCodecs from the shared compositor. It renders a saved timeline version, normalises loudness with BS.1770 and true-peak limiting (`js/loudness.js`), verifies the output, and writes the same report format as the worker. `worker/render.mjs` remains the FFmpeg path.
+- **Storage and auth:** sync to the user's own Supabase project (`supabase/schema.sql`, `js/sync.js`, `js/cloud.js`):
+  - Records are whole JSON documents keyed by `(owner_id, store, id)`, with a server-assigned `updated_at`, soft deletes and Row Level Security.
+  - Media lives in a private bucket under `<user id>/`.
+  - The client pushes changed records (detected by fingerprint), then pulls changes since its cursor, with a 10 s overlap and idempotent apply. The last writer wins per record.
+  - Device-local fields (blob IDs, thumbnails) and secrets never leave the device.
 
-Not yet built: cloud storage and auth, a hosted job queue, AI interpretation, transcription, semantic search, and editor-specific interchange formats.
+Not yet built:
+- A hosted job queue and server-side rendering.
+- Merging concurrent edits.
+- Editor-specific interchange formats.

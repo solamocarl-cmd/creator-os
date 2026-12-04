@@ -3,6 +3,7 @@
 
 import { put, putMany, uid, now, get, byIndex, del, delMany, revokeBlobUrl } from './db.js';
 import { snapRate, makeRate } from './time.js';
+import { probeFile } from './probe.js';
 
 const AUDIO_EXT = /\.(m4a|mp3|wav|aac|ogg|oga|flac|opus)$/i;
 const AUDIO_RATE = makeRate(30); // audio-only files count positions in 1/30 s units
@@ -192,17 +193,53 @@ export async function importFile(file, { role = 'broll', title, tags = [], descr
     onProgress(100, 'Done');
     return asset;
   }
-  const v = await openVideo(file, file.name);
+  onProgress(10, 'Reading the container');
+  const probe = await probeFile(file).catch(() => null);
+  if (probe) {
+    asset.container = probe.container;
+    asset.hasAudio = probe.hasAudio;
+    asset.audioCodec = probe.audioCodec;
+    if (probe.video) Object.assign(asset, { codec: probe.video.codec, rotation: probe.video.rotation });
+  }
+  const pr = probe?.video?.rate;
+  let v;
+  try {
+    v = await openVideo(file, file.name);
+  } catch (e) {
+    // The browser can't play it (for example HEVC on some desktops). Keep the file anyway
+    // when the container is readable: the render worker can still use it.
+    if (!probe?.video) throw e;
+    Object.assign(asset, {
+      durationSec: probe.durationSec,
+      width: probe.video.width,
+      height: probe.video.height,
+      rate: pr?.rate || makeRate(30),
+      rateEstimated: !pr?.exact,
+      rateUnknown: !pr,
+      rateSource: pr ? 'container' : 'unknown',
+      variableRate: !!pr?.variable,
+      previewUnsupported: true,
+    });
+    await put('blobs', { id: blobId, blob: file });
+    await put('assets', asset);
+    onProgress(100, 'Saved without preview');
+    return asset;
+  }
   try {
     asset.durationSec = v.duration;
     asset.width = v.videoWidth;
     asset.height = v.videoHeight;
-    onProgress(25, 'Estimating frame rate');
-    const est = await estimateRate(v).catch(() => null);
-    asset.rate = est?.rate || makeRate(30);
-    asset.rateEstimated = true;
-    asset.rateUnknown = !est;
-    asset.variableRate = !!est?.variable;
+    if (pr) {
+      Object.assign(asset, { rate: pr.rate, rateEstimated: !pr.exact, rateUnknown: false, rateSource: 'container', variableRate: pr.variable });
+    } else {
+      onProgress(25, 'Estimating frame rate');
+      const est = await estimateRate(v).catch(() => null);
+      asset.rate = est?.rate || makeRate(30);
+      asset.rateEstimated = true;
+      asset.rateUnknown = !est;
+      asset.rateSource = est ? 'playback' : 'unknown';
+      asset.variableRate = !!est?.variable;
+    }
     onProgress(55, 'Saving thumbnails');
     const frames = [];
     for (const [i, frac] of [0.1, 0.5, 0.9].entries()) {
@@ -217,6 +254,35 @@ export async function importFile(file, { role = 'broll', title, tags = [], descr
     await put('assets', asset);
     onProgress(100, 'Done');
     return asset;
+  } finally {
+    closeVideo(v);
+  }
+}
+
+// Thumbnails are device-local (they aren't synced), so a file downloaded by sync gets
+// new ones here. Returns the updated asset, or the same asset if the file can't be read.
+export async function rebuildThumbnails(asset) {
+  if (!asset.blobId || asset.kind === 'audio' || asset.previewUnsupported) return asset;
+  const rec = await get('blobs', asset.blobId);
+  if (!rec?.blob) return asset;
+  let v;
+  try {
+    v = await openVideo(rec.blob, asset.title);
+  } catch {
+    return asset;
+  }
+  try {
+    const frames = [];
+    for (const [i, frac] of [0.1, 0.5, 0.9].entries()) {
+      const sec = v.duration * frac;
+      await seek(v, sec);
+      const g = await grabFrame(v, 320);
+      frames.push({ id: uid('frame'), assetId: asset.id, sec, kind: 'thumb', blob: g.blob, width: g.width, height: g.height, order: i });
+    }
+    await putMany('frames', frames);
+    const next = { ...asset, thumbFrameId: frames[1].id };
+    await put('assets', next);
+    return next;
   } finally {
     closeVideo(v);
   }

@@ -18,4 +18,13 @@ ffmpeg $q -f lavfi -i "color=red:s=720x1280:r=30:d=1.5" -f lavfi -i "color=blue:
   -f lavfi -i "color=yellow:s=720x1280:r=30:d=1.5" -f lavfi -i "sine=f=300:d=7.5" \
   -filter_complex "[0:v][1:v][2:v][3:v][4:v]concat=n=5:v=1:a=0[v]" -map "[v]" -map 5:a \
   -c:v libx264 -pix_fmt yuv420p -c:a aac reference.mp4
+# Real speech (needs espeak-ng) for transcription: 30000/1001 with two long pauses
+if command -v espeak-ng >/dev/null; then
+  espeak-ng -m -s 150 -w speech.wav '<speak>Hi, welcome back to the channel. <break time="1500ms"/> Today I am walking through the city at night. <break time="1200ms"/> The lights downtown are incredible. This is the best view of the skyline. <break time="900ms"/> If you like this video, subscribe for more city walks.</speak>'
+  ffmpeg $q -f lavfi -i "testsrc2=s=1280x720:r=30000/1001" -i speech.wav -af "apad=pad_dur=0.5" -shortest \
+    -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 speech.mp4
+  rm -f speech.wav
+else
+  echo "espeak-ng not found: skipping speech.mp4 (transcription test)"
+fi
 echo "Fixtures written to $(pwd)"

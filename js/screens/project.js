@@ -1,8 +1,9 @@
 import { h, chip, field, select, dialog, confirmDialog, toast, emptyState, fmtDate, fmtAgo } from '../ui.js';
 import {
   get, put, listAssets, assetsMap, saveProject, deleteProject, getTimeline, saveTimeline, listBlueprints,
-  blueprintSuggestions, recordFeedback, createBlueprint, saveTimelineVersion, listTimelineVersions, projectStage, byIndex,
+  blueprintSuggestions, recordFeedback, createBlueprint, saveTimelineVersion, listTimelineVersions, projectStage, byIndex, alignedTranscripts,
 } from '../store.js';
+import { applyAutoCaptions } from '../words.js';
 import { uid, frameUrl } from '../db.js';
 import { runJob } from '../jobs.js';
 import {
@@ -17,7 +18,7 @@ import { ASPECTS, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
-const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
+const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
 const STATUS_KIND = { pending: 'waiting', approved: 'done', modified: 'working', rejected: 'error' };
 
 // A timecode text input that commits whole frames.
@@ -215,7 +216,7 @@ async function blueprintTab(body, project, { show }) {
 
   function paintHead() {
     const counts = { pending: 0, approved: 0, modified: 0, rejected: 0 };
-    for (const s of suggestions) if (s.track) counts[s.status] = (counts[s.status] || 0) + 1;
+    for (const s of suggestions) if (decidable(s)) counts[s.status] = (counts[s.status] || 0) + 1;
     const dir = DIRECTIONS.find((d) => d.id === current.direction);
     const ref = current.referenceAssetId ? amap.get(current.referenceAssetId) : null;
     head.replaceChildren(h('section', { class: 'panel' },
@@ -228,11 +229,16 @@ async function blueprintTab(body, project, { show }) {
         current.summary.silenceNote ? ` ${current.summary.silenceNote}.` : '',
         current.sourceMeasured ? '' : ' The recording wasn’t measured, so pauses and the hook weren’t detected. Measure it in the Reference Lab for a tighter plan.',
       ].join('')),
+      current.summary.hook?.text ? h('p', { class: 'small' }, h('strong', null, current.summary.hook.ai ? 'Opening line (chosen by Claude): ' : 'Opening line: '), `“${current.summary.hook.text}”`) : null,
+      current.summary.aiNotes ? h('div', { class: 'callout-soft panel-inner' }, h('p', { class: 'small' }, h('strong', null, 'Claude’s notes: '), current.summary.aiNotes), h('p', { class: 'muted small' }, `${current.summary.aiCuts ? `${current.summary.aiCuts} ${current.summary.aiCuts === 1 ? 'sentence' : 'sentences'} suggested for cutting. ` : ''}Written by ${current.summary.aiModel}. Each choice below is a suggestion you can reject.`)) : null,
+      !current.summary.transcribed && current.sourceMeasured ? h('p', { class: 'muted small' }, 'Tip: transcribe the recording in the Footage Library for cuts between words, an opening line, and automatic captions.') : null,
+      current.summary.brollNote ? h('p', { class: 'muted small' }, current.summary.brollNote) : null,
+      current.summary.brollMatched ? h('p', { class: 'muted small' }, `${current.summary.brollMatched} B-roll clips were placed where your words match what the clip shows.`) : null,
       h('div', { class: 'chips' }, chip(`${counts.pending} pending`, 'waiting'), chip(`${counts.approved} approved`, 'done'), chip(`${counts.modified} modified`, 'working'), chip(`${counts.rejected} rejected`, 'error')),
       current.brief ? h('details', null, h('summary', null, 'Brief'), h('p', { class: 'prewrap' }, current.brief)) : null));
     foot.replaceChildren(
       h('button', { class: 'btn', disabled: readOnly() || !counts.pending, onclick: async () => {
-        for (const s of suggestions.filter((x) => x.status === 'pending' && x.track)) await decide(s, 'approved', false);
+        for (const s of suggestions.filter((x) => x.status === 'pending' && decidable(x))) await decide(s, 'approved', false);
         paintHead();
         paintList();
       } }, 'Approve all pending'),
@@ -317,12 +323,12 @@ async function blueprintTab(body, project, { show }) {
       }
     }
     const thumb = await evidenceThumbs(s);
-    const node = h('li', { class: `sugg is-${s.status}${s.track ? '' : ' is-note'}`, dataset: { id: s.id } },
+    const node = h('li', { class: `sugg is-${s.status}${decidable(s) ? '' : ' is-note'}`, dataset: { id: s.id } },
       h('div', { class: 'sugg-head' },
         h('span', { class: 'sugg-order mono' }, String(s.order + 1).padStart(2, '0')),
         chip(ACTION_LABEL[s.action] || s.action, s.track || 'note'),
         h('h3', { class: 'sugg-title' }, s.title),
-        s.track ? chip(s.status, STATUS_KIND[s.status]) : null),
+        decidable(s) ? chip(s.status, STATUS_KIND[s.status]) : null),
       h('div', { class: 'sugg-main' },
         thumb,
         h('div', { class: 'sugg-text' },
@@ -330,7 +336,7 @@ async function blueprintTab(body, project, { show }) {
           h('p', { class: 'muted small' }, h('strong', null, 'Why: '), s.rationale),
           s.track ? h('p', { class: 'mono small muted' }, `${formatTimecode(s.start, project.rate)} → ${formatTimecode(s.start + s.duration, project.rate)} · ${s.duration} frames${a ? ` · ${a.title}` : ''}`) : null)),
       s.track ? h('details', { class: 'sugg-edit' }, h('summary', null, 'Edit'), h('div', { class: 'form' }, rows)) : null,
-      s.track && !ro ? h('div', { class: 'sugg-actions' },
+      decidable(s) && !ro ? h('div', { class: 'sugg-actions' },
         h('button', { class: `btn btn-small ${s.status === 'approved' || s.status === 'modified' ? 'btn-on' : ''}`, 'aria-pressed': String(s.status === 'approved' || s.status === 'modified'), onclick: () => decide(s, 'approved') }, 'Approve'),
         h('button', { class: `btn btn-small ${s.status === 'rejected' ? 'btn-off' : ''}`, 'aria-pressed': String(s.status === 'rejected'), onclick: () => decide(s, 'rejected') }, 'Reject'),
         s.userAdded ? h('button', { class: 'btn btn-small btn-danger-ghost', onclick: async () => {
@@ -392,7 +398,9 @@ async function blueprintTab(body, project, { show }) {
       await saveTimelineVersion(project, tl, 'Before applying a blueprint');
     }
     await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
-      const next = suggestionsToTimeline(project.id, suggestions);
+      const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
+      const captions = { projectRate: project.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids) };
+      const next = suggestionsToTimeline(project.id, suggestions, null, { captions });
       await saveTimeline(next);
       await put('blueprints', { ...current, status: 'applied' });
       const { version } = await saveTimelineVersion(project, next, `From blueprint v${current.version}`);
@@ -403,6 +411,12 @@ async function blueprintTab(body, project, { show }) {
   }
 
   await load();
+}
+
+// Suggestions you approve or reject: anything on a track, plus captions from the transcript
+// (which fill the captions track when the blueprint goes to the timeline).
+function decidable(s) {
+  return !!s.track || s.action === 'captions';
 }
 
 // ---- Timeline -------------------------------------------------------------------------
@@ -440,7 +454,18 @@ async function timelineTab(body, project, { show }) {
           h('button', { class: 'btn btn-small', onclick: async () => {
             tl = rippleMain(tl);
             await commit('Closed gaps on the main track');
-          } }, 'Close gaps'))),
+          } }, 'Close gaps'),
+          h('button', { class: 'btn btn-small', id: 'auto-captions', onclick: async () => {
+            const ids = getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean);
+            const transcripts = await alignedTranscripts(ids);
+            if (!transcripts.size) {
+              toast('No transcript yet. Transcribe the recording in the Footage Library first.', 'error', 6000);
+              return;
+            }
+            const res = applyAutoCaptions(tl, r, amap, transcripts);
+            tl = res.timeline;
+            await commit(`${res.added} captions from the transcript. Hand-made captions were kept.`);
+          } }, 'Captions from transcript'))),
       h('div', { class: 'tl-scroll' }, tracksEl)),
     h('section', { class: 'panel' }, versionsEl),
   );

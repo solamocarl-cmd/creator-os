@@ -1,4 +1,4 @@
-import { h, chip, toast, download, emptyState, progressBar, fmtAgo, fmtBytes, slugify, confirmDialog, dialog } from '../ui.js';
+import { h, chip, toast, download, emptyState, progressBar, fmtAgo, fmtBytes, slugify, dialog } from '../ui.js';
 import {
   listProjects, getTimeline, assetsMap, saveTimelineVersion, listTimelineVersions, buildPackageJson, shotListCsv,
   exportBackup, importBackup, importRenderReport, byIndex, get,
@@ -7,7 +7,7 @@ import { checkTimeline, timelineDuration } from '../timeline.js';
 import { formatTimecode } from '../time.js';
 import { makeZip, ZIP_LIMIT } from '../zip.js';
 import { runJob } from '../jobs.js';
-import { TimelinePlayer } from '../preview.js';
+import { renderInBrowser, browserRenderSupport, saveBrowserRender } from '../render-browser.js';
 import { state } from '../state.js';
 
 const WORKER_README = (pkgName) => `Creator OS render package
@@ -74,10 +74,10 @@ export async function renderRenderQueue(view, { rerender }) {
     h('section', { class: 'panel how' },
       h('h2', { class: 'panel-title' }, 'How rendering works'),
       h('ol', { class: 'steps-inline' },
-        h('li', null, 'Export a package. It freezes the timeline as a saved version and includes your original files.'),
+        h('li', null, 'Render here, or export a package. Both freeze the timeline as a saved version first.'),
         h('li', null, 'Unzip it on a computer with FFmpeg and run ', h('code', null, 'node worker/render.mjs <folder>'), '. The worker conforms frame rates, renders an MP4, sets loudness to −14 LUFS, and checks the result.'),
         h('li', null, 'Import the ', h('code', null, '.report.json'), ' here to attach the QA results to the project.')),
-      h('p', { class: 'muted small' }, 'No computer handy? “Record draft” plays the timeline once and records it in this browser. It runs in real time and its quality depends on your device.')),
+      h('p', { class: 'muted small' }, 'On a phone or without FFmpeg? “Render MP4 here” does the same job in this browser with your device’s video encoder: full resolution, loudness set to −14 LUFS, and the result checked. It is usually faster than real time.')),
     list,
     h('section', { class: 'panel' },
       h('h2', { class: 'panel-title' }, 'Workspace backup'),
@@ -183,7 +183,7 @@ export async function renderRenderQueue(view, { rerender }) {
         exportBtn(true, 'Export package with media'),
         exportBtn(false, 'Export without media'),
         h('button', { class: 'btn btn-small', disabled: !dur, onclick: () => download(new Blob([shotListCsv(p, tl, amap)], { type: 'text/csv' }), `${slugify(p.title)}-shotlist.csv`) }, 'Shot list CSV'),
-        h('button', { class: 'btn btn-small', disabled, onclick: () => recordDraft(p, tl, amap) }, 'Record draft')),
+        h('button', { class: 'btn btn-small btn-primary', disabled, onclick: () => renderHere(p, tl, amap) }, 'Render MP4 here')),
       bar,
       status,
       latest ? h('details', null, h('summary', null, `Latest render report · ${fmtAgo(renders[0].importedAt)}`),
@@ -192,37 +192,41 @@ export async function renderRenderQueue(view, { rerender }) {
         latest.sources?.every((s) => s.unchanged) ? h('p', { class: 'ok-text small' }, 'Source files were unchanged by the render.') : null) : null);
   }
 
-  async function recordDraft(p, tl, amap) {
-    const type = TimelinePlayer.recordingType();
-    if (!type) {
-      toast('This browser cannot record video. Use the render worker.', 'error', 6000);
+  async function renderHere(p, tl, amap) {
+    const support = await browserRenderSupport();
+    if (!support.ok) {
+      toast(support.reason, 'error', 7000);
       return;
     }
-    const canvas = h('canvas', { class: 'preview-canvas' });
     const bar = progressBar(0);
-    const note = h('p', { class: 'muted small' }, `Plays the whole timeline once in real time and records it as ${type.startsWith('video/mp4') ? 'MP4' : 'WebM'}. Keep this tab in front.`);
-    const go = await confirmDialog(`Record a draft of “${p.title}”? It takes as long as the video (${formatTimecode(timelineDuration(tl), p.rate)}).`, { confirm: 'Record', kind: 'primary', title: 'Record draft' });
-    if (!go) return;
-    const host = h('dialog', { class: 'dlg dlg-wide' }, h('div', { class: 'dlg-head' }, h('h2', null, 'Recording draft')), h('div', { class: 'dlg-body' }, h('div', { class: 'canvas-wrap' }, canvas), bar, note));
+    const msg = h('p', { class: 'muted small' }, 'Starting');
+    const ac = new AbortController();
+    const cancel = h('button', { class: 'btn', onclick: () => ac.abort() }, 'Cancel');
+    const host = h('dialog', { class: 'dlg' },
+      h('div', { class: 'dlg-head' }, h('h2', null, `Rendering “${p.title}”`)),
+      h('div', { class: 'dlg-body' }, bar, msg, h('p', { class: 'muted small' }, `Encoder: ${support.video.toUpperCase()}${support.audio ? ` + ${support.audio.toUpperCase()}` : ', no sound encoder on this device'}. Keep this tab open.`)),
+      h('div', { class: 'dlg-foot' }, cancel));
     document.body.append(host);
     host.showModal();
     host.addEventListener('cancel', (e) => e.preventDefault());
-    const player = new TimelinePlayer({ canvas, project: p, timeline: tl, assets: amap });
     try {
-      await player.load();
-      const blob = await runJob({ station: 'render', type: 'draft', label: `Record draft of ${p.title}`, projectId: p.id }, async (u) => {
-        const b = await player.record((f) => {
+      const res = await runJob({ station: 'render', type: 'browser-render', label: `Render ${p.title}`, projectId: p.id }, async (u) => {
+        const { version } = await saveTimelineVersion(p, tl, 'Rendered in the browser');
+        const filename = `${slugify(p.title)}-v${version.version}.mp4`;
+        const out = await renderInBrowser({ project: p, timeline: version.snapshot, assets: amap, settings: { timelineVersion: version, filename }, signal: ac.signal, onProgress: (f, m) => {
           bar.set(f * 100);
-          u(f * 100, 'Recording');
-        });
-        return Object.assign(b, { summary: `Draft recorded (${fmtBytes(b.size)})` });
+          msg.textContent = m;
+          u(f * 100, m);
+        } });
+        await saveBrowserRender(p, out.report);
+        return { ...out, filename, summary: `${out.report.verified ? 'Verified' : 'Unverified'} MP4, ${fmtBytes(out.blob.size)}` };
       });
-      download(blob, `${slugify(p.title)}-draft.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`);
-      toast('Draft downloaded');
+      download(res.blob, res.filename);
+      toast(`Downloaded ${res.filename}`);
+      rerender();
     } catch (e) {
-      toast(e.message, 'error', 6000);
+      toast(e.name === 'AbortError' ? 'Render cancelled' : e.message, e.name === 'AbortError' ? 'info' : 'error', 7000);
     } finally {
-      player.destroy();
       host.close();
       host.remove();
     }

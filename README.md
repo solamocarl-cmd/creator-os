@@ -1,78 +1,92 @@
-# Creator OS 2.0
+# Creator OS 2.1
 
-A local-first video production studio for creators. Learn pacing from a reference video, keep your footage organized, save your editing preferences as versioned **Editing DNA**, review an editable shot-by-shot **blueprint**, finish the edit on a frame-accurate **timeline**, and render it to MP4 with the included **FFmpeg render worker**.
+A local-first video production studio for creators:
+- Learn pacing from a reference video, and have Claude explain how it's edited.
+- Transcribe and search your footage on your own device.
+- Save your editing preferences as versioned **Editing DNA**.
+- Review an editable shot-by-shot **blueprint**, directed by rules or by Claude.
+- Finish on a frame-accurate **timeline** with word-timed captions.
+- Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
-Everything runs in your browser and stays on your device. Nothing is uploaded.
+Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
 
 ## What works in this build
 
 | Area | What it does |
 | --- | --- |
-| **Studio** | Isometric studio with six bots (Lens, Cue, Scout, Splice, Reel, Check). Each bot's light and animation come from real job records: working, needs you, done, failed. Click a bot to open its screen. |
-| **Footage Library** | Import video and audio (stored in IndexedDB). Reads duration, size and dimensions, estimates frame rate and flags variable frame rate, and saves thumbnails. Search by title, filename, tags and description. Edit details, preview, download originals, delete with usage warnings. Includes a "Keep my files" button that asks the browser not to clear storage. |
-| **Reference Lab** | Measures a reference and your recording in the browser. Cuts come from frame differences. Pauses, talking time and the loudest 3 seconds come from decoded audio. Shows shot-length and audio-level charts, evidence frames with timestamps, and a comparison with your Editing DNA. |
-| **Blueprints** | Rule-based plan: hook on the loudest moment, pauses trimmed, shots split to a target length (from your DNA or the reference), alternating punch-ins, B-roll matched to your brief by tags, title card, call to action and music bed. Every suggestion explains **why**. Approve, reject or edit each one (track, footage, in/out timecodes, text, zoom, volume), or add your own. |
-| **Timeline** | Four tracks (main, B-roll, captions, audio) in whole frames at an exact project rate. Canvas preview with the same layout the renderer uses. Clip inspector, split at playhead, close gaps, add clips. Saved versions with a content hash, and restore. |
-| **QA** | Structural checks: missing media, invalid or out-of-range source ranges, overlaps, gaps, placeholders, empty captions, reference footage on the timeline, length mismatches. Imported render reports add picture and sound checks. |
-| **Render Queue** | Exports a `.zip` package (project.json, shotlist.csv and original media). Also offers a real-time in-browser draft recording, render report import, and a workspace backup and restore. |
-| **Render worker** | `node worker/render.mjs <package>`. Conforms every source to the project frame rate (including variable-frame-rate phone footage), applies punch-ins and captions, mixes audio and corrects loudness to −14 LUFS. It then verifies the MP4 and runs QA (black frames, silence, freezes, loudness, true peak). It confirms the source files are unchanged, skips repeated renders, and writes a report. |
-| **Editing DNA** | Versioned settings. Saving always creates a new version, and restoring creates a new version too, so history is never rewritten. Your approve and reject decisions can **propose** a change (for example, "fewer B-roll cutaways"), which applies only if you accept it. |
-| **PWA** | Installable and works offline. The service worker caches the app shell only. |
+| **Studio** | Isometric studio with six bots. Each bot's light and animation come from real job records: working, needs you, done, failed. |
+| **Footage Library** | Imports video and audio into IndexedDB. **Exact frame rates are read from the MP4/MOV container** (packet timing), and variable frame rate is detected. Browser playback timing is only a fallback, and is labelled as an estimate. Also: **on-device transcription** (Whisper, word timestamps), and search by what is **said** and by what is **shown** (CLIP image search, after "Index for search"). |
+| **Reference Lab** | Measures cuts (frame differences), pauses, talking time and the loudest moment (decoded audio), with charts and timestamped evidence frames. **Explain with Claude** turns the measurements, up to 12 sample frames and the transcript into an explanation. Every claim cites its evidence ("frame 3", "measured average shot 1.5 s"). Claude's suggested Editing DNA changes are only saved, as a new version, if you accept them. |
+| **Blueprints** | Rules use the transcript when there is one: cuts land between words, the hook is a whole sentence, and pauses are timed from words aligned to measured silences. B-roll is placed where **what you say matches what a clip shows** (CLIP), then by tags. **Let Claude direct** picks the opening line, cuts filler sentences and writes the title card, from the transcript, brief and DNA (text only, never video). Every suggestion explains why and can be rejected or edited. |
+| **Captions** | "Captions from transcript": word-timed phrases of up to 4 words. They never cross a cut and never cover the title card or call to action. You can rebuild them on the timeline after editing. |
+| **Timeline** | Four tracks in whole frames at an exact project rate. Canvas preview that shares its drawing code with the browser renderer. Inspector, split, close gaps, saved versions with a content hash. |
+| **Render MP4 here** | WebCodecs render, faster than real time: every frame is drawn and encoded at exact timestamps, not screen-recorded. Audio is mixed offline, normalised to **−14 LUFS** with a **−1.5 dBTP** true-peak limiter, then checked (frames, duration, sound track, loudness, true peak) and saved as a render report. H.264 video, with AAC audio where the browser can encode it and Opus otherwise. Works on Android Chrome. |
+| **Render worker** | `node worker/render.mjs <package>`: FFmpeg render that re-measures sources with ffprobe, conforms variable-rate footage, verifies the file and runs QA (black frames, freezes, silence, loudness). Use it for AAC everywhere, very long timelines, or batch renders. |
+| **Cloud sync** | Your own Supabase project (free plan is fine). Email sign-in with a code; records and media sync between devices. Row Level Security limits each row and file to its owner. Last synced edit wins, per item. API keys and sign-in sessions never sync. |
+| **Editing DNA** | Versioned settings; saving or restoring always creates a new version. Review decisions and Claude can **propose** changes; nothing changes unless you accept. |
+| **PWA** | Installable and works offline, including transcription and search once their models have downloaded. |
 
-## What it does not do yet
+## Honest limits
 
-- **No AI.** Nothing here claims to understand a video. Reference analysis is measurement: frame differences and audio levels.
-- **No speech transcription**, so captions are typed by hand. The blueprint includes a note that says so.
-- **No semantic search.** B-roll matching uses keyword overlap between your brief and your footage tags.
-- **No cloud storage or sync.** Each browser profile has its own library.
-- **No CapCut, Premiere or Resolve project export.** The CSV shot list and project.json are the handoff for now.
+- **Claude needs your Anthropic API key and an internet connection, and is billed to your Anthropic account.** A reference explanation sends the measurements, up to 12 small JPEG frames and the transcript. Directing sends only text. The key is stored in this browser and goes only to `api.anthropic.com`. Without a key, everything else works and Claude features stay hidden behind a Settings link.
+- **Claude sees samples, not the whole video.** Claims are tied to the frames and numbers it was given. Check them against the video.
+- **On-device models download once:** Whisper base is about 80 MB, Whisper tiny about 45 MB, CLIP about 90 MB, and there is a 26 MB WASM runtime. They come from Hugging Face and are then cached. First transcription of a 17 s clip took about 35 s in a headless desktop browser; expect slower on older phones (use Whisper tiny there).
+- **Transcription quality is Whisper's.** Robotic or noisy speech gets misheard. Set the spoken language in Settings and fix captions on the timeline.
+- **Sync is to your own Supabase project.** You create it and run `supabase/schema.sql` once. Large files are limited by your Supabase plan's upload size and storage. Concurrent edits to the same item on two devices are not merged: the one synced last wins. Search indexes (CLIP) and thumbnails are rebuilt per device rather than synced.
+- **In-browser renders depend on the browser's encoders.** Desktop Chrome often has no AAC encoder, so the MP4 gets Opus audio, which plays in browsers, Android, YouTube and most editors, but not in some older Apple apps. Use the worker when you need AAC.
+- **No CapCut, Premiere or Resolve project export yet.** The CSV shot list and project.json are the handoff.
 
 ## Run it
-
-You need a modern browser. The render worker also needs Node.js 18+ and FFmpeg.
 
 ```bash
 cd creator_os_2
 python3 -m http.server 8000
 ```
 
-Open <http://localhost:8000>. Don't open `index.html` as a `file://` URL: modules and the service worker need localhost or HTTPS.
+Open <http://localhost:8000>. Use localhost or HTTPS, not a `file://` URL. All libraries are vendored in `js/vendor`, so no CDN is used at runtime.
+
+## Set up Claude (optional)
+
+1. Create a key at console.anthropic.com.
+2. In the app, click the gear icon, then **Claude → Save key → Test**.
+3. The default model is Claude Opus 5.5. Sonnet 5.5 and Haiku 5.5 cost less.
+
+## Set up sync (optional)
+
+1. Create a project at supabase.com.
+2. In the SQL editor, run `supabase/schema.sql`. It creates one `records` table and a private `media` bucket, both locked to the signed-in owner.
+3. In **Authentication → URL Configuration**, set **Site URL** to the address where you open the app.
+4. In the app, open **Settings → Cloud sync**. Paste the Project URL and the **publishable (anon)** key. The app refuses a secret or service_role key.
+5. Sign in with the emailed code, then press **Sync now** on each device. You can choose to upload and download media, upload only, or records only.
 
 ## Render an MP4
 
-1. In the app, open **Render** and choose **Export package with media**.
-2. Unzip the package next to this folder, then run:
+- **In the browser:** open **Render** and click **Render MP4 here**. The file downloads and a render report is saved.
+- **With the worker:**
+  1. Click **Export package with media**, then unzip it.
+  2. Run `node worker/render.mjs ~/Downloads/my-project-v3`.
+  3. Back in the app, click **Import render report**.
 
-```bash
-node worker/render.mjs ~/Downloads/my-project-v3
-```
-
-3. The worker writes `renders/<name>.mp4` and `renders/<name>.report.json` inside the package folder.
-4. Back in the app, click **Import render report** to attach the QA results to the project.
-
-Options: `--out <folder>`, `--media <folder>` (if you exported without media), `--font <file.ttf>` (for caption text), `--crf 20`, `--preset medium`, `--force` (render again even if this exact version and settings were already rendered).
+  Options: `--out`, `--media`, `--font`, `--crf`, `--preset`, `--force`.
 
 ## Install on Android
 
-1. Host the folder on any HTTPS static host (for example GitHub Pages, Netlify or Cloudflare Pages).
-2. Open the URL in Chrome, then use the menu and choose **Install app**.
-3. On Android, **Record draft** gives you a video without a computer. It plays the timeline once in real time and records it. It saves as MP4 when the phone supports H.264 recording, and as WebM otherwise.
+Host the folder on any HTTPS static host (GitHub Pages works), open it in Chrome, and choose **Install app**. Transcription, search and **Render MP4 here** all run on the phone.
 
 ## Your data
 
-- Video files, thumbnails and evidence frames live in this browser's IndexedDB. Clearing site data deletes them. Keep your originals, and use **Keep my files** in the Footage Library.
-- **Render → Download backup** saves projects, timelines, blueprints, Editing DNA and history as JSON. It doesn't include video. Restoring marks any missing files so you can re-import them.
+- Video, thumbnails, frames, transcripts and search indexes live in this browser's IndexedDB. Use **Keep my files** so the browser doesn't evict them.
+- **Render → Download backup** saves projects, timelines, blueprints, transcripts, Claude's notes, DNA and history as JSON. It never includes video, API keys or sign-in sessions.
+- With sync on, the same records and (optionally) your media files are also kept in your Supabase project.
 
 ## Design decisions
 
-These follow the architecture review:
-
-- **Exact frame rates.** Rates are stored as fractions (`30000/1001`), not decimals. Timeline positions are whole frames at the project rate. Source in/out points are whole frames at each source's own rate. Changing the project rate converts positions once.
-- **Measured, not guessed.** Browser frame-rate readings are marked as estimates, and the worker re-measures with ffprobe and conforms variable-rate footage.
-- **Renders point at saved versions.** Exporting saves a frozen timeline version with a SHA-256 hash. The worker's duplicate check uses that timeline, the render settings and the source sizes, so a repeated render is skipped. A job ID wouldn't work for this.
-- **Sources are never modified.** The worker opens sources read-only, writes to a separate `renders/` folder, and records each source's size and modification time before and after the render.
-- **Jobs have one simple set of statuses** (running, succeeded, failed). Approval is a person's decision, made in the blueprint, not a job status. The bots only display job state.
-- **The same QA code runs in two places.** The app and the worker share `js/timeline.js`, so the worker refuses to render the same problems the app's QA tab reports.
+- **Exact frame rates.** Rates are fractions (`30000/1001`), read from container timestamps. Positions are whole frames.
+- **Measured, then interpreted.** Claude works from measurements and must cite them. Its output is a suggestion with a reason, never an automatic change.
+- **Secrets stay put.** Keys and sessions are in a `secrets` store excluded from backup, export and sync, and the Supabase session is not kept in `localStorage`.
+- **Renders point at saved versions** with a SHA-256 hash, in both renderers.
+- **One QA code path.** The app, the browser renderer and the worker share `js/timeline.js`.
+- **Loudness is measured to the standard.** `js/loudness.js` implements BS.1770 gating and 4× true peak, and is tested against FFmpeg's `ebur128` filter.
 
 ## Tests
 
@@ -80,13 +94,9 @@ These follow the architecture review:
 npm test
 ```
 
-This runs unit tests for time math, timeline QA, blueprints and the render plan.
+There are 44 unit tests: time math, timeline QA, blueprints, render plan, container probing, loudness, word timing and captions, and two-device sync.
 
-For the full browser run (import → measure → blueprint → timeline → export → worker render → report import):
-
-```bash
-npm i -D playwright && npx playwright install chromium
-```
+Browser tests need Playwright with Chromium, FFmpeg and espeak-ng (for the speech fixture). Make the fixtures and start the server:
 
 ```bash
 npm run fixtures
@@ -96,10 +106,22 @@ npm run fixtures
 npm run serve
 ```
 
-Then, in another terminal:
+Then, in another terminal, run the main flow: import, measure, blueprint, timeline, QA, package, worker render, browser render (verified with ffprobe and ebur128), DNA, and mobile layout.
 
 ```bash
 npm run e2e
+```
+
+And the AI and sync flow: Settings, real Whisper and CLIP, Claude with recorded API answers (the request shape is checked), Claude-directed blueprint, captions, and two-device sync through an emulated Supabase.
+
+```bash
+npm run e2e:ai
+```
+
+`supabase/schema.sql` is also tested on a real Postgres. The script runs 14 Row Level Security checks:
+
+```bash
+bash tests/supabase/run.sh
 ```
 
 ## Files
@@ -107,29 +129,32 @@ npm run e2e
 ```
 index.html, styles.css, manifest.webmanifest, sw.js, assets/
 js/
-  app.js          shell, routing, navigation
-  db.js           IndexedDB stores (media blobs kept separate from records)
-  time.js         exact frame rates, timecode, conversions
-  timeline.js     timeline model, ripple, rate conversion, QA (shared with the worker)
-  blueprint.js    rule-based suggestions and blueprint → timeline
-  media.js        import, frame-rate estimate, thumbnails, cut and audio measurement
-  preview.js      canvas preview player and draft recorder
-  store.js        projects, DNA versions, blueprints, versions, package, backup
-  jobs.js         job records and bot state
-  zip.js          ZIP writer for packages
-  studio.js       isometric studio scene
-  screens/        studio, projects, project (overview, blueprint, timeline, QA), reference, footage, dna, render
-worker/
-  render.mjs      render worker CLI
-  plan.mjs        package → FFmpeg command (pure, unit tested)
-tests/            unit tests and the browser end-to-end test
+  app.js            shell, routing, sync on open
+  db.js             IndexedDB stores (media, records, secrets)
+  time.js           exact frame rates, timecode
+  probe.js          container probing: exact frame rate, codecs
+  timeline.js       timeline model and QA (shared with the worker)
+  blueprint.js      suggestions (rules + transcript + Claude) and blueprint → timeline
+  words.js          sentences, pauses, caption phrases, word/silence alignment
+  semantic.js       CLIP ranking and B-roll planning
+  ai-local.js       Whisper and CLIP in a Web Worker (workers/ai-worker.js)
+  ai-claude.js      Claude: reference interpretation, directing, key handling
+  loudness.js       BS.1770 loudness, true peak, limiter
+  render-browser.js WebCodecs MP4 renderer with QA report
+  sync.js, cloud.js sync engine, Supabase adapter and sign-in
+  media.js          import, thumbnails, measurement
+  preview.js        canvas compositor shared by preview and renderer
+  store.js, jobs.js, zip.js, studio.js, state.js, ui.js
+  screens/          studio, projects, project, reference, footage, dna, render, settings, claude-ui
+  vendor/           mediabunny, transformers.js + ONNX runtime, Anthropic SDK, supabase-js
+worker/             FFmpeg render worker
+supabase/schema.sql cloud schema with Row Level Security
+scripts/vendor.mjs  rebuilds js/vendor from node_modules
+tests/              unit, browser and database tests
 ```
 
 ## Next steps
 
-1. Move storage to Supabase with the schema fixes from the review: storage paths tied to the owner, read-only job tables, ownership-checked foreign keys, timeline versions, and exact frame rates.
-2. Run the worker as a service that pulls jobs from a Postgres queue, so phones can render without a computer.
-3. Add transcription with word-level timestamps, then automatic captions and cut-on-word.
-4. Interpret the measured reference profile with AI, keeping the evidence attached to each claim.
-5. Add semantic B-roll search with embeddings.
-6. Export to OpenTimelineIO, FCP XML and EDL, each tested against real projects.
+1. A hosted render queue, so phones can hand long renders to a server.
+2. Merge concurrent edits to the same timeline instead of last-writer-wins.
+3. Export to OpenTimelineIO, FCP XML and EDL.

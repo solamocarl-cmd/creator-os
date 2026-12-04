@@ -1,0 +1,227 @@
+// Settings: Claude (your API key), on-device AI models, and cloud sync with your own
+// Supabase project. Keys and sign-in sessions stay in this browser's secrets store.
+
+import { h, field, select, toast, fmtAgo, progressBar, dialog } from '../ui.js';
+import { getMeta, setMeta, all } from '../store.js';
+import { CLAUDE_MODELS, hasClaudeKey, setClaudeKey, testClaudeKey } from '../ai-claude.js';
+import { ASR_MODELS } from '../ai-local.js';
+import { cloudConfig, setCloudConfig, cloudUser, sendSignInCode, verifySignInCode, signOut, runSync, describeCounts, syncStatus } from '../cloud.js';
+
+const LANGUAGES = [
+  ['', 'Detect automatically'], ['english', 'English'], ['spanish', 'Spanish'], ['portuguese', 'Portuguese'], ['french', 'French'],
+  ['german', 'German'], ['italian', 'Italian'], ['dutch', 'Dutch'], ['japanese', 'Japanese'], ['korean', 'Korean'], ['chinese', 'Chinese'],
+  ['hindi', 'Hindi'], ['arabic', 'Arabic'], ['russian', 'Russian'], ['turkish', 'Turkish'], ['polish', 'Polish'],
+];
+
+export async function renderSettings(view, { rerender }) {
+  view.append(
+    h('header', { class: 'page-head' },
+      h('div', null, h('p', { class: 'eyebrow' }, 'This browser'), h('h1', null, 'Settings')),
+      h('p', { class: 'muted page-sub' }, 'API keys and sign-in sessions are kept in this browser only. They are never included in backups, exports or sync.')),
+    await claudePanel(rerender),
+    await localAiPanel(),
+    await cloudPanel(rerender),
+  );
+}
+
+async function claudePanel(rerender) {
+  const has = await hasClaudeKey();
+  const key = h('input', { type: 'password', id: 'claude-key', autocomplete: 'off', spellcheck: false, placeholder: has ? 'Key saved. Paste a new one to replace it.' : 'sk-ant-…' });
+  const model = select(CLAUDE_MODELS, await getMeta('claudeModel', CLAUDE_MODELS[0][0]), { id: 'claude-model' });
+  model.onchange = async () => {
+    await setMeta('claudeModel', model.value);
+    toast('Model saved');
+  };
+  const status = h('p', { class: 'small', id: 'claude-status' }, has ? '● Key saved in this browser.' : 'No key yet. Claude features stay off until you add one.');
+  return h('section', { class: 'panel', id: 'settings-claude' },
+    h('h2', { class: 'panel-title' }, 'Claude'),
+    h('p', { class: 'muted small' }, 'Claude reads what this app measured (shots, pauses, loudness, sample frames, transcripts) to explain references and to choose hooks and cuts. Requests go straight from this browser to Anthropic with your key and are billed to your Anthropic account. Get a key at console.anthropic.com.'),
+    h('div', { class: 'form' },
+      field('Anthropic API key', key),
+      field('Model', model, 'Opus gives the best results. Sonnet and Haiku cost less.'),
+      status,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-primary', id: 'claude-save', onclick: async () => {
+          if (!key.value.trim()) return toast('Paste a key first.', 'error');
+          if (!/^sk-ant-/.test(key.value.trim())) toast("That doesn't look like an Anthropic key, but it was saved. Use Test to check it.", 'error', 5000);
+          await setClaudeKey(key.value);
+          key.value = '';
+          toast('Key saved in this browser');
+          rerender();
+        } }, 'Save key'),
+        h('button', { class: 'btn', id: 'claude-test', disabled: !has, onclick: async (e) => {
+          e.target.disabled = true;
+          status.textContent = 'Checking…';
+          try {
+            const name = await testClaudeKey();
+            status.textContent = `● Key works with ${name}.`;
+          } catch (err) {
+            status.textContent = err.message;
+          } finally {
+            e.target.disabled = false;
+          }
+        } }, 'Test'),
+        has ? h('button', { class: 'btn btn-danger', onclick: async () => {
+          await setClaudeKey('');
+          toast('Key removed from this browser');
+          rerender();
+        } }, 'Remove key') : null)));
+}
+
+async function localAiPanel() {
+  const asr = select(ASR_MODELS.map((m) => [m.id, m.label]), await getMeta('asrModel', ASR_MODELS[0].id), { id: 'asr-model' });
+  const lang = select(LANGUAGES, (await getMeta('asrLanguage', null)) || '', { id: 'asr-language' });
+  asr.onchange = async () => {
+    await setMeta('asrModel', asr.value);
+    toast('Transcription model saved');
+  };
+  lang.onchange = async () => {
+    await setMeta('asrLanguage', lang.value || null);
+    toast('Language saved');
+  };
+  const cacheInfo = h('p', { class: 'muted small' });
+  const showCache = async () => {
+    if (!('caches' in window)) return;
+    const c = await caches.open('transformers-cache');
+    const n = (await c.keys()).length;
+    cacheInfo.textContent = n ? `${n} model files are stored in this browser.` : 'No models downloaded yet. They download the first time you transcribe or index footage.';
+  };
+  showCache().catch(() => {});
+  return h('section', { class: 'panel', id: 'settings-local-ai' },
+    h('h2', { class: 'panel-title' }, 'On-device AI'),
+    h('p', { class: 'muted small' }, 'Transcription (Whisper) and visual footage search (CLIP) run inside this browser. Your video never leaves the device. Each model downloads once (about 45 to 150 MB) and then works offline.'),
+    h('div', { class: 'form' },
+      h('div', { class: 'row-2' }, field('Transcription model', asr), field('Spoken language', lang, 'Setting it avoids wrong guesses on short clips.')),
+      cacheInfo,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', onclick: async () => {
+          await caches.delete('transformers-cache');
+          toast('Downloaded models removed. They download again when needed.');
+          showCache().catch(() => {});
+        } }, 'Remove downloaded models'))));
+}
+
+async function cloudPanel(rerender) {
+  const cfg = await cloudConfig();
+  const panel = h('section', { class: 'panel', id: 'settings-cloud' }, h('h2', { class: 'panel-title' }, 'Cloud sync'));
+  if (!cfg) {
+    const url = h('input', { type: 'url', id: 'sb-url', placeholder: 'https://abcd1234.supabase.co', autocomplete: 'off' });
+    const key = h('input', { type: 'text', id: 'sb-key', placeholder: 'sb_publishable_… or eyJ…', autocomplete: 'off', spellcheck: false });
+    panel.append(
+      h('p', { class: 'muted small' }, 'Keep projects, timelines, transcripts and media in your own Supabase project, and open them on your other devices. The free plan is enough to start. You own the data; this app has no server of its own.'),
+      h('ol', { class: 'steps small' },
+        h('li', null, 'Create a project at supabase.com.'),
+        h('li', null, 'Open the SQL editor, paste the contents of supabase/schema.sql from this app, and run it. It creates one table and one private storage bucket, both locked to the signed-in owner.'),
+        h('li', null, `In Authentication → URL Configuration, set Site URL to ${location.origin + location.pathname}.`),
+        h('li', null, 'Copy the Project URL and the publishable (anon) key from Project Settings, and paste them here. Never paste the secret (service_role) key.')),
+      h('div', { class: 'form' },
+        field('Project URL', url),
+        field('Publishable (anon) key', key),
+        h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', id: 'sb-connect', onclick: async () => {
+          try {
+            await setCloudConfig({ url: url.value, anonKey: key.value });
+            toast('Project connected. Now sign in.');
+            rerender();
+          } catch (e) {
+            toast(e.message, 'error', 6000);
+          }
+        } }, 'Connect'))));
+    return panel;
+  }
+
+  let user = null;
+  try {
+    user = await cloudUser();
+  } catch (e) {
+    panel.append(h('p', { class: 'error-text small' }, `Couldn't reach ${cfg.url}: ${e.message}`));
+  }
+  const disconnect = h('button', { class: 'btn btn-danger', onclick: async () => {
+    const ok = await dialog({ title: 'Disconnect this project?', body: h('p', null, 'This browser signs out and forgets the project URL. Nothing is deleted here or in the cloud.'), buttons: [{ label: 'Cancel', value: false }, { label: 'Disconnect', value: true, kind: 'danger' }] });
+    if (!ok) return;
+    await setCloudConfig(null);
+    rerender();
+  } }, 'Disconnect project');
+
+  if (!user) {
+    const email = h('input', { type: 'email', id: 'sb-email', autocomplete: 'email', placeholder: 'you@example.com' });
+    const code = h('input', { type: 'text', id: 'sb-code', inputmode: 'numeric', autocomplete: 'one-time-code', placeholder: '6-digit code' });
+    const codeRow = h('div', { class: 'form', hidden: true },
+      field('Code from the email', code, 'Or click the link in the email on this device.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', id: 'sb-verify', onclick: async () => {
+        try {
+          await verifySignInCode(email.value, code.value);
+          toast('Signed in');
+          rerender();
+        } catch (e) {
+          toast(e.message, 'error', 6000);
+        }
+      } }, 'Sign in')));
+    panel.append(
+      h('p', { class: 'muted small' }, `Connected to ${new URL(cfg.url).hostname}. Sign in with your email: no password needed.`),
+      h('div', { class: 'form' },
+        field('Email', email),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn btn-primary', id: 'sb-send', onclick: async (e) => {
+            if (!/.+@.+\..+/.test(email.value)) return toast('Enter your email address.', 'error');
+            e.target.disabled = true;
+            try {
+              await sendSignInCode(email.value);
+              codeRow.hidden = false;
+              code.focus();
+              toast('Check your email');
+            } catch (err) {
+              toast(err.message, 'error', 6000);
+            } finally {
+              e.target.disabled = false;
+            }
+          } }, 'Email me a sign-in code'),
+          disconnect)),
+      codeRow);
+    return panel;
+  }
+
+  const st = await syncStatus();
+  const counts = await getMeta('lastSyncCounts', null);
+  const media = select([['both', 'Upload and download media files'], ['upload', 'Upload only (save space on this device)'], ['none', 'Records only, no media files']], await getMeta('syncMedia', 'both'), { id: 'sync-media' });
+  media.onchange = () => setMeta('syncMedia', media.value);
+  const onOpen = h('input', { type: 'checkbox', id: 'sync-on-open', checked: await getMeta('syncOnOpen', true) });
+  onOpen.onchange = () => setMeta('syncOnOpen', onOpen.checked);
+  const bar = progressBar(0);
+  bar.hidden = true;
+  const msg = h('p', { class: 'small', id: 'sync-status' }, st.lastSync && st.userId === user.id ? `Last synced ${fmtAgo(st.lastSync)}. ${counts ? `${describeCounts(counts)}.` : ''}` : 'Not synced from this browser yet.');
+  const sizes = (await all('assets')).filter((a) => a.blobId).reduce((s, a) => s + (a.size || 0), 0);
+  panel.append(
+    h('p', { class: 'small' }, '● Signed in as ', h('strong', null, user.email || user.id), ` on ${new URL(cfg.url).hostname}.`),
+    h('p', { class: 'muted small' }, `Edits made on two devices before syncing: the one synced last wins, per item. Media on this device: about ${Math.round(sizes / 1e6)} MB. Check your Supabase plan's storage and upload size limits for large files.`),
+    h('div', { class: 'form' },
+      field('Media files', media),
+      h('label', { class: 'check' }, onOpen, ' Sync when the app opens'),
+      msg,
+      bar,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-primary', id: 'sync-now', onclick: async (e) => {
+          e.target.disabled = true;
+          bar.hidden = false;
+          try {
+            const c = await runSync({ onProgress: (f, m) => {
+              bar.set(f * 100);
+              msg.textContent = m;
+            } });
+            msg.textContent = `Synced just now. ${describeCounts(c)}.`;
+            toast('Sync complete');
+          } catch (err) {
+            msg.textContent = err.message;
+            toast(err.message, 'error', 6000);
+          } finally {
+            e.target.disabled = false;
+            bar.hidden = true;
+          }
+        } }, 'Sync now'),
+        h('button', { class: 'btn', onclick: async () => {
+          await signOut();
+          toast('Signed out. Your library stays in this browser.');
+          rerender();
+        } }, 'Sign out'),
+        disconnect)));
+  return panel;
+}

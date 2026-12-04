@@ -1,8 +1,10 @@
-// Rule-based starter blueprint. No AI: every suggestion comes from measured audio/video
-// facts, the user's Editing DNA, and the creative direction they picked. Pure functions.
+// Blueprint generator. Every suggestion comes from measured facts (audio levels, word
+// timings, footage similarity scores), the user's Editing DNA, the creative direction,
+// and optional AI picks passed in by the caller, each with its reason. Pure functions.
 
 import { secondsToFrames, framesToSeconds, formatSeconds } from './time.js';
 import { sourceDuration, newTimeline, rippleMain, getTrack, sortTrack } from './timeline.js';
+import { cleanWords, pausesFromWords, sentenceAt, nearestGap, applyAutoCaptions } from './words.js';
 
 export const DEFAULT_DNA = {
   targetLengthSec: 45,
@@ -121,10 +123,17 @@ export function generateSuggestions(input) {
   const out = [];
   const push = (s) => out.push({ status: 'pending', zoom: 1, volume: 1, text: '', evidence: [], ...s });
 
+  const words = input.transcript?.length ? cleanWords(input.transcript) : null;
+
   // 1. Usable regions
   let regions;
   let silenceNote = '';
-  if (dna.trimSilence && sourceMeasures?.hasAudio && sourceMeasures.silences?.length) {
+  if (dna.trimSilence && words) {
+    const pauses = pausesFromWords(words, D, 0.3);
+    regions = speechRegions(D, pauses, dna.minSilenceSec, 0.08);
+    const removed = pauses.filter(([a, b]) => b - a >= dna.minSilenceSec);
+    silenceNote = `${removed.length} pause${removed.length === 1 ? '' : 's'} of ${dna.minSilenceSec}s or longer removed, timed from the transcript`;
+  } else if (dna.trimSilence && sourceMeasures?.hasAudio && sourceMeasures.silences?.length) {
     regions = speechRegions(D, sourceMeasures.silences, dna.minSilenceSec);
     const removed = sourceMeasures.silences.filter(([a, b]) => b - a >= dna.minSilenceSec);
     silenceNote = `${removed.length} pause${removed.length === 1 ? '' : 's'} of ${dna.minSilenceSec}s or longer removed`;
@@ -132,15 +141,25 @@ export function generateSuggestions(input) {
     regions = [{ start: 0, end: D, after: null }];
   }
   if (!regions.length) regions = [{ start: 0, end: D, after: null }];
+  const aiCuts = (input.aiCuts || []).filter((c) => c.end > c.start);
+  for (const c of aiCuts) regions = subtract(regions, { start: Math.max(0, c.start - 0.05), end: Math.min(D, c.end + 0.05) });
 
   // 2. Hook
   const hookSec = Math.min(dna.hookSeconds, D);
   let hook = null;
-  if (dna.hookStrategy === 'loudest' && sourceMeasures?.loudest && sourceMeasures.loudest.start > hookSec) {
+  const aiHook = input.aiHook && input.aiHook.end > input.aiHook.start ? input.aiHook : null;
+  if (aiHook && aiHook.start > 0.5) {
+    hook = { start: Math.max(0, aiHook.start - 0.05), end: Math.min(D, aiHook.end + 0.1), text: aiHook.text, why: aiHook.why, ai: true };
+  } else if (dna.hookStrategy === 'loudest' && sourceMeasures?.loudest && sourceMeasures.loudest.start > hookSec) {
     const s = sourceMeasures.loudest.start;
-    hook = { start: s, end: Math.min(D, s + hookSec) };
-    regions = subtract(regions, hook);
+    const line = words ? sentenceAt(words, s + 0.5) : null;
+    if (line && line.start > 0.5 && line.end - line.start <= Math.max(hookSec * 2, 6)) {
+      hook = { start: Math.max(0, line.start - 0.05), end: Math.min(D, line.end + 0.1), text: line.text };
+    } else {
+      hook = { start: s, end: Math.min(D, s + hookSec) };
+    }
   }
+  if (hook) regions = subtract(regions, hook);
 
   // 3. Fit to target length
   const target = Math.min(dna.targetLengthSec || D, D);
@@ -163,21 +182,33 @@ export function generateSuggestions(input) {
   const shot = targetShotLength(direction, dna, refMeasures);
   let cursor = 0;
   let order = 0;
+  const placed = []; // { a, b, start } source seconds -> timeline frame, for B-roll timing
   for (const seg of chosen) {
     const len = seg.end - seg.start;
     const pieces = seg.isHook || len < shot.sec * 1.5 ? 1 : Math.max(1, Math.round(len / shot.sec));
+    // Cut points sit in the gap between words when there is a transcript.
+    const bounds = [seg.start];
+    for (let i = 1; i < pieces; i++) {
+      const raw = seg.start + (len * i) / pieces;
+      bounds.push(words ? nearestGap(words, raw, bounds[i - 1] + 0.5, seg.end - 0.5) : raw);
+    }
+    bounds.push(seg.end);
     for (let i = 0; i < pieces; i++) {
-      const a = seg.start + (len * i) / pieces;
-      const b = seg.start + (len * (i + 1)) / pieces;
+      const a = bounds[i];
+      const b = bounds[i + 1];
       const srcIn = secondsToFrames(a, aRate);
       const srcOut = Math.max(srcIn + 1, secondsToFrames(b, aRate));
       const duration = sourceDuration(srcIn, srcOut, aRate, pRate);
       const punch = dna.punchIns && pieces > 1 && i % 2 === 1;
       const why = [];
-      if (seg.isHook) {
+      if (seg.isHook && seg.ai) {
+        why.push(`Claude picked this line as the hook: “${seg.text}” (${formatSeconds(a)}–${formatSeconds(b)}). ${seg.why || ''}`.trim());
+      } else if (seg.isHook && seg.text) {
+        why.push(`Opens on the loudest sentence: “${seg.text}” (${formatSeconds(a)}–${formatSeconds(b)}). Check that it makes sense out of context.`);
+      } else if (seg.isHook) {
         why.push(`Opens on the loudest ${hookSec}s of the recording (${formatSeconds(a)}–${formatSeconds(b)}), which often carries the strongest line. Check that it makes sense out of context.`);
       } else {
-        if (pieces > 1) why.push(`Split into ${pieces} shots of about ${(len / pieces).toFixed(1)}s to follow ${shot.why}.`);
+        if (pieces > 1) why.push(`Split into ${pieces} shots of about ${(len / pieces).toFixed(1)}s to follow ${shot.why}${words ? ', cutting between words' : ''}.`);
         if (punch) why.push(`Punch-in of ${Math.round((dna.punchInZoom - 1) * 100)}% hides the jump cut.`);
         if (i === pieces - 1 && seg.after) why.push(`Ends before a pause at ${formatSeconds(seg.after[0])}–${formatSeconds(seg.after[1])}.`);
         if (seg.trimmed && i === pieces - 1) why.push(`Trimmed so the edit fits your ${dna.targetLengthSec}s target length.`);
@@ -198,14 +229,51 @@ export function generateSuggestions(input) {
         duration,
         zoom: punch ? dna.punchInZoom : 1,
       });
+      placed.push({ a, b, start: cursor, isHook: !!seg.isHook });
       cursor += duration;
     }
   }
   const totalFrames = cursor;
   const totalSec = framesToSeconds(totalFrames, pRate);
 
-  // 5. B-roll cutaways
-  if (dna.brollEverySec > 0) {
+  // 5. B-roll cutaways. With a transcript and indexed footage, cutaways go where the
+  // speech describes something a clip shows (CLIP similarity); otherwise on a cadence.
+  const toTimeline = (sec) => {
+    const p = placed.find((x) => !x.isHook && sec >= x.a && sec < x.b);
+    return p ? p.start + secondsToFrames(sec - p.a, pRate) : null;
+  };
+  const plan = dna.brollEverySec > 0 ? (input.brollPlan || []) : [];
+  const brollAssets = new Map((input.broll || []).map((a) => [a.id, a]));
+  let planned = 0;
+  let lastEnd = -Infinity;
+  for (const item of plan) {
+    const a = brollAssets.get(item.assetId);
+    const f = toTimeline(item.start + 0.15);
+    if (!a || f === null || f < secondsToFrames(hookSec + 0.5, pRate)) continue;
+    const lenSec = Math.min(dna.brollLengthSec, Math.max(1.2, item.end - item.start + 0.3), a.durationSec);
+    const duration = Math.min(secondsToFrames(lenSec, pRate), totalFrames - f - 1);
+    if (duration < secondsToFrames(1, pRate) || f < lastEnd + secondsToFrames(1.5, pRate)) continue;
+    const from = Math.max(0, Math.min(a.durationSec - lenSec, item.sec - lenSec / 2));
+    const srcIn = secondsToFrames(from, a.rate);
+    const srcOut = Math.max(srcIn + 1, secondsToFrames(from + lenSec, a.rate));
+    push({
+      order: order++,
+      action: 'broll',
+      track: 'broll',
+      title: `B-roll: ${a.title}`,
+      instruction: 'Cover the speaker with footage that shows what they are describing.',
+      rationale: `While you say “${item.text}”, show “${a.title}”. It is the closest visual match for that sentence among your indexed B-roll (similarity ${(item.score * 100).toFixed(0)}, best frame at ${formatSeconds(item.sec)}).`,
+      evidence: [{ label: 'Said at', sec: item.start }, { label: 'Clip frame', sec: item.sec }],
+      assetId: a.id,
+      srcIn,
+      srcOut,
+      start: f,
+      duration: Math.min(duration, sourceDuration(srcIn, srcOut, a.rate, pRate)),
+    });
+    lastEnd = f + duration;
+    planned++;
+  }
+  if (dna.brollEverySec > 0 && !planned) {
     const ranked = rankFootage(input.broll || [], brief);
     const lenSec = dna.brollLengthSec;
     let k = 0;
@@ -250,7 +318,7 @@ export function generateSuggestions(input) {
   }
 
   // 6. Captions and graphics
-  const hookLine = String(brief || '').split('\n').map((s) => s.trim()).find(Boolean);
+  const hookLine = input.aiTitle || String(brief || '').split('\n').map((s) => s.trim()).find(Boolean);
   if (dna.titleCard && hookLine) {
     push({
       order: order++,
@@ -258,7 +326,7 @@ export function generateSuggestions(input) {
       track: 'captions',
       title: 'Title card',
       instruction: 'On-screen hook text over the opening.',
-      rationale: 'First line of your brief, shown for the hook. Your Editing DNA has title cards on.',
+      rationale: input.aiTitle ? 'Title written by Claude for this hook. Your Editing DNA has title cards on.' : 'First line of your brief, shown for the hook. Your Editing DNA has title cards on.',
       start: 0,
       duration: Math.min(totalFrames, secondsToFrames(hookSec, pRate)),
       text: hookLine.slice(0, 80),
@@ -278,16 +346,42 @@ export function generateSuggestions(input) {
       text: dna.ctaText,
     });
   }
-  push({
-    order: order++,
-    action: 'note',
-    track: null,
-    title: 'Captions need a transcript',
-    instruction: "Speech transcription isn't available in this build. Add caption clips by hand on the Graphics & captions track, or wait for the transcription worker.",
-    rationale: 'Shown so missing captions are a known gap rather than a surprise.',
-    start: 0,
-    duration: 0,
-  });
+  if (aiCuts.length) {
+    push({
+      order: order++,
+      action: 'note',
+      track: null,
+      title: `Claude cut ${aiCuts.length} sentence${aiCuts.length === 1 ? '' : 's'}`,
+      instruction: aiCuts.map((c) => `“${c.text}” (${formatSeconds(c.start)}): ${c.why}`).join('\n'),
+      rationale: 'These lines are left out of the shots above. To keep one, add a shot for it on the timeline.',
+      evidence: aiCuts.map((c) => ({ label: 'Cut', sec: c.start })),
+      start: 0,
+      duration: 0,
+    });
+  }
+  if (words) {
+    push({
+      order: order++,
+      action: 'captions',
+      track: null,
+      title: 'Captions from transcript',
+      instruction: 'Word-timed captions, up to 4 words at a time, added when this blueprint goes to the timeline. They skip the title card and call to action.',
+      rationale: `The recording is transcribed (${words.length} words), so captions follow the speech exactly. Edit any caption afterwards on the timeline.`,
+      start: 0,
+      duration: 0,
+    });
+  } else {
+    push({
+      order: order++,
+      action: 'note',
+      track: null,
+      title: 'Transcribe for captions',
+      instruction: 'Transcribe the recording in the Footage Library, then make a new blueprint to get word-timed captions, cuts between words and a sentence-length hook.',
+      rationale: 'Shown so missing captions are a known gap rather than a surprise.',
+      start: 0,
+      duration: 0,
+    });
+  }
 
   // 7. Music bed
   if (dna.musicBed) {
@@ -329,14 +423,16 @@ export function generateSuggestions(input) {
     shotWhy: shot.why,
     totalSec,
     silenceNote,
-    hook: hook ? { start: hook.start, end: hook.end } : null,
+    hook: hook ? { start: hook.start, end: hook.end, text: hook.text || null, ai: !!hook.ai } : null,
+    aiCuts: aiCuts.length,
+    transcribed: !!words,
   };
   return { suggestions: out, summary };
 }
 
 // Build a timeline from approved/modified suggestions. Rejected main shots leave gaps,
 // which are closed while keeping overlays attached to the shot they covered.
-export function suggestionsToTimeline(projectId, suggestions, existing = null, { replace = true } = {}) {
+export function suggestionsToTimeline(projectId, suggestions, existing = null, { replace = true, captions = null } = {}) {
   let tl = existing && !replace ? JSON.parse(JSON.stringify(existing)) : newTimeline(projectId);
   const take = suggestions
     .filter((s) => (s.status === 'approved' || s.status === 'modified') && s.track && s.duration > 0)
@@ -361,6 +457,10 @@ export function suggestionsToTimeline(projectId, suggestions, existing = null, {
   }
   for (const t of tl.tracks) sortTrack(t);
   tl = rippleMain(tl);
+  // captions = { projectRate, assets, transcripts } when an approved "Captions from transcript" exists.
+  if (captions && suggestions.some((s) => s.action === 'captions' && (s.status === 'approved' || s.status === 'modified'))) {
+    tl = applyAutoCaptions(tl, captions.projectRate, captions.assets, captions.transcripts).timeline;
+  }
   tl.updatedAt = new Date().toISOString();
   return tl;
 }

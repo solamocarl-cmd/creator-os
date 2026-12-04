@@ -1,5 +1,8 @@
 import { h, chip, emptyState, field, select, dialog, confirmDialog, fmtBytes, toast, download, progressBar } from '../ui.js';
-import { listAssets, assetUsage, put } from '../store.js';
+import { listAssets, assetUsage, put, getMeta } from '../store.js';
+import { transcribeAsset, getTranscript, indexAssetFrames, embedTexts, assetEmbeddings, ASR_MODELS } from '../ai-local.js';
+import { rankByVector, confidentMatches } from '../semantic.js';
+import { sentences } from '../words.js';
 import { importFile, deleteAsset, analyzeAsset } from '../media.js';
 import { runJob } from '../jobs.js';
 import { frameUrl, blobUrl, get, now, storageEstimate, requestPersistence } from '../db.js';
@@ -29,6 +32,7 @@ export function assetMetaLine(a) {
   const bits = [formatSeconds(a.durationSec)];
   if (a.width) bits.push(`${a.width}×${a.height}`);
   if (a.kind === 'video') bits.push(`${rateLabel(a.rate)}${a.rateEstimated ? ' est.' : ''}${a.variableRate ? ', variable' : ''}`);
+  if (a.previewUnsupported) bits.push(`${a.codec || 'codec'} can't play in this browser`);
   bits.push(fmtBytes(a.size));
   return bits.join(' · ');
 }
@@ -48,14 +52,14 @@ export async function renderFootage(view) {
   const fileInput = h('input', { type: 'file', accept: 'video/*,audio/*', multiple: true, id: 'footage-file', class: 'visually-hidden' });
   const role = select(ROLES, 'broll', { id: 'import-role' });
   const progressList = h('ul', { class: 'import-list' });
-  const search = h('input', { type: 'search', placeholder: 'Search titles, filenames, tags, descriptions', id: 'footage-search', 'aria-label': 'Search footage' });
+  const search = h('input', { type: 'search', placeholder: 'Search titles, tags, what is said, or what is shown', id: 'footage-search', 'aria-label': 'Search footage' });
   const roleFilter = select([['', 'All roles'], ...ROLES], '', { id: 'footage-role-filter', 'aria-label': 'Filter by role' });
   const grid = h('div', { class: 'card-grid' });
   const storage = h('div', { class: 'storage-line muted small' });
 
   const drop = h('label', { class: 'dropzone', for: 'footage-file' },
     h('strong', null, 'Add videos or audio'),
-    h('span', { class: 'muted small' }, 'Tap to choose files, or drop them here. They are stored in this browser only.'));
+    h('span', { class: 'muted small' }, 'Tap to choose files, or drop them here. They stay in this browser, and in your own cloud if you turn on sync in Settings.'));
   drop.addEventListener('dragover', (e) => {
     e.preventDefault();
     drop.classList.add('over');
@@ -125,24 +129,70 @@ export async function renderFootage(view) {
     }
   }
 
+  let paintSeq = 0;
   async function paint() {
+    const seq = ++paintSeq;
     const q = search.value.trim().toLowerCase();
     const r = roleFilter.value;
-    const assets = (await listAssets()).filter((a) => (!r || a.role === r) && (!q || [a.title, a.filename, a.description, ...(a.tags || [])].join(' ').toLowerCase().includes(q)));
+    const all = (await listAssets()).filter((a) => !r || a.role === r);
+    const hits = new Map();
+    for (const a of all) {
+      const t = await getTranscript(a.id);
+      const inText = [a.title, a.filename, a.description, ...(a.tags || [])].join(' ').toLowerCase().includes(q);
+      const said = q && t ? sentences(t.words).filter((x) => x.text.toLowerCase().includes(q)) : [];
+      if (!q || inText || said.length) hits.set(a.id, { asset: a, said });
+    }
+    // Visual search: CLIP compares the words with frames of indexed footage.
+    const shown = new Map();
+    if (q.length > 2) {
+      const emb = await assetEmbeddings();
+      const allowed = new Set(all.map((a) => a.id));
+      if ([...emb.keys()].some((id) => allowed.has(id))) {
+        try {
+          const [vec] = await embedTexts([q]);
+          for (const m of confidentMatches(rankByVector(vec, emb, allowed)).slice(0, 8)) shown.set(m.assetId, m);
+        } catch (e) {
+          console.warn('Visual search unavailable', e);
+        }
+      }
+    }
+    if (seq !== paintSeq) return;
+    const list = [...hits.values()];
+    for (const [id, m] of shown) if (!hits.has(id)) list.push({ asset: all.find((a) => a.id === id), said: [], shown: m });
+    for (const x of list) x.shown ||= shown.get(x.asset.id) || null;
+    list.sort((a, b) => (b.shown?.score || 0) - (a.shown?.score || 0));
     grid.replaceChildren();
-    if (!assets.length) {
-      grid.append(q || r ? emptyState('No matches', 'Try a different search or role.') : emptyState('Your library is empty', 'Import your recordings, B-roll, references and music. Files stay on this device.'));
+    if (!list.length) {
+      grid.append(q || r ? emptyState('No matches', 'Try a different search or role. To search what clips show, use “Index for search” on your B-roll.') : emptyState('Your library is empty', 'Import your recordings, B-roll, references and music. Files stay on this device.'));
       return;
     }
-    for (const a of assets) grid.append(await assetCard(a));
+    for (const x of list) grid.append(await assetCard(x.asset, x));
   }
 
-  async function assetCard(a) {
+  async function assetCard(a, hit = {}) {
     const thumb = h('div', { class: `card-thumb ${a.kind === 'audio' ? 'is-audio' : ''}` });
     const url = await frameUrl(a.thumbFrameId);
     if (url) thumb.append(h('img', { src: url, alt: '', loading: 'lazy' }));
     else if (a.kind === 'audio') thumb.append(h('span', { class: 'audio-glyph', 'aria-hidden': 'true' }, '♪'));
     const analysis = await get('analyses', a.id);
+    const transcript = await getTranscript(a.id);
+    const indexed = (await assetEmbeddings()).get(a.id)?.length || 0;
+    const canTranscribe = a.blobId && a.role !== 'music' && (a.kind === 'audio' || a.hasAudio !== false);
+    const runAi = (label, station, fn) => async () => {
+      try {
+        await runJob({ station, type: label.toLowerCase().split(' ')[0], label: `${label} ${a.title}` }, (u) => fn((f, m) => u(f * 100, m)));
+        toast(`${label}: “${a.title}” done`);
+        paint();
+      } catch (e) {
+        toast(e.message, 'error', 7000);
+      }
+    };
+    const transcribe = runAi('Transcribe', 'reference', async (u) => {
+      const model = await getMeta('asrModel', ASR_MODELS[0].id);
+      const language = await getMeta('asrLanguage', null);
+      const t = await transcribeAsset(a, { model, language }, u);
+      return { summary: `Transcribed ${t.wordCount} words` };
+    });
     return h('article', { class: 'card' },
       thumb,
       h('div', { class: 'card-body' },
@@ -150,8 +200,14 @@ export async function renderFootage(view) {
         h('p', { class: 'muted small mono' }, assetMetaLine(a)),
         a.description ? h('p', { class: 'small' }, a.description) : null,
         a.tags?.length ? h('p', { class: 'tags' }, a.tags.map((t) => chip(t))) : null,
-        !a.blobId ? h('p', { class: 'error-text small' }, 'File missing in this browser. Re-import it.') : null,
+        !a.blobId ? (a.mediaId
+          ? h('p', { class: 'muted small' }, 'This file is in your cloud library but not on this device yet. ', h('a', { href: '#settings' }, 'Sync with media downloads on'), ' to get it.')
+          : h('p', { class: 'error-text small' }, 'File missing in this browser. Re-import it.')) : null,
         analysis ? h('p', { class: 'muted small' }, analysis.shotCount ? `Measured: ${analysis.shotCount} shots, ${analysis.silences?.length ?? 0} pauses` : `Measured: ${analysis.silences?.length ?? 0} pauses`) : null,
+        transcript ? h('p', { class: 'muted small' }, `Transcript: ${transcript.wordCount} words`) : null,
+        indexed ? h('p', { class: 'muted small' }, `Indexed for visual search (${indexed} frames)`) : null,
+        hit.shown ? h('p', { class: 'ok-text small' }, `Shows “${search.value.trim()}” · match ${(hit.shown.score * 100).toFixed(0)} at ${formatSeconds(hit.shown.sec)}`) : null,
+        hit.said?.length ? h('p', { class: 'small said' }, '“', hit.said[0].text, '” at ', formatSeconds(hit.said[0].start)) : null,
         h('div', { class: 'card-actions' },
           h('button', { class: 'btn btn-small', onclick: () => previewDialog(a), disabled: !a.blobId }, 'Preview'),
           h('button', { class: 'btn btn-small', onclick: () => editDialog(a) }, 'Edit'),
@@ -164,6 +220,11 @@ export async function renderFootage(view) {
               toast(e.message, 'error', 6000);
             }
           } }, analysis ? 'Re-measure' : 'Measure'),
+          canTranscribe ? h('button', { class: 'btn btn-small', onclick: transcript ? () => transcriptDialog(a, transcript, transcribe) : transcribe }, transcript ? 'Transcript' : 'Transcribe') : null,
+          a.kind === 'video' && a.blobId && (a.role === 'broll' || indexed) ? h('button', { class: 'btn btn-small', onclick: runAi('Index', 'scout', async (u) => {
+            const n = await indexAssetFrames(a, u);
+            return { summary: `Indexed ${n} frames` };
+          }) }, indexed ? 'Re-index' : 'Index for search') : null,
           h('button', { class: 'btn btn-small', disabled: !a.blobId, onclick: async () => {
             const rec = await get('blobs', a.blobId);
             if (rec) download(rec.blob, a.filename);
@@ -179,6 +240,18 @@ export async function renderFootage(view) {
             paint();
             paintStorage();
           } }, 'Delete'))));
+  }
+
+  async function transcriptDialog(a, t, retranscribe) {
+    const body = h('div', { class: 'transcript' },
+      h('p', { class: 'muted small' }, `${t.wordCount} words · ${t.model.split('/').pop()} · on this device`),
+      ...sentences(t.words).map((x) => h('p', null, h('span', { class: 'mono muted small' }, formatSeconds(x.start), ' '), x.text)));
+    const v = await dialog({ title: `Transcript: ${a.title}`, body, buttons: [{ label: 'Transcribe again', value: 'again' }, { label: 'Copy text', value: 'copy' }, { label: 'Close', value: null, kind: 'primary' }], wide: true });
+    if (v === 'again') retranscribe();
+    if (v === 'copy') {
+      await navigator.clipboard?.writeText(t.text).catch(() => {});
+      toast('Copied');
+    }
   }
 
   async function editDialog(a) {

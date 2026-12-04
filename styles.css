@@ -267,7 +267,7 @@ code { font-size: 0.88em; background: var(--surface-2); padding: 1px 5px; border
 .icon-btn { appearance: none; border: 0; background: transparent; color: var(--muted); font-size: 1.5rem; line-height: 1; cursor: pointer; padding: 4px 8px; border-radius: var(--r-sm); }
 .link { appearance: none; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 
-input[type="text"], input[type="search"], input[type="number"], select, textarea {
+input[type="text"], input[type="search"], input[type="number"], input[type="password"], input[type="email"], input[type="url"], select, textarea {
   width: 100%;
   min-height: 38px;
   padding: 7px 10px;
@@ -574,3 +574,30 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 
 #media-probe-host { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; overflow: hidden; opacity: 0.01; pointer-events: none; }
 #media-probe-host video { width: 2px; height: 2px; }
+
+/* ---- Settings, transcripts, Claude --------------------------------------- */
+.topbar-link { margin-left: auto; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
+.topbar-link svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.topbar-link:hover, .topbar-link.active { color: var(--fg); background: var(--surface-2); }
+.activity + .topbar-link { margin-left: 0; }
+.steps { margin: 0 0 6px; padding-left: 1.3em; display: grid; gap: 6px; }
+.panel-inner { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px; display: grid; gap: 8px; }
+.transcript { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+.transcript p { margin: 0; }
+.said { border-left: 3px solid var(--accent); padding-left: 8px; }
+.claude-read { display: grid; gap: 12px; }
+.claude-read > p { margin: 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
+.facts dt { color: var(--muted); font-weight: 600; }
+.facts dd { margin: 0; }
+.structure { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
+.claims { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 12px; }
+.claims > li > p { margin: 0 0 4px; }
+.evidence-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.evidence-chip { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 3px 8px 3px 3px; max-width: 100%; }
+.evidence-chip:not(:has(img)) { padding-left: 8px; }
+.evidence-chip img { width: 22px; height: 38px; object-fit: cover; border-radius: 3px; flex: none; }
+@media (max-width: 560px) {
+  .facts { grid-template-columns: 1fr; gap: 2px; }
+  .facts dd { margin-bottom: 6px; }
+}

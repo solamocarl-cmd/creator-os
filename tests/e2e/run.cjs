@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
 // Full flow in a real browser: import, measure, blueprint, review, timeline, QA,
-// package export, worker render, report import, Editing DNA, mobile overflow.
+// package export, worker render, browser render, report import, Editing DNA, mobile overflow.
 // Needs: tests/e2e/make-fixtures.sh run once, the app served (npm run serve), Playwright.
 const ROOT = path.resolve(__dirname, '..', '..');
 const S = path.join(__dirname, 'out');
@@ -119,6 +119,33 @@ const log = (...a) => console.log('•', ...a);
   await page.waitForSelector('.chip:text-matches("Rendered v")', { timeout: 10000 });
   log('report imported');
   await page.screenshot({ path: path.join(SHOTS, 'render.png'), fullPage: true });
+
+  // Render MP4 in the browser and check the file with FFmpeg, independently of the app.
+  const renderT0 = Date.now();
+  let lastProgress = '';
+  const watch = setInterval(async () => {
+    const m = await page.$eval('dialog[open] .dlg-body', (e) => e.innerText.replace(/\n/g, ' | ')).catch(async () => `(no dialog) toasts: ${await page.$$eval('.toast', (t) => t.map((x) => x.innerText).join(' / '))} buttons: ${await page.$$eval('button', (b) => b.filter((x) => /Render MP4/.test(x.innerText)).map((x) => x.disabled).join(','))}`);
+    if (m !== lastProgress) log('render progress:', m);
+    lastProgress = m;
+  }, 700);
+  const [mp4dl] = await Promise.all([
+    page.waitForEvent('download', { timeout: 180000 }),
+    page.getByRole('button', { name: 'Render MP4 here' }).first().click(),
+  ]).finally(() => clearInterval(watch));
+  const mp4 = path.join(S, `browser-${mp4dl.suggestedFilename()}`);
+  await mp4dl.saveAs(mp4);
+  const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames:format=duration', '-of', 'json', mp4]).toString());
+  const ebu = require('child_process').spawnSync('ffmpeg', ['-nostats', '-i', mp4, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  const I = Number((ebu.match(/I:\s+(-?[\d.]+) LUFS/g) || []).pop()?.match(/-?[\d.]+/)[0]);
+  const TP = Number((ebu.match(/Peak:\s+(-?[\d.]+) dBFS/g) || []).pop()?.match(/-?[\d.]+/)[0]);
+  const vs = probe.streams.find((x) => x.codec_type === 'video');
+  log(`browser render ${((Date.now() - renderT0) / 1000).toFixed(1)} s:`, vs.codec_name, `${vs.width}x${vs.height}`, vs.r_frame_rate, `${vs.nb_frames} frames`, `${(+probe.format.duration).toFixed(2)} s`, probe.streams.filter((x) => x.codec_type === 'audio').map((x) => x.codec_name).join(','), `I=${I} LUFS TP=${TP}`);
+  if (vs.width !== 1080 || vs.height !== 1920) errors.push(`browser render size ${vs.width}x${vs.height}`);
+  if (!probe.streams.some((x) => x.codec_type === 'audio')) errors.push('browser render has no audio');
+  if (!(Math.abs(I + 14) <= 1)) errors.push(`browser render loudness ${I}`);
+  if (!(TP <= -1)) errors.push(`browser render true peak ${TP}`);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', mp4, '-vf', 'fps=1,scale=180:-2,tile=8x2', '-frames:v', '1', path.join(SHOTS, 'browser-render-sheet.png')]);
+  await page.waitForSelector('.chip:text-matches("Rendered v")', { timeout: 10000 });
 
   // DNA: save a version
   await page.goto(URL + '#dna');

@@ -1,8 +1,8 @@
 // IndexedDB data layer. Media blobs live in their own store so listing records never
 // loads video data into memory.
 
-const DB_NAME = 'creator-os-2';
-const DB_VERSION = 1;
+let DB_NAME = 'creator-os-2';
+const DB_VERSION = 2;
 
 const SCHEMA = {
   projects: { keyPath: 'id', indexes: { updatedAt: 'updatedAt' } },
@@ -19,11 +19,26 @@ const SCHEMA = {
   renders: { keyPath: 'id', indexes: { projectId: 'projectId' } },
   jobs: { keyPath: 'id', indexes: { createdAt: 'createdAt' } },
   meta: { keyPath: 'key' },
+  // v2
+  transcripts: { keyPath: 'assetId' },
+  embeddings: { keyPath: 'id', indexes: { assetId: 'assetId' } },
+  ai: { keyPath: 'id', indexes: { projectId: 'projectId' } },
+  // API keys and sign-in sessions: never backed up, exported or synced.
+  secrets: { keyPath: 'key' },
 };
 
-export const METADATA_STORES = Object.keys(SCHEMA).filter((s) => s !== 'blobs' && s !== 'frames');
+// Records that belong in backups and sync. Blobs are media; frames and embeddings can be
+// recomputed from media; secrets stay on this device.
+export const METADATA_STORES = Object.keys(SCHEMA).filter((s) => !['blobs', 'frames', 'embeddings', 'secrets'].includes(s));
 
 let dbPromise = null;
+
+// Tests open several databases (one per simulated device).
+export async function useDatabase(name) {
+  if (dbPromise) (await dbPromise).close();
+  dbPromise = null;
+  DB_NAME = name;
+}
 
 export function openDb() {
   if (dbPromise) return dbPromise;

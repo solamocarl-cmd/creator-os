@@ -1,5 +1,5 @@
 import { h, field, select, toast, progressBar, emptyState } from '../ui.js';
-import { listAssets, listProjects, createProject, createBlueprint, activeDna, get } from '../store.js';
+import { listAssets, listProjects, createProject, createBlueprint, activeDna, get, alignedTranscript } from '../store.js';
 import { analyzeAsset } from '../media.js';
 import { runJob } from '../jobs.js';
 import { frameUrl } from '../db.js';
@@ -7,6 +7,8 @@ import { formatSeconds } from '../time.js';
 import { DIRECTIONS, PACING_SHOT_SEC, targetShotLength } from '../blueprint.js';
 import { importFiles, assetMetaLine, previewDialog } from './footage.js';
 import { state } from '../state.js';
+import { referenceClaudePanel, settingsLink } from './claude-ui.js';
+import { hasClaudeKey, directEdit } from '../ai-claude.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function svgEl(tag, attrs) {
@@ -98,7 +100,7 @@ export async function renderReference(view) {
   view.append(
     h('header', { class: 'page-head' },
       h('div', null, h('p', { class: 'eyebrow' }, 'Reference Lab'), h('h1', null, 'Learn from a reference')),
-      h('p', { class: 'muted page-sub' }, 'Measures pacing and audio in your browser: shot lengths from frame differences, pauses and loud moments from the soundtrack. No AI is used, and nothing is uploaded.')),
+      h('p', { class: 'muted page-sub' }, 'Measures pacing and audio in your browser: shot lengths from frame differences, pauses and loud moments from the soundtrack. Measuring uses no AI and nothing is uploaded. With your Anthropic key, Claude can also explain the edit from these measurements and sample frames.')),
     h('section', { class: 'panel' },
       h('div', { class: 'row-2' },
         h('div', { class: 'stack-sm' },
@@ -189,6 +191,7 @@ export async function renderReference(view) {
         h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence?.length || 0})`), await evidenceGrid(refA)),
         h('ul', { class: 'notes' }, (refA.notes || []).map((n) => h('li', { class: 'muted small' }, n))));
       results.append(sec);
+      results.append(await referenceClaudePanel(ref, refA));
     } else {
       results.append(h('div', { class: 'panel callout-soft' }, h('p', null, 'No reference chosen. The blueprint will follow your Editing DNA only.')));
     }
@@ -242,11 +245,22 @@ export async function renderReference(view) {
     projSel.addEventListener('change', () => (newTitleField.hidden = projSel.value !== '__new'));
     newTitleField.hidden = projSel.value !== '__new';
 
+    // Claude as director: needs a key and a transcript of the recording.
+    const hasKey = await hasClaudeKey();
+    const srcWords = await alignedTranscript(src.id);
+    const direct = h('input', { type: 'checkbox', id: 'bp-claude', checked: hasKey && !!srcWords, disabled: !hasKey || !srcWords });
+    const directRow = h('div', null,
+      h('label', { class: 'check' }, direct, ' Let Claude direct: pick the opening line, cut weak sentences, write the title card'),
+      !hasKey ? h('p', { class: 'muted small' }, settingsLink(), ' to use this.')
+        : !srcWords ? h('p', { class: 'muted small' }, 'Transcribe the recording in the Footage Library first, so Claude can read what you say.')
+          : h('p', { class: 'muted small' }, 'Claude sees the transcript, your brief and your Editing DNA, never the video. Every choice comes back as a suggestion you can reject.'));
+
     plan.replaceChildren(h('section', { class: 'panel' },
       h('h2', { class: 'panel-title' }, 'Create a blueprint'),
       h('div', { class: 'form' },
         h('fieldset', { class: 'fieldset' }, h('legend', null, 'Creative direction'), dirSel, preview),
-        field('Brief', brief, 'B-roll is matched to these words using your footage tags.'),
+        field('Brief', brief, 'B-roll is placed where what you say matches what a clip shows (index B-roll in the Footage Library), then by tags and these words.'),
+        directRow,
         h('div', { class: 'row-2' }, field('Project', projSel), newTitleField),
         h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', id: 'create-bp', onclick: async (e) => {
           e.target.disabled = true;
@@ -254,8 +268,15 @@ export async function renderReference(view) {
             let project = projSel.value === '__new' ? await createProject({ title: newTitle.value.trim() || src.title }) : await get('projects', projSel.value);
             const dir = dirSel.querySelector('input:checked')?.value || 'dna';
             await runJob({ station: 'director', type: 'blueprint', label: `Blueprint for ${project.title}`, projectId: project.id }, async (u) => {
-              u(30, 'Building shots');
-              const bp = await createBlueprint(project, { source: src, reference: ref || null, direction: dir, brief: brief.value });
+              let ai = null;
+              if (direct.checked) {
+                u(15, 'Claude is directing');
+                const refRead = ref ? await get('ai', `ref_${ref.id}`) : null;
+                const refNotes = refRead ? [refRead.data.summary, `Hook: ${refRead.data.hook?.description}`, `Pacing: ${refRead.data.pacing}`].join('\n') : '';
+                ai = await directEdit({ project, source: src, words: srcWords, brief: brief.value, dna: dna.prefs, refNotes });
+              }
+              u(60, 'Building shots');
+              const bp = await createBlueprint(project, { source: src, reference: ref || null, direction: dir, brief: brief.value, ai });
               return { summary: `Blueprint v${bp.version} ready for review` };
             });
             toast('Blueprint ready. Review each suggestion.');

@@ -1,6 +1,5 @@
-// Timeline preview on a canvas. Matches the render worker's layout (cover-fit, punch-in,
-// caption placement) so what you see is close to what the worker renders. It can also
-// record a real-time draft with MediaRecorder.
+// Timeline preview on a canvas. Uses the same frame layout as the in-browser renderer and
+// the render worker (cover-fit, punch-in, caption placement).
 
 import { blobUrl } from './db.js';
 import { framesToSeconds, secondsToFrames, aspectSize } from './time.js';
@@ -20,6 +19,38 @@ export function wrapCaption(ctx, text, maxWidth) {
   }
   if (line) lines.push(line);
   return lines.slice(0, 4);
+}
+
+// One frame of the edit: black background, the top picture cover-fitted with its punch-in,
+// then captions. Shared by the preview and the in-browser renderer so they match.
+export function drawComposite(ctx, W, H, src, zoom, captions) {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  if (src) {
+    const z = Math.max(1, zoom || 1);
+    const scale = Math.max((W * z) / src.width, (H * z) / src.height);
+    const dw = src.width * scale;
+    const dh = src.height * scale;
+    ctx.drawImage(src.image, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  }
+  for (const c of captions || []) {
+    const size = Math.round(Math.min(W, H) * 0.068);
+    ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.textBaseline = 'top';
+    const lines = wrapCaption(ctx, c.text, W * 0.86);
+    const lineH = Math.round(size * 1.3);
+    const pad = Math.round(size * 0.28);
+    const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2);
+    lines.forEach((line, j) => {
+      const w = ctx.measureText(line).width;
+      const x = (W - w) / 2;
+      const y = blockTop + j * lineH;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(x - pad, y - pad, w + pad * 2, size + pad * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(line, x, y);
+    });
+  }
 }
 
 export class TimelinePlayer {
@@ -81,13 +112,12 @@ export class TimelinePlayer {
 
   route(rec) {
     try {
-      const { ctx, dest } = this.audio;
+      const { ctx } = this.audio;
       const src = ctx.createMediaElementSource(rec.el);
       const gain = ctx.createGain();
       gain.gain.value = 0;
       src.connect(gain);
       gain.connect(ctx.destination);
-      gain.connect(dest);
       rec.gain = gain;
     } catch (e) {
       console.warn('Audio routing failed', e);
@@ -99,7 +129,7 @@ export class TimelinePlayer {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     const ctx = new Ctx();
-    this.audio = { ctx, dest: ctx.createMediaStreamDestination() };
+    this.audio = { ctx };
     for (const rec of this.els.values()) this.route(rec);
   }
 
@@ -126,39 +156,8 @@ export class TimelinePlayer {
   }
 
   draw(top, captions) {
-    const { ctx, canvas } = this;
-    const W = canvas.width;
-    const H = canvas.height;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
-    if (top) {
-      const v = this.els.get(top.assetId)?.el;
-      if (v && v.videoWidth) {
-        const z = Math.max(1, top.zoom || 1);
-        const scale = Math.max((W * z) / v.videoWidth, (H * z) / v.videoHeight);
-        const dw = v.videoWidth * scale;
-        const dh = v.videoHeight * scale;
-        ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      }
-    }
-    for (const c of captions) {
-      const size = Math.round(Math.min(W, H) * 0.068);
-      ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-      ctx.textBaseline = 'top';
-      const lines = wrapCaption(ctx, c.text, W * 0.86);
-      const lineH = Math.round(size * 1.3);
-      const pad = Math.round(size * 0.28);
-      const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2);
-      lines.forEach((line, j) => {
-        const w = ctx.measureText(line).width;
-        const x = (W - w) / 2;
-        const y = blockTop + j * lineH;
-        ctx.fillStyle = 'rgba(0,0,0,0.6)';
-        ctx.fillRect(x - pad, y - pad, w + pad * 2, size + pad * 2);
-        ctx.fillStyle = '#fff';
-        ctx.fillText(line, x, y);
-      });
-    }
+    const v = top ? this.els.get(top.assetId)?.el : null;
+    drawComposite(this.ctx, this.canvas.width, this.canvas.height, v && v.videoWidth ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, top?.zoom, captions);
   }
 
   async seek(frame) {
@@ -196,7 +195,6 @@ export class TimelinePlayer {
         this.pause();
         this.frame = this.total - 1;
         this.onTime(this.frame);
-        this.onEnd?.();
         return;
       }
       this.frame = f;
@@ -226,51 +224,6 @@ export class TimelinePlayer {
       rec.el.pause();
       if (rec.gain) rec.gain.gain.value = 0;
     }
-  }
-
-  static recordingType() {
-    if (typeof MediaRecorder === 'undefined') return null;
-    // H.264 MP4 plays almost everywhere; WebM next. A bare "video/mp4" may hold VP9, which
-    // many players can't open, so it is the last resort.
-    for (const t of ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']) {
-      if (MediaRecorder.isTypeSupported(t)) return t;
-    }
-    return null;
-  }
-
-  // Real-time draft render. Plays the whole timeline once while recording the canvas.
-  async record(onProgress = () => {}) {
-    const type = TimelinePlayer.recordingType();
-    if (!type || !this.canvas.captureStream) throw new Error('This browser cannot record video. Use the render worker instead.');
-    this.pause();
-    const prevShort = Math.min(this.canvas.width, this.canvas.height);
-    this.setSize(720);
-    this.ensureAudio();
-    await this.seek(0);
-    const fps = Math.min(60, Math.round(this.project.rate.num / this.project.rate.den));
-    const stream = this.canvas.captureStream(fps);
-    for (const t of this.audio?.dest.stream.getAudioTracks() || []) stream.addTrack(t);
-    const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6_000_000 });
-    const chunks = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    const stopped = new Promise((res) => (rec.onstop = res));
-    const origOnTime = this.onTime;
-    this.onTime = (f) => {
-      origOnTime(f);
-      onProgress(f / this.total);
-    };
-    rec.start(1000);
-    await new Promise((resolve) => {
-      this.onEnd = resolve;
-      this.play();
-    });
-    this.onEnd = null;
-    this.onTime = origOnTime;
-    rec.stop();
-    await stopped;
-    this.setSize(prevShort);
-    await this.seek(0);
-    return new Blob(chunks, { type: type.split(';')[0] });
   }
 
   destroy() {

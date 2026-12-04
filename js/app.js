@@ -12,6 +12,9 @@ import { renderReference } from './screens/reference.js';
 import { renderFootage } from './screens/footage.js';
 import { renderDna } from './screens/dna.js';
 import { renderRenderQueue } from './screens/render.js';
+import { renderSettings } from './screens/settings.js';
+import { cloudConfig, cloudUser, finishLinkSignIn, runSync } from './cloud.js';
+import { getMeta } from './store.js';
 
 const ROUTES = {
   studio: { render: renderStudio, nav: 'studio', title: 'Studio' },
@@ -21,6 +24,7 @@ const ROUTES = {
   footage: { render: renderFootage, nav: 'footage', title: 'Footage Library' },
   dna: { render: renderDna, nav: 'dna', title: 'Editing DNA' },
   render: { render: renderRenderQueue, nav: 'render', title: 'Render Queue' },
+  settings: { render: renderSettings, nav: 'settings', title: 'Settings' },
 };
 
 const NAV = [
@@ -57,6 +61,7 @@ async function route() {
   const ticket = ++rendering;
   const name = (location.hash || '#studio').slice(1).split(/[/?]/)[0];
   const r = ROUTES[name] || ROUTES.studio;
+  document.getElementById('settings-link')?.classList.toggle('active', r.nav === 'settings');
   document.querySelectorAll('.nav-item').forEach((a) => {
     const on = a.dataset.nav === r.nav;
     a.classList.toggle('active', on);
@@ -111,9 +116,36 @@ async function start() {
       if (job.status === 'failed') toast(`${job.label} failed: ${job.error}`, 'error', 6000);
     }
   });
+  // Coming back from an emailed sign-in link (?code=…).
+  const linked = await finishLinkSignIn().catch((e) => {
+    toast(`Sign-in failed: ${e.message}`, 'error', 6000);
+    return false;
+  });
+  if (linked) toast('Signed in');
   await route();
+  syncOnOpen();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
+  }
+}
+
+// Quiet background sync at startup, if you're signed in and chose it.
+async function syncOnOpen() {
+  try {
+    if (!navigator.onLine || !(await cloudConfig()) || !(await getMeta('syncOnOpen', true)) || !(await cloudUser())) return;
+    const pill = document.getElementById('activity');
+    pill.hidden = false;
+    pill.textContent = 'Syncing';
+    const c = await runSync({ onProgress: (f) => {
+      pill.textContent = `Syncing · ${Math.round(f * 100)}%`;
+    } });
+    pill.hidden = true;
+    // Refresh the screen if something arrived, unless you're in the middle of editing.
+    if ((c.pulled || c.removed || c.downloaded) && !/^#project($|[/?])/.test(location.hash)) route();
+  } catch (e) {
+    document.getElementById('activity').hidden = true;
+    console.warn('Sync on open failed', e);
+    toast(`Sync didn't finish: ${e.message}`, 'error', 6000);
   }
 }
 

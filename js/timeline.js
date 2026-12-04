@@ -193,7 +193,7 @@ export function checkTimeline(timeline, project, assets) {
           add('error', 'missing-asset', `“${name}” points to media that is no longer in the library.`, where);
           continue;
         }
-        if (!a.blobId) add('error', 'missing-media', `The file for “${a.title}” isn't stored in this browser. Re-import it in the Footage Library.`, where);
+        if (!a.blobId) add('error', 'missing-media', a.mediaId ? `The file for “${a.title}” is in your cloud library but not on this device. Sync with media downloads on (Settings).` : `The file for “${a.title}” isn't stored in this browser. Re-import it in the Footage Library.`, where);
         if (a.role === 'reference') add('warning', 'reference-on-timeline', `“${name}” uses reference footage. Reference videos are for analysis only; don't publish someone else's footage.`, where);
         if (!Number.isInteger(c.srcIn) || !Number.isInteger(c.srcOut) || c.srcOut <= c.srcIn) {
           add('error', 'invalid-range', `“${name}” has a source out point at or before its in point.`, where);
@@ -210,9 +210,11 @@ export function checkTimeline(timeline, project, assets) {
             add('warning', 'length-mismatch', `“${name}” is ${c.duration} frames on the timeline but its source range is ${expected} frames. The render uses the timeline length.`, where);
           }
         }
-        if (a.rateEstimated && !flaggedFps.has(a.id)) {
+        if ((a.rateEstimated || a.variableRate || a.previewUnsupported) && !flaggedFps.has(a.id)) {
           flaggedFps.add(a.id);
-          add('info', 'estimated-rate', `The frame rate of “${a.title}” was estimated in the browser${a.variableRate ? ' and looks variable' : ''}. The render worker measures it again and conforms it to the project rate.`, { ...where });
+          if (a.variableRate) add('info', 'variable-rate', `“${a.title}” has a variable frame rate (common on phones). Both renderers conform it to the project rate.`, { ...where });
+          else if (a.rateEstimated) add('info', 'estimated-rate', `The frame rate of “${a.title}” was estimated from playback because its container doesn't say. The render worker measures it again.`, { ...where });
+          if (a.previewUnsupported) add('warning', 'no-browser-decode', `This browser can't play “${a.title}” (${a.codec || 'unknown codec'}), so it can't preview or render it here. Use the render worker, or convert the file to H.264.`, { ...where });
         }
       } else if (!String(c.text || '').trim()) {
         add('warning', 'empty-caption', `Caption “${name}” at ${tc(c.start)} has no text.`, where);

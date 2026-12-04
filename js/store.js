@@ -4,6 +4,9 @@ import { get, all, put, putMany, byIndex, del, delMany, atomically, uid, now, ME
 import { makeRate, aspectSize, framesToSeconds, formatTimecode } from './time.js';
 import { newTimeline, renderableSnapshot, stableStringify, timelineDuration, clipEnd, trackInfo } from './timeline.js';
 import { DEFAULT_DNA, generateSuggestions } from './blueprint.js';
+import { embedTexts, assetEmbeddings } from './ai-local.js';
+import { alignToSilences, sentences } from './words.js';
+import { brollPlan } from './semantic.js';
 
 // ---- Editing DNA (versioned; never edited in place) -------------------------------------
 
@@ -15,7 +18,8 @@ export async function activeDna() {
   const versions = await dnaVersions();
   let active = versions.find((v) => v.active);
   if (!active) {
-    active = { id: uid('dna'), name: 'My Editing DNA', version: 1, prefs: { ...DEFAULT_DNA }, active: true, reason: 'Starting profile', createdAt: now() };
+    // Fixed id: every device starts from the same profile, so sync doesn't duplicate it.
+    active = { id: 'dna_start', name: 'My Editing DNA', version: 1, prefs: { ...DEFAULT_DNA }, active: true, reason: 'Starting profile', createdAt: now() };
     await put('dna', active);
   }
   return { ...active, prefs: { ...DEFAULT_DNA, ...active.prefs } };
@@ -232,7 +236,41 @@ export async function blueprintSuggestions(blueprintId) {
   return (await byIndex('suggestions', 'blueprintId', blueprintId)).sort((a, b) => a.order - b.order);
 }
 
-export async function createBlueprint(project, { source, reference = null, direction, brief = '' }) {
+// Transcript words snapped to the measured pauses (when the file was measured).
+export async function alignedTranscript(assetId) {
+  const t = assetId ? await get('transcripts', assetId) : null;
+  if (!t?.words?.length) return null;
+  const an = await get('analyses', assetId);
+  return an?.silences?.length ? alignToSilences(t.words, an.silences) : t.words;
+}
+
+export async function alignedTranscripts(assetIds) {
+  const m = new Map();
+  for (const id of new Set(assetIds)) {
+    const w = await alignedTranscript(id);
+    if (w) m.set(id, w);
+  }
+  return m;
+}
+
+// Speech-to-footage matches for B-roll, or [] when there is no transcript or index.
+async function planBroll(transcript, broll, dna) {
+  if (!transcript?.length || !broll.length) return { plan: [], note: null };
+  const emb = await assetEmbeddings();
+  const ids = new Set(broll.map((a) => a.id));
+  for (const id of [...emb.keys()]) if (!ids.has(id)) emb.delete(id);
+  if (!emb.size) return { plan: [], note: 'Index your B-roll for search to place cutaways where your words match what clips show.' };
+  const sents = sentences(transcript).filter((x) => x.text.split(' ').length >= 3);
+  try {
+    const vectors = await embedTexts(sents.map((x) => x.text));
+    const plan = brollPlan(sents.map((x, i) => ({ ...x, vector: vectors[i] })), emb, { minGapSec: Math.max(3, (dna.brollEverySec || 8) * 0.6) });
+    return { plan, note: null };
+  } catch (e) {
+    return { plan: [], note: `Visual matching was skipped: ${e.message}` };
+  }
+}
+
+export async function createBlueprint(project, { source, reference = null, direction, brief = '', ai = null }) {
   if (!source) throw new Error('Pick the original recording to edit first.');
   if (!source.durationSec) throw new Error(`“${source.title}” has no duration. Re-import it.`);
   const dna = await activeDna();
@@ -241,9 +279,16 @@ export async function createBlueprint(project, { source, reference = null, direc
   const assets = await listAssets();
   const broll = assets.filter((a) => a.role === 'broll' && a.kind === 'video' && a.blobId);
   const music = assets.filter((a) => a.role === 'music' && a.blobId);
+  const transcript = await alignedTranscript(source.id);
+  const { plan, note: brollNote } = await planBroll(transcript, broll, { ...DEFAULT_DNA, ...dna.prefs });
   const { suggestions, summary } = generateSuggestions({
     project,
     source,
+    transcript,
+    brollPlan: plan,
+    aiHook: ai?.hook || null,
+    aiCuts: ai?.cuts || [],
+    aiTitle: ai?.titleCard || null,
     sourceMeasures: srcAnalysis,
     refMeasures: refAnalysis && refAnalysis.avgShotSec ? refAnalysis : null,
     dna: dna.prefs,
@@ -267,7 +312,7 @@ export async function createBlueprint(project, { source, reference = null, direc
     dnaSnapshot: dna.prefs,
     referenceSnapshot: refAnalysis ? pickRef(refAnalysis) : null,
     sourceMeasured: !!srcAnalysis,
-    summary,
+    summary: { ...summary, brollMatched: plan.length, brollNote, aiNotes: ai?.notes || null, aiModel: ai?.model || null },
     createdAt: now(),
   };
   const rows = suggestions.map((s) => ({ ...s, id: uid('sg'), blueprintId: bp.id }));
