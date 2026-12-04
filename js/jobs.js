@@ -4,6 +4,7 @@ import { put, all, delMany, uid, now } from './db.js';
 
 export const STATIONS = [
   { id: 'reference', bot: 'Lens', role: 'Reference Lab', route: 'reference', does: 'Measures reference and source videos' },
+  { id: 'script', bot: 'Quill', role: 'Script', route: 'footage', does: 'Transcribes what you say, for word-timed cuts, captions and Claude' },
   { id: 'director', bot: 'Cue', role: 'Director', route: 'project', does: 'Builds edit blueprints from your Editing DNA' },
   { id: 'scout', bot: 'Scout', role: 'Footage Scout', route: 'footage', does: 'Imports and indexes footage' },
   { id: 'editor', bot: 'Splice', role: 'Editor', route: 'project', does: 'Assembles and versions timelines' },

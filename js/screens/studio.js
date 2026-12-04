@@ -37,7 +37,7 @@ export async function renderStudio(view) {
         h('button', { class: 'btn btn-primary', onclick: () => state.go('projects') }, 'New project'),
         h('button', { class: 'btn', onclick: () => state.go('footage') }, 'Import footage'))),
     intro,
-    h('section', { class: 'panel studio-panel' }, sceneHost),
+    h('section', { class: 'panel studio-panel' }, sceneHost, h('p', { class: 'studio-hint muted small' }, 'Swipe the room sideways to see the café and the arcade.')),
     h('section', { class: 'studio-grid' },
       h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Crew'), roster),
       h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Recent activity'), feed)),

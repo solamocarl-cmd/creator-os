@@ -187,7 +187,7 @@ export async function renderFootage(view) {
         toast(e.message, 'error', 7000);
       }
     };
-    const transcribe = runAi('Transcribe', 'reference', async (u) => {
+    const transcribe = runAi('Transcribe', 'script', async (u) => {
       const model = await getMeta('asrModel', ASR_MODELS[0].id);
       const language = await getMeta('asrLanguage', null);
       const t = await transcribeAsset(a, { model, language }, u);
