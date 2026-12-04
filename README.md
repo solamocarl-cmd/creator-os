@@ -14,7 +14,7 @@ Your library lives in your browser. Video only leaves the device when you turn o
 
 | Area | What it does |
 | --- | --- |
-| **Studio** | An isometric pixel-art studio, like a little diorama, with seven original crew creatures (including **Quill**, who handles scripting and transcription). Idle crew hang out: coffee at the café bar, the arcade cabinets, the dance pad, ping-pong, or the TV beanbags, walking around the furniture. When a job starts, that bot walks to its desk. Each desk has a retro CRT monitor with its role on a sticky note: asleep with drifting Zs when there is no work, a progress bar while working, a smile when done, X eyes on failure. All of it comes from real job records. It's interactive: hover a bot to hear what it's doing, click it for its card, click the café, arcade, dance pad, ping-pong table, TV or floor to send a bot over, and hover a crew member in the list to spotlight them. Monitors hop awake when a job starts, and finished jobs get confetti. **Drag a file onto any computer** and that bot does its job with it: Lens measures a reference video (or a dropped TikTok, Instagram or Facebook link), Quill imports and transcribes a recording, Cue takes your recording to the Reference Lab for a blueprint, Scout and Splice add B-roll and music (Splice then opens your timeline), and Reel and Check take render reports from the worker. While you drag, every computer outlines itself and the one under the file glows. A bot that can't use a file says so and tells you who can. On touch screens, tap a bot and choose **Give a file**. Animations follow your device's reduce-motion setting unless you choose otherwise (**Settings → Display**, or the studio's Pause/Play button). On phones the room scrolls sideways. |
+| **Studio** | An isometric pixel-art studio, like a little diorama, with seven original crew creatures (including **Quill**, who handles scripting and transcription). Idle crew hang out: coffee at the café bar, the arcade cabinets, the dance pad, ping-pong, or the TV beanbags, walking around the furniture. When a job starts, that bot walks to its desk. Each desk has a retro CRT monitor with its role on a sticky note: asleep with drifting Zs when there is no work, a progress bar while working, a smile when done, X eyes on failure. All of it comes from real job records. It's interactive: hover a bot to hear what it's doing, click it for its card, click the café, arcade, dance pad, ping-pong table, TV or floor to send a bot over, and hover a crew member in the list to spotlight them. Monitors hop awake when a job starts, and finished jobs get confetti. **Drag a file onto any computer** and that bot does its job with it: Lens measures a reference video (or a dropped TikTok, Instagram or Facebook link), Quill imports and transcribes a recording, Cue takes your recording to the Reference Lab for a blueprint, Scout and Splice add B-roll and music (Splice then opens your timeline), and Reel and Check take render reports from the worker. While you drag, every computer outlines itself and the one under the file glows. A bot that can't use a file says so and tells you who can. On touch screens, tap a bot and choose **Give a file**. The room has things to play with: each desk has its own gadget (camera, notepad, clapperboard, binoculars, headphones, film reel, clipboard), a wall clock shows the real time, string lights twinkle over the window, a desk lamp switches on and off, **Byte the cat** naps until you pet it, and the shelf collects a trophy for each video you render (click it to open Render). Animations follow your device's reduce-motion setting unless you choose otherwise (**Settings → Display**, or the studio's Pause/Play button). On phones the room scrolls sideways. |
 | **Footage Library** | Imports video and audio into IndexedDB. **Exact frame rates are read from the MP4/MOV container** (packet timing), and variable frame rate is detected. Browser playback timing is only a fallback, and is labelled as an estimate. Also: **on-device transcription** (Whisper, word timestamps), and search by what is **said** and by what is **shown** (CLIP image search, after "Index for search"). |
 | **Reference Lab** | Measures cuts (frame differences), pauses, talking time and the loudest moment (decoded audio), with charts and timestamped evidence frames. **Explain with Claude** turns the measurements, up to 12 sample frames and the transcript into an explanation. Every claim cites its evidence ("frame 3", "measured average shot 1.5 s"). Claude's suggested Editing DNA changes are only saved, as a new version, if you accept them. **Paste a link instead of uploading:** a TikTok, Instagram or Facebook link plays in the platform's own embedded player, and you tap **CUT** at every cut (or press C). The taps become shots, average and median shot, cuts per minute and first cut, and blueprints follow them like a measured file. Nothing is downloaded. With TikTok, taps are timed by the player itself when it reports its time; otherwise a clock starts when you tap the video (or press Start), and you press **Video ended** at the end. Double taps are merged, ticks can be clicked away, and the screen works one-handed on a phone. |
 | **Blueprints** | Rules use the transcript when there is one: cuts land between words, the hook is a whole sentence, and pauses are timed from words aligned to measured silences. B-roll is placed where **what you say matches what a clip shows** (CLIP), then by tags. **Let Claude direct** picks the opening line, cuts filler sentences and writes the title card, from the transcript, brief and DNA (text only, never video). Every suggestion explains why and can be rejected or edited. |
@@ -24,6 +24,7 @@ Your library lives in your browser. Video only leaves the device when you turn o
 | **Render worker** | `node worker/render.mjs <package>`: FFmpeg render that re-measures sources with ffprobe, conforms variable-rate footage, verifies the file and runs QA (black frames, freezes, silence, loudness). Use it for AAC everywhere, very long timelines, or batch renders. |
 | **Cloud sync** | Your own Supabase project (free plan is fine). Email sign-in with a code; records and media sync between devices. Row Level Security limits each row and file to its owner. Last synced edit wins, per item. API keys and sign-in sessions never sync. |
 | **Editing DNA** | Versioned settings; saving or restoring always creates a new version. Review decisions and Claude can **propose** changes; nothing changes unless you accept. |
+| **Getting started** | The Studio's **Make your first video** guide ticks off five steps from what's actually in your library (add your recording, pick a reference (optional), make a blueprint, approve the shots, render) and has a button for whichever comes next. **Drop files anywhere** in the app and it asks what they are, with a sensible guess; a dropped TikTok, Instagram or Facebook link opens the tap screen. Messages offer the next step ("Added your recording. Make a blueprint"). Press **?** or the ? button for help on the current screen; **/** searches footage; **Space** plays the timeline. On phones the bottom bar uses short labels. |
 | **PWA** | Installable and works offline, including transcription and search once their models have downloaded. |
 
 ## Honest limits
@@ -127,10 +128,16 @@ And references from links: a stand-in TikTok player that reports its time, an In
 npm run e2e:link
 ```
 
-And drag and drop in the studio: each computer takes its kind of file, refuses the rest with a reason, links go to Lens, stray drops don't leave the app, and phones get Give a file.
+And drag and drop in the studio: each computer takes its kind of file, refuses the rest with a reason, links go to Lens, stray drops ask what the file is, and phones get Give a file.
 
 ```bash
 npm run e2e:drop
+```
+
+And the friendlier bits: the Studio guide, help, drop-anywhere with its question, toasts with a next step, the lamp, cat and trophies, and the phone layout.
+
+```bash
+npm run e2e:friendly
 ```
 
 `supabase/schema.sql` is also tested on a real Postgres. The script runs 14 Row Level Security checks:
@@ -161,7 +168,8 @@ js/
   links.js          pasted TikTok/Instagram/Facebook links and tapped-cut measurements
   preview.js        canvas compositor shared by preview and renderer
   store.js, jobs.js, zip.js, studio.js, state.js, ui.js
-  screens/          studio, projects, project, reference, tapper, footage, dna, render, settings, claude-ui
+  screens/          studio, projects, project, reference, tapper, footage, dna, render, settings, claude-ui,
+                    guide (first-video steps), help (the ? sheet), add (drop-anywhere and role question)
   vendor/           mediabunny, transformers.js + ONNX runtime, Anthropic SDK, supabase-js
 worker/             FFmpeg render worker
 supabase/schema.sql cloud schema with Row Level Security

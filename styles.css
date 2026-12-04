@@ -541,7 +541,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .topbar-link { margin-left: auto; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
 .topbar-link svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .topbar-link:hover, .topbar-link.active { color: var(--fg); background: var(--surface-2); }
-.activity + .topbar-link { margin-left: 0; }
+.activity:not([hidden]) + .topbar-link { margin-left: 0; }
 .steps { margin: 0 0 6px; padding-left: 1.3em; display: grid; gap: 6px; }
 .panel-inner { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px; display: grid; gap: 8px; }
 .transcript { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
@@ -611,12 +611,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 /* ---- Interactive effects ------------------------------------------------------------------
    Off when the Display setting turns animations off (see the data-motion rule above). */
 @keyframes view-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.view.entering > * { animation: view-in 0.42s cubic-bezier(.2,.9,.3,1.15) both; }
-.view.entering > *:nth-child(2) { animation-delay: 0.05s; }
-.view.entering > *:nth-child(3) { animation-delay: 0.1s; }
-.view.entering > *:nth-child(4) { animation-delay: 0.15s; }
-.view.entering > *:nth-child(5) { animation-delay: 0.2s; }
-.view.entering > *:nth-child(n+6) { animation-delay: 0.25s; }
+.view.entering > * { animation: view-in 0.28s cubic-bezier(.2,.9,.3,1.1) both; }
+.view.entering > *:nth-child(2) { animation-delay: 0.03s; }
+.view.entering > *:nth-child(3) { animation-delay: 0.06s; }
+.view.entering > *:nth-child(4) { animation-delay: 0.09s; }
+.view.entering > *:nth-child(n+5) { animation-delay: 0.12s; }
 
 /* Buttons lift on hover, and primary buttons get a moving shine. */
 .btn { position: relative; overflow: hidden; transition: transform 0.12s cubic-bezier(.3,1.6,.5,1), box-shadow 0.12s, filter 0.15s, border-color 0.15s; }
@@ -721,3 +720,55 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px color-mix(in s
   .tapper-cut { order: -1; min-height: 88px; }
   .tapper-clock { font-size: 1.8rem; }
 }
+
+/* ---- Friendlier everywhere -------------------------------------------------------------- */
+/* Tab labels: full names in the sidebar, short ones in the phone tab bar. */
+.nav-short { display: none; }
+@media (max-width: 899px) { .nav-full { display: none; } .nav-short { display: inline; } }
+
+/* Help button next to Settings. */
+.topbar-help { margin-left: auto; border: 0; background: none; cursor: pointer; padding: 0; }
+.topbar-help + .topbar-link { margin-left: 0; }
+.activity:not([hidden]) { margin-left: auto; }
+.activity:not([hidden]) ~ .topbar-help { margin-left: 0; }
+.help { display: grid; gap: 10px; }
+.help p { margin: 0; }
+.help-steps { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; }
+.help-sub { margin: 6px 0 0; font-family: var(--font-pixel); font-weight: 400; font-size: 0.85rem; }
+.help-keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; align-items: center; }
+.help-keys dd { margin: 0; }
+kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; background: var(--surface-2); }
+
+/* Messages with a next-step button. */
+.toast.has-action { display: flex; align-items: center; gap: 12px; }
+.toast-text { flex: 1; }
+.toast-action { flex: none; border: 2px solid currentColor; background: transparent; color: inherit; font: inherit; font-weight: 600; padding: 5px 10px; border-radius: 3px; cursor: pointer; }
+.toast-action:hover, .toast-action:focus-visible { background: color-mix(in srgb, currentColor 18%, transparent); }
+
+/* Drop files anywhere. */
+.drop-overlay { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity 0.15s; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.drop-overlay.on { opacity: 1; }
+.drop-overlay-box { display: grid; gap: 4px; text-align: center; padding: 28px 36px; border: 3px dashed var(--accent); border-radius: 8px; background: var(--surface); box-shadow: 0 6px 0 var(--hard), var(--shadow); }
+.drop-overlay-box strong { font-family: var(--font-pixel); font-weight: 400; font-size: 1.1rem; }
+.role-notes { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.92rem; }
+.add-names { margin: 0; word-break: break-all; }
+
+/* The Studio guide: five steps, the next one highlighted. */
+.guide { display: grid; gap: 10px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.guide-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.guide-head p { margin: 2px 0 0; }
+.guide-hide { white-space: nowrap; }
+.guide-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.guide-bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.4s; }
+.guide-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+@media (min-width: 900px) { .guide-steps { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.guide-step { display: flex; gap: 10px; align-items: start; padding: 10px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); }
+.guide-step.is-done { opacity: 0.7; }
+.guide-step.is-done strong { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fg) 40%, transparent); }
+.guide-step.is-next { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+@media (min-width: 900px) { .guide-step.is-next { grid-column: span 2; } .guide-steps:has(.is-next) .guide-step:not(.is-next) .guide-body p { display: none; } }
+.guide-num { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-family: var(--font-pixel); font-size: 0.8rem; background: var(--surface-2); }
+.is-done .guide-num { background: var(--ok); color: #0a2a18; }
+.is-next .guide-num { background: var(--accent); color: var(--accent-ink); }
+.guide-body { display: grid; gap: 6px; min-width: 0; }
+.guide-body p { margin: 0; }

@@ -1,12 +1,13 @@
 import { h, clearNode, chip, fmtAgo, toast } from '../ui.js';
 import { STATIONS, listJobs, stationState, onJobs, runJob } from '../jobs.js';
 import { createStudio } from '../studio.js';
-import { listProjects, listAssets, listBlueprints, blueprintSuggestions, importRenderReport, getMeta } from '../store.js';
+import { listProjects, listBlueprints, blueprintSuggestions, importRenderReport, getMeta, all } from '../store.js';
 import { analyzeAsset } from '../media.js';
 import { transcribeAsset, ASR_MODELS } from '../ai-local.js';
 import { importFiles } from './footage.js';
 import { addLinkReference } from '../links.js';
 import { openTapper } from './tapper.js';
+import { guideCard } from './guide.js';
 import { state } from '../state.js';
 import { motionOn, setMotion, onMotion } from '../motion.js';
 
@@ -84,6 +85,9 @@ export async function renderStudio(view) {
     dropHint: (st) => DROPS[st.id]?.hint,
     onDrop: (st, given) => give(st, given),
     onGive: (st) => pick(st),
+    onProp: (prop) => {
+      if (prop === 'trophies') state.go('render');
+    },
   });
 
   // Touch screens can't drag files: the bot's card has "Give a file", which opens a picker.
@@ -125,7 +129,7 @@ export async function renderStudio(view) {
       const a = await openTapper(asset);
       if (a) {
         scene.react(st.id, `${a.shotCount} SHOTS!`, 'yes');
-        toast(`Lens: “${asset.title}” has ${a.shotCount} shots, average ${a.avgShotSec}s. It's your reference in the Reference Lab.`, 'ok', 6000);
+        toast(`Lens: “${asset.title}” has ${a.shotCount} shots, average ${a.avgShotSec}s. It's your reference in the Reference Lab.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
       }
       return;
     }
@@ -145,7 +149,7 @@ export async function renderStudio(view) {
             const w = (data.qa?.warnings || []).filter((x) => x.severity !== 'info').length;
             return { ...res, summary: `${data.verified ? 'Verified' : 'Not verified'} render, ${w} QA warning${w === 1 ? '' : 's'}` };
           });
-          toast(`${st.bot}: report attached to “${project.title}”`);
+          toast(`${st.bot}: report attached to “${project.title}”`, 'ok', 8000, { label: 'Open Render', run: () => state.go('render') });
         } catch (e) {
           if (e instanceof SyntaxError) refuse(st, "CAN'T READ IT", `${f.name} isn't valid JSON.`);
           else failed(st)(e);
@@ -172,7 +176,7 @@ export async function renderStudio(view) {
       state.refId = asset.id;
       try {
         const a = await runJob({ station: 'reference', type: 'analyze', label: `Measure ${asset.title}` }, (u) => analyzeAsset(asset, u));
-        toast(`Lens: “${asset.title}” has ${a.shotCount} shots, average ${a.avgShotSec}s. It's your reference in the Reference Lab.`, 'ok', 6000);
+        toast(`Lens: “${asset.title}” has ${a.shotCount} shots, average ${a.avgShotSec}s. It's your reference in the Reference Lab.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
       } catch (e) {
         failed(st)(e);
       }
@@ -194,7 +198,7 @@ export async function renderStudio(view) {
             const t = await transcribeAsset(a, { model, language }, (f, m) => u(f * 100, m));
             return { summary: `Transcribed ${t.wordCount} words`, result: t };
           });
-          toast(`Quill transcribed “${a.title}”: ${tr?.result?.wordCount ?? 'all'} words.`);
+          toast(`Quill transcribed “${a.title}”: ${tr?.result?.wordCount ?? 'all'} words.`, 'ok', 8000, { label: 'Make a blueprint', run: () => { state.srcId = a.id; state.go('reference'); } });
         } catch (e) {
           failed(st)(e);
         }
@@ -206,23 +210,14 @@ export async function renderStudio(view) {
     scene.react(st.id, media.length > 1 ? `${media.length} FILES!` : 'GOT IT!', 'yes');
     const assets = await importFiles(media, 'broll', (_a, err) => err && failed(st)(err));
     if (!assets.length) return;
-    toast(`${st.bot} added ${assets.map((a) => `“${a.title}”`).join(', ')} to your library${assets.some((a) => a.role === 'music') ? ' (audio as music)' : ''}.`, 'ok', 5000);
+    toast(`${st.bot} added ${assets.map((a) => `“${a.title}”`).join(', ')} to your library${assets.some((a) => a.role === 'music') ? ' (audio as music)' : ''}.`, 'ok', 8000, st.id === 'editor' ? null : { label: 'Open Footage', run: () => state.go('footage') });
     if (st.id === 'editor') {
       if (state.projectId) state.openProject(state.projectId, 'timeline');
       else toast('Open a project to put them on its timeline.', 'ok', 4000);
     }
   }
 
-  // Dropping a file anywhere else on this page would make the browser open it and leave
-  // the app, so catch it and point at the computers.
-  const stray = (e) => {
-    if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
-    if (e.target instanceof HTMLCanvasElement) return;
-    e.preventDefault();
-    if (e.type === 'drop') toast('Drop files on one of the computers in the studio.', 'ok', 3500);
-  };
-  document.addEventListener('dragover', stray);
-  document.addEventListener('drop', stray);
+
 
   const open = (st) => {
     if (st.route === 'project' && !state.projectId) state.go('projects');
@@ -232,16 +227,12 @@ export async function renderStudio(view) {
   };
 
   let review = await pendingReview();
-  const [assets, projects] = await Promise.all([listAssets(), listProjects()]);
-  if (!assets.length && !projects.length) {
-    intro.append(h('div', { class: 'panel callout' },
-      h('h2', null, 'Start here'),
-      h('ol', { class: 'steps-inline' },
-        h('li', null, h('a', { href: '#footage' }, 'Import'), ' your recording, any B-roll, and a reference video you like.'),
-        h('li', null, 'Measure them in the ', h('a', { href: '#reference' }, 'Reference Lab'), ' and create a blueprint.'),
-        h('li', null, 'Approve the shots you want, then check the timeline and export it for rendering.')),
-      h('p', { class: 'muted small' }, 'Your library stays in this browser unless you turn on sync. The crew naps until there is work.')));
+  // "Make your first video": steps ticked off from your data, with the next one highlighted.
+  async function paintGuide() {
+    const card = await guideCard({ onChange: paintGuide });
+    intro.replaceChildren(...(card ? [card] : []));
   }
+  await paintGuide();
 
   async function paint() {
     const jobs = await listJobs(60);
@@ -251,6 +242,7 @@ export async function renderStudio(view) {
       states[st.id] = stationState(st.id, jobs, waiting);
     }
     scene.update(states);
+    scene.setTrophies((await all('renders')).length);
     clearNode(roster);
     for (const st of STATIONS) {
       const sState = states[st.id];
@@ -282,13 +274,12 @@ export async function renderStudio(view) {
     timer = setTimeout(async () => {
       review = await pendingReview();
       paint();
+      paintGuide();
     }, 250);
   });
   return () => {
     off();
     offMotion();
-    document.removeEventListener('dragover', stray);
-    document.removeEventListener('drop', stray);
     clearTimeout(timer);
     scene.destroy();
   };

@@ -97,7 +97,12 @@ const jobs = (page) => page.evaluate(async () => (await (await import('./js/db.j
     window.__strayPrevented = ev.defaultPrevented;
   });
   check(await page.evaluate(() => window.__strayPrevented), 'a stray drop on the page is caught (the browser won\'t open the file)');
-  check((await assets(page)).length === before, 'drops off the computers import nothing');
+  // Off the computers, the app asks what the file is; Cancel adds nothing.
+  await page.waitForSelector('dialog[open] >> text=What is this file?');
+  check(true, 'a drop anywhere else asks what the file is');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(300);
+  check((await assets(page)).length === before, 'cancelling the question imports nothing');
 
   // Quill: imports the recording and starts transcribing it.
   await dropOn(page, 'script', { fixture: 'tests/e2e/fixtures/speech.mp4', name: 'speech.mp4', type: 'video/mp4' });

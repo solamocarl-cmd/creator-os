@@ -232,7 +232,7 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   await page.fill('#sb-url', SB);
   await page.fill('#sb-key', SERVICE);
   await page.click('#sb-connect');
-  await page.waitForSelector('.toast:text("secret (service_role) key")');
+  await page.waitForSelector('.toast:has-text("secret (service_role) key")');
   assert(await page.isVisible('#sb-url'), 'service_role key was not saved');
   await page.screenshot({ path: path.join(SHOTS, 'settings.png'), fullPage: true });
 
@@ -306,7 +306,7 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   assert(proposals >= 1 && proposals <= 2, `invalid DNA suggestions are dropped (${proposals} shown)`);
   const dnaBefore = await appEval(page, async () => (await import('./js/store.js')).activeDna().then((d) => d.version));
   await page.click('#claude-dna-save');
-  await page.waitForSelector('.toast:text("Saved Editing DNA version")');
+  await page.waitForSelector('.toast:has-text("Saved Editing DNA version")');
   const dnaAfter = await appEval(page, async () => (await import('./js/store.js')).activeDna());
   assert(dnaAfter.version === dnaBefore + 1 && dnaAfter.prefs.pacing === 'fast' && /Claude/.test(dnaAfter.reason), 'accepted suggestions become a new DNA version');
   await page.screenshot({ path: path.join(SHOTS, 'reference-claude.png'), fullPage: true });

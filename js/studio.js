@@ -54,6 +54,15 @@ function bits(ctx, rows, x, y, c) {
     for (let i = 0; i < row.length; i++) if (row[i] === '1') ctx.fillRect(x + i, y + r, 1, 1);
   });
 }
+// A small multi-colour bitmap: each character picks a colour from pal ('.' is clear).
+function sprite(ctx, rows, x, y, pal) {
+  rows.forEach((row, j) => {
+    for (let i = 0; i < row.length; i++) {
+      const c = pal[row[i]];
+      if (c) rect(ctx, x + i, y + j, 1, 1, c);
+    }
+  });
+}
 function shade(hex, amt) {
   const n = parseInt(hex.slice(1), 16);
   const f = (v) => Math.max(0, Math.min(255, Math.round(amt > 0 ? v + (255 - v) * amt : v * (1 + amt))));
@@ -228,6 +237,12 @@ const BEANBAGS = [{ x: 230, y: 98, c: '#ff6fae' }, { x: 264, y: 100, c: '#4cc9f0
 const PONG = { x0: 92, y0: 58, w: 44, d: 22, h: 9 };
 const PLANTS = [{ x: 12, y: 12, big: true }, { x: 320, y: 120, big: true }, { x: 10, y: 124, big: false }, { x: 170, y: 124, big: false }, { x: 300, y: 40, big: false }];
 const WINDOW = { u0: 150, z0: 54, w: 168, h: 22 };
+// Accessories: a trophy shelf in the back corner, a floor lamp by the lounge, a wall clock
+// between the ON AIR sign and the window, and the studio cat napping on the rug.
+const SHELF = { x0: 20, y0: 1, w: 22, d: 8, h: 12 };
+const LAMP = { x: 304, y: 74 };
+const CLOCK = { u: 131, z: 66, r: 7 };
+const CAT = { x: 250, y: 113 };
 
 const SPOTS = [
   ...STOOLS.map((s, i) => ({ id: `stool${i}`, x: s.x, y: s.y, pose: 'sit', lift: 8, look: [-1, -1], dur: [5, 10] })),
@@ -357,6 +372,9 @@ function buildGrid(n) {
   for (const p of PLANTS) block(p.x - 6, p.y - 6, p.x + 6, p.y + 6);
   block(PONG.x0 - 3, PONG.y0 - 3, PONG.x0 + PONG.w + 3, PONG.y0 + PONG.d + 3);
   block(TV.x0 - 6, TV.y0 - 6, TV.x0 + TV.w + 6, TV.y0 + TV.d + 6);
+  block(SHELF.x0 - 3, SHELF.y0 - 3, SHELF.x0 + SHELF.w + 3, SHELF.y0 + SHELF.d + 3);
+  block(LAMP.x - 5, LAMP.y - 5, LAMP.x + 5, LAMP.y + 5);
+  block(CAT.x - 9, CAT.y - 5, CAT.x + 9, CAT.y + 5);
   return g;
 }
 function findPath(grid, sx, sy, tx, ty) {
@@ -412,6 +430,24 @@ function findPath(grid, sx, sy, tx, ty) {
 }
 
 // ---- The static room: drawn once per theme ------------------------------------------------------
+// Desk accessories, one per crew member (original pixel art).
+const DESK_PAL = { k: INK, w: '#ffffff', c: '#4cc9f0', b: '#1b1e4a', l: '#b9b1f2', y: '#ffe066', p: '#ff6fae', g: '#7bd389', d: '#4a4466', o: '#ffb547', v: '#a78bfa', r: '#ff7a6b', n: '#c58767' };
+const DESK_ITEMS = {
+  reference: ['..kk...', 'kkkkkkk', 'kkwckkk', 'kkcbckk', 'kkkkkkk'], // camera
+  script: ['wwwww.y', 'wllll.y', 'wwwww.y', 'wllll.y', 'wwwww.k'], // notepad and pencil
+  director: ['kwkwkwk', 'wkwkwkw', 'kkkkkkk', 'kdddddk', 'kdwwddk', 'kkkkkkk'], // clapperboard
+  scout: ['gg...gg', 'kkk.kkk', 'kck.kck', 'kkk.kkk'], // binoculars
+  editor: ['.kkkkk.', 'k.....k', 'k.....k', 'oo...oo', 'oo...oo'], // headphones
+  render: ['..kkk..', '.kwkwk.', 'kkvvvkk', 'kwvkvwk', 'kkvvvkk', '.kwkwk.', '..kkk..'], // film reel
+  qa: ['..kk..', 'nwwwwn', 'nwwwgn', 'nwwgwn', 'ngwgwn', 'nwgwwn', 'nnnnnn'], // clipboard with a tick
+};
+const TROPHY = ['yyyyy', 'ywyyy', '.yyy.', '..y..', '.nnn.'];
+const TROPHY_PAL = { y: '#ffd24a', w: '#fff6c2', n: '#7a4a3a' };
+// The studio cat, curled up asleep (eyes shut) or awake.
+const CAT_SLEEP = ['..........o...o.', '..........oo.oo.', '.....ooooooooooo', '...oooooooddoddo', '..ooodooooooPooo', '.oooooodoooooooo', 'oooooooooooooooo', 'tt.ww........ww.'];
+const CAT_AWAKE = ['..........o...o.', '..........oo.oo.', '.....ooooooooooo', '...oooooooeoooeo', '..ooodooooooPooo', '.oooooodoooooooo', 'oooooooooooooooo', 'tt.ww........ww.'];
+const CAT_PAL = { o: '#c9c4e8', d: '#8f88c4', e: INK, P: '#ff6fae', w: '#ffffff', t: '#8f88c4' };
+
 function drawRoom(P, stations) {
   const c = document.createElement('canvas');
   c.width = W;
@@ -497,7 +533,34 @@ function drawRoom(P, stations) {
     floorRect(ctx, d.x0 + 9, d.y0 + 12, 16, 4, '#e8e3ff', d.h);
     floorRect(ctx, d.x0 + 9, d.y0 + 15, 16, 1, '#a59bf0', d.h);
     box(ctx, d.x0 + 2, d.y0 + d.d - 6, 0, 6, 6, 9, { top: P.pcHi, left: P.pc, right: shade(P.pc, -0.2) });
+    // Each crew member's desk accessory, to the right of the keyboard.
+    const item = DESK_ITEMS[st.id];
+    if (item) {
+      const [ax, ay] = iso(d.x0 + 29, d.y0 + 9, d.h);
+      sprite(ctx, item, Math.round(ax) - Math.floor(item[0].length / 2), Math.round(ay) - item.length + 1, DESK_PAL);
+    }
   });
+
+  // Trophy shelf in the back corner: books on the front, trophies on top (drawn live).
+  {
+    const S = SHELF;
+    box(ctx, S.x0, S.y0, 0, S.w, S.d, S.h, { top: P.deskTop, left: P.deskLeft, right: P.deskRight });
+    const books = ['#ff6fae', '#4cc9f0', '#ffe066', '#7bd389', '#a78bfa', '#ff7a6b', '#4cc9f0'];
+    let u = S.x0 + 2;
+    books.forEach((col, i) => {
+      const bh = 5 + ((i * 3) % 3);
+      planeRect(ctx, 'y', S.y0 + S.d, u, 2, 2, bh, col);
+      planeRect(ctx, 'y', S.y0 + S.d, u, 2 + bh - 1, 2, 1, shade(col, 0.3));
+      u += 3;
+    });
+    planeRect(ctx, 'y', S.y0 + S.d, S.x0 + 1, 1, S.w - 2, 1, shade(P.deskLeft, -0.25));
+  }
+  // A little framed picture on the left wall, by the corner.
+  planeRect(ctx, 'x', 0, 4, 30, 16, 14, INK);
+  planeRect(ctx, 'x', 0, 5, 31, 14, 12, '#bfe9ff');
+  planeRect(ctx, 'x', 0, 5, 31, 14, 4, '#7bd389');
+  planeRect(ctx, 'x', 0, 8, 35, 5, 3, '#4f9a5e');
+  planeRect(ctx, 'x', 0, 14, 39, 3, 3, '#ffe066');
 
   // Café bar against the left wall, with a coffee machine.
   const C = COUNTER;
@@ -930,6 +993,16 @@ export function createStudio(host, stations, onOpen, opts = {}) {
   let highlighted = null;
   let pop = null;
   let drag = null; // { st } while a file is dragged over the room
+  let hoverProp = null;
+  let trophies = 0;
+  let catAwakeUntil = -1;
+  let lampOn = (() => {
+    try {
+      return localStorage.getItem('creator-os:lamp') !== 'off';
+    } catch {
+      return true;
+    }
+  })();
   let t = 0;
   let last = performance.now();
   let raf = 0;
@@ -1269,6 +1342,142 @@ export function createStudio(host, stations, onOpen, opts = {}) {
       planeRect(ctx, 'x', 0, 116 - i * 8, 56, 3, 3, on ? c : shade(c, -0.55));
     });
   }
+  // ---- Accessories --------------------------------------------------------------------------
+  function drawClock() {
+    const { u, z, r } = CLOCK;
+    const hov = hoverProp === 'clock';
+    for (let du = -r; du <= r; du++) {
+      const half = Math.round(Math.sqrt(r * r - du * du));
+      planeRect(ctx, 'y', 0, u + du, z - half, 1, half * 2 + 1, hov ? '#ffe066' : INK);
+      if (Math.abs(du) < r) {
+        const inner = Math.max(0, Math.round(Math.sqrt((r - 1) * (r - 1) - du * du)));
+        planeRect(ctx, 'y', 0, u + du, z - inner, 1, inner * 2 + 1, '#fff4d8');
+      }
+    }
+    for (const [du, dz] of [[0, r - 2], [r - 2, 0], [0, -(r - 2)], [-(r - 2), 0]]) planeRect(ctx, 'y', 0, u + du, z + dz, 1, 1, '#b0a6d8');
+    const now = new Date();
+    const mins = now.getMinutes() + now.getSeconds() / 60;
+    const hand = (angle, len, col) => {
+      for (let s2 = 0; s2 <= len; s2 += 0.5) planeRect(ctx, 'y', 0, Math.round(u + Math.sin(angle) * s2), Math.round(z + Math.cos(angle) * s2), 1, 1, col);
+    };
+    hand(((now.getHours() % 12) + mins / 60) / 12 * Math.PI * 2, r - 3.5, INK);
+    hand((mins / 60) * Math.PI * 2, r - 1.6, '#ff4fd8');
+    planeRect(ctx, 'y', 0, u, z, 1, 1, '#ff4fd8');
+  }
+  function drawStringLights(tt) {
+    const { u0, w } = WINDOW;
+    const cols = ['#ff6fae', '#ffe066', '#7dffb2', '#4cc9f0', '#a78bfa'];
+    const sag = (u) => 77 - Math.round(Math.sin(((u - u0) / 56) * Math.PI) ** 2 * 4);
+    for (let u = u0; u < u0 + w; u++) planeRect(ctx, 'y', 0, u, sag(u), 1, 1, P.frame);
+    let k2 = 0;
+    for (let u = u0 + 4; u < u0 + w - 2; u += 8, k2++) {
+      const c = cols[k2 % cols.length];
+      const on = still() || Math.floor(tt * 2.2 + k2 * 0.7) % 5 !== 0;
+      planeRect(ctx, 'y', 0, u, sag(u) - 2, 2, 2, on ? c : shade(c, -0.5));
+      if (on && P === NIGHT) {
+        ctx.globalAlpha = 0.25;
+        planeRect(ctx, 'y', 0, u - 1, sag(u) - 3, 4, 4, c);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+  function drawTrophies() {
+    const S = SHELF;
+    const shown = Math.min(4, trophies);
+    for (let i = 0; i < shown; i++) {
+      const [tx, ty] = iso(S.x0 + 3 + i * 5, S.y0 + 4, S.h);
+      sprite(ctx, TROPHY, Math.round(tx) - 2, Math.round(ty) - 4, TROPHY_PAL);
+    }
+    if (!shown) {
+      const [tx, ty] = iso(S.x0 + 11, S.y0 + 4, S.h);
+      rect(ctx, Math.round(tx) - 2, Math.round(ty) - 1, 5, 1, shade(P.deskTop, -0.2));
+    }
+    if (hoverProp === 'trophies') {
+      const [a1, b1] = iso(S.x0, S.y0 + S.d, 0);
+      const [a2] = iso(S.x0 + S.w, S.y0, 0);
+      outline(ctx, a1 - 2, iso(S.x0, S.y0, S.h)[1] - 8, a2 - a1 + 4, b1 - iso(S.x0, S.y0, S.h)[1] + 10, '#ffe066');
+    }
+  }
+  function drawLamp() {
+    const [bx, by] = iso(LAMP.x, LAMP.y, 0);
+    const x = Math.round(bx);
+    const y = Math.round(by);
+    if (lampOn) {
+      ctx.globalAlpha = P === NIGHT ? 1 : 0.6;
+      fillPoly(ctx, [[x - 3, y - 30], [x + 4, y - 30], [x + 16, y], [x - 15, y]], P.lampGlow);
+      fillPoly(ctx, [[x - 2, y - 30], [x + 3, y - 30], [x + 9, y - 2], [x - 8, y - 2]], P.lampGlow);
+      ctx.globalAlpha = 1;
+    }
+    rect(ctx, x - 4, y - 1, 9, 2, INK);
+    rect(ctx, x, y - 32, 1, 31, INK);
+    const hov = hoverProp === 'lamp';
+    fillPoly(ctx, [[x - 3, y - 39], [x + 4, y - 39], [x + 7, y - 31], [x - 6, y - 31]], hov ? '#ffe066' : '#ff6fae');
+    rect(ctx, x - 6, y - 31, 14, 1, shade('#ff6fae', -0.3));
+    if (lampOn) rect(ctx, x - 1, y - 30, 3, 1, '#fff2b8');
+  }
+  function drawCat(tt) {
+    const [cx, cy] = iso(CAT.x, CAT.y, 0);
+    const awake = t < catAwakeUntil;
+    const rows = awake ? CAT_AWAKE : CAT_SLEEP;
+    const breathe = !awake && !still() && Math.floor(tt / 1.4) % 2 ? 1 : 0;
+    const hop = awake && !still() ? Math.round(Math.abs(Math.sin((catAwakeUntil - t) * 9)) * 2) : 0;
+    const x = Math.round(cx) - 8;
+    const y = Math.round(cy) - 7 - hop;
+    ctx.fillStyle = P.shadow;
+    ctx.fillRect(x + 1, Math.round(cy) + 1, 15, 1);
+    sprite(ctx, rows.slice(2), x, y + 2, CAT_PAL);
+    sprite(ctx, rows.slice(0, 2), x, y + breathe, CAT_PAL);
+    if (!awake && !still() && Math.floor(tt * 1.5) % 6 === 0) rect(ctx, x - 1, y + 4, 1, 1, CAT_PAL.t); // tail flick
+    if (!awake) {
+      const zt = still() ? 0.3 : (tt * 0.5) % 1;
+      ctx.globalAlpha = 1 - zt;
+      text(ctx, 'Z', x + 15 + Math.round(zt * 3), y - 4 - Math.round(zt * 8), MON.zzz);
+      ctx.globalAlpha = 1;
+    }
+    if (hoverProp === 'cat') floorRing(ctx, CAT.x, CAT.y, 10, '#ffe066');
+  }
+  const PROP_INFO = {
+    clock: () => {
+      const d = new Date();
+      return ['WALL CLOCK', `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`];
+    },
+    trophies: () => ['TROPHY SHELF', trophies ? `${trophies} RENDER${trophies === 1 ? '' : 'S'} DONE` : 'RENDER A VIDEO TO WIN ONE'],
+    lamp: () => ['FLOOR LAMP', lampOn ? 'CLICK TO TURN OFF' : 'CLICK TO TURN ON'],
+    cat: () => ['BYTE THE CAT', t < catAwakeUntil ? 'MEOW!' : 'NAPPING. CLICK TO PET'],
+  };
+  function propAt(x, y) {
+    {
+      const [cx, cy] = iso(CAT.x, CAT.y, 0);
+      if (x >= cx - 10 && x <= cx + 10 && y >= cy - 10 && y <= cy + 2) return 'cat';
+    }
+    {
+      const [lx, ly] = iso(LAMP.x, LAMP.y, 0);
+      if (x >= lx - 7 && x <= lx + 8 && y >= ly - 40 && y <= ly + 1) return 'lamp';
+    }
+    {
+      const [a1] = iso(SHELF.x0, SHELF.y0 + SHELF.d, 0);
+      const [a2] = iso(SHELF.x0 + SHELF.w, SHELF.y0, 0);
+      const top = iso(SHELF.x0, SHELF.y0, SHELF.h)[1] - 8;
+      const bottom = iso(SHELF.x0 + SHELF.w, SHELF.y0 + SHELF.d, 0)[1];
+      if (x >= a1 && x <= a2 && y >= top && y <= bottom) return 'trophies';
+    }
+    {
+      const [kx, ky] = iso(CLOCK.u, 0, CLOCK.z);
+      if (Math.abs(x - kx) <= CLOCK.r + 1 && Math.abs(y - ky) <= CLOCK.r + 2) return 'clock';
+    }
+    return null;
+  }
+  function propBubble() {
+    if (!hoverProp) return;
+    const lines = PROP_INFO[hoverProp]();
+    let x;
+    let y;
+    if (hoverProp === 'cat') [x, y] = iso(CAT.x, CAT.y, 12);
+    else if (hoverProp === 'lamp') [x, y] = iso(LAMP.x, LAMP.y, 41);
+    else if (hoverProp === 'trophies') [x, y] = iso(SHELF.x0 + SHELF.w / 2, SHELF.y0, SHELF.h + 9);
+    else [x, y] = iso(CLOCK.u, 0, CLOCK.z + CLOCK.r + 1);
+    bubble(ctx, x, y, lines, ['#b0306f', INK]);
+  }
   function drawLamps() {
     for (const y of [40, 58]) {
       const [lx, ly] = iso(10, y, 46);
@@ -1326,6 +1535,9 @@ export function createStudio(host, stations, onOpen, opts = {}) {
     drawPad(tt);
     drawArcade(tt);
     drawLamps();
+    drawClock();
+    drawStringLights(tt);
+    drawTrophies();
     for (let i = 0; i < n; i++) {
       const st = stations[i];
       const w0 = wakeAt.get(i);
@@ -1379,6 +1591,8 @@ export function createStudio(host, stations, onOpen, opts = {}) {
       { key: PONG.x0 + PONG.w / 2 + PONG.y0 + PONG.d / 2, draw: () => drawPongTable(ctx, P) },
       ...(atSpot('pong0') || atSpot('pong1') || still() ? [{ key: PONG.x0 + PONG.w / 2 + PONG.y0 + PONG.d / 2 + 0.5, draw: () => drawBall(ctx, tt) }] : []),
       { key: TV.x0 + TV.w / 2 + TV.y0 + TV.d / 2, draw: () => drawTv(ctx, P, tt, atSpot('bean0') || atSpot('bean1') || hoverZone?.id === 'tv') },
+      { key: LAMP.x + LAMP.y, draw: () => drawLamp() },
+      { key: CAT.x + CAT.y, draw: () => drawCat(tt) },
       ...(placed ? bots : []).map((b) => ({ key: b.x + b.y + 0.01, draw: () => drawBot(ctx, b, tt, P) })),
     ].sort((a, b) => a.key - b.key);
     for (const it of items) it.draw();
@@ -1404,6 +1618,7 @@ export function createStudio(host, stations, onOpen, opts = {}) {
         bubble(ctx, hx, hy - (tb.state === 'waiting' ? 12 : 1), [tb.st.bot.toUpperCase(), lineFor(tb)], [CREW[tb.st.id]?.color ? shade(CREW[tb.st.id].color, -0.45) : INK, INK]);
       }
     }
+    if (hoverProp && !hoverBot && !drag) propBubble();
     if (drag) {
       if (drag.st) {
         const i = stations.indexOf(drag.st);
@@ -1465,6 +1680,8 @@ export function createStudio(host, stations, onOpen, opts = {}) {
       const m = monitorBox(i, n);
       if (x >= m.cx - 22 && x <= m.cx + 22 && y >= monitorTop(i, n, stations[i]) && y <= m.base + 2) return { ...out, kind: 'monitor', st: stations[i] };
     }
+    const prop = propAt(x, y);
+    if (prop) return { ...out, kind: 'prop', prop };
     const [wx, wy] = toWorld(x, y);
     for (const z of ZONES) {
       const inRect = z.rect && x >= z.rect[0] && x <= z.rect[2] && y >= z.rect[1] && y <= z.rect[3];
@@ -1484,9 +1701,11 @@ export function createStudio(host, stations, onOpen, opts = {}) {
     if (nextBot && nextBot !== hoverBot && !still()) nextBot.jump = nextBot.jump || JUMP;
     hoverBot = nextBot;
     hoverZone = h.kind === 'zone' ? h.zone : null;
+    hoverProp = h.kind === 'prop' ? h.prop : null;
     hover = h.kind === 'bot' ? h.bot.st.id : h.kind === 'monitor' ? h.st.id : null;
-    canvas.dataset.under = h.kind ? `${h.kind}${hover ? `:${hover}` : ''}` : '';
-    canvas.style.cursor = h.kind === 'bot' || h.kind === 'monitor' || h.kind === 'zone' ? 'pointer' : h.kind === 'floor' && !still() ? 'crosshair' : '';
+    const tag = h.kind === 'prop' ? h.prop : hover;
+    canvas.dataset.under = h.kind ? `${h.kind}${tag ? `:${tag}` : ''}` : '';
+    canvas.style.cursor = h.kind === 'bot' || h.kind === 'monitor' || h.kind === 'zone' || h.kind === 'prop' ? 'pointer' : h.kind === 'floor' && !still() ? 'crosshair' : '';
     redraw();
   };
   const onLeave = () => {
@@ -1494,6 +1713,7 @@ export function createStudio(host, stations, onOpen, opts = {}) {
     hover = null;
     hoverBot = null;
     hoverZone = null;
+    hoverProp = null;
     canvas.style.cursor = '';
     redraw();
   };
@@ -1510,6 +1730,26 @@ export function createStudio(host, stations, onOpen, opts = {}) {
       const m = monitorBox(stations.indexOf(h.st), n);
       burst('spark', m.cx, m.my + 10, 8, { speed: [20, 45], life: [0.3, 0.6], color: '#ffe066' });
       onOpen(h.st);
+    } else if (h.kind === 'prop') {
+      closePop();
+      if (h.prop === 'cat') {
+        catAwakeUntil = t + (still() ? 0.01 : 3);
+        const [cx, cy] = iso(CAT.x, CAT.y, 8);
+        burst('heart', cx + 4, cy, 5, { speed: [8, 18], up: 14, life: [0.8, 1.3], color: '#ff6fae' });
+        if (still()) catAwakeUntil = Infinity;
+        setTimeout(() => {
+          if (catAwakeUntil === Infinity) catAwakeUntil = -1;
+          redraw();
+        }, 2500);
+      } else if (h.prop === 'lamp') {
+        lampOn = !lampOn;
+        try {
+          localStorage.setItem('creator-os:lamp', lampOn ? 'on' : 'off');
+        } catch {}
+      } else if (h.prop === 'trophies' || h.prop === 'clock') {
+        opts.onProp?.(h.prop);
+      }
+      start();
     } else if (h.kind === 'zone') {
       closePop();
       if (still()) return;
@@ -1728,6 +1968,9 @@ export function createStudio(host, stations, onOpen, opts = {}) {
     start();
   });
 
+  // The wall clock shows real time even when animation is paused.
+  const clockTimer = setInterval(redraw, 20000);
+
   layout();
   start();
 
@@ -1769,6 +2012,11 @@ export function createStudio(host, stations, onOpen, opts = {}) {
       highlighted = id;
       redraw();
     },
+    // Finished renders: one trophy each on the shelf (up to four shown).
+    setTrophies(count) {
+      trophies = count;
+      redraw();
+    },
     // A bot reacts to something you gave it: 'yes' (hearts) or 'no' (a puff).
     react(id, words, mood = 'yes') {
       const i = stations.findIndex((st) => st.id === id);
@@ -1789,6 +2037,7 @@ export function createStudio(host, stations, onOpen, opts = {}) {
     },
     destroy() {
       stop();
+      clearInterval(clockTimer);
       closePop();
       ro.disconnect();
       io.disconnect();

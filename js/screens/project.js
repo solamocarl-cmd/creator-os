@@ -714,7 +714,19 @@ async function timelineTab(body, project, { show }) {
     const f = findClip(tl, selected);
     if (f) await player.seek(f.clip.start);
   }
-  return () => player.destroy();
+  // Space plays and pauses, unless you're typing in a field or a button has focus.
+  const onSpace = (e) => {
+    if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t instanceof HTMLButtonElement || t?.isContentEditable || document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    playBtn.click();
+  };
+  document.addEventListener('keydown', onSpace);
+  return () => {
+    document.removeEventListener('keydown', onSpace);
+    player.destroy();
+  };
 }
 
 // ---- QA -------------------------------------------------------------------------------

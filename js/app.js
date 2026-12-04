@@ -16,6 +16,10 @@ import { renderSettings } from './screens/settings.js';
 import { cloudConfig, cloudUser, finishLinkSignIn, runSync } from './cloud.js';
 import { getMeta } from './store.js';
 import { applyMotion, motionOn } from './motion.js';
+import { openHelp } from './screens/help.js';
+import { addFiles } from './screens/add.js';
+import { addLinkReference, parseVideoLink } from './links.js';
+import { openTapper } from './screens/tapper.js';
 
 // A little burst of pixels from buttons and nav items when they're pressed.
 function pixelBurst(e) {
@@ -49,13 +53,14 @@ const ROUTES = {
   settings: { render: renderSettings, nav: 'settings', title: 'Settings' },
 };
 
+// [route, label, short label for the phone tab bar, what it's for, icon]
 const NAV = [
-  ['studio', 'Studio', 'M3 10l9-6 9 6-9 6-9-6zm0 4l9 6 9-6'],
-  ['projects', 'Projects', 'M3 6h7l2 2h9v11H3z'],
-  ['reference', 'References', 'M4 5h16v14H4zM9 9l6 3-6 3z'],
-  ['footage', 'Footage', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
-  ['dna', 'DNA', 'M7 3c0 6 10 6 10 12s-10 6-10 6M17 3c0 6-10 6-10 12M8 7h8M8 17h8'],
-  ['render', 'Render', 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3'],
+  ['studio', 'Studio', 'Studio', 'Home: your crew and the next step', 'M3 10l9-6 9 6-9 6-9-6zm0 4l9 6 9-6'],
+  ['projects', 'Projects', 'Projects', 'One project per video', 'M3 6h7l2 2h9v11H3z'],
+  ['reference', 'References', 'Learn', 'Learn pacing from a video you like', 'M4 5h16v14H4zM9 9l6 3-6 3z'],
+  ['footage', 'Footage', 'Footage', 'Your recordings, B-roll, references and music', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
+  ['dna', 'DNA', 'Style', 'Editing DNA: your editing style', 'M7 3c0 6 10 6 10 12s-10 6-10 6M17 3c0 6-10 6-10 12M8 7h8M8 17h8'],
+  ['render', 'Render', 'Render', 'Make the MP4', 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3'],
 ];
 
 let cleanup = null;
@@ -74,8 +79,9 @@ function icon(path) {
 function buildNav() {
   const nav = document.getElementById('nav');
   clearNode(nav);
-  for (const [id, label, path] of NAV) {
-    nav.append(h('a', { href: `#${id}`, class: 'nav-item', dataset: { nav: id } }, icon(path), h('span', null, label)));
+  for (const [id, label, short, what, path] of NAV) {
+    nav.append(h('a', { href: `#${id}`, class: 'nav-item', dataset: { nav: id }, title: `${label}: ${what}`, 'aria-label': label },
+      icon(path), h('span', { class: 'nav-full' }, label), h('span', { class: 'nav-short', 'aria-hidden': 'true' }, short)));
   }
 }
 
@@ -119,8 +125,102 @@ async function route() {
   if (!location.hash.includes('?keep')) window.scrollTo({ top: 0 });
 }
 
+const currentRoute = () => {
+  const name = (location.hash || '#studio').slice(1).split(/[/?]/)[0];
+  return ROUTES[name] ? name : 'studio';
+};
+
+// Keyboard: ? opens help, / jumps to search where there is one.
+function onKeys(e) {
+  const t = e.target;
+  if (e.ctrlKey || e.metaKey || e.altKey || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (e.key === '?') {
+    e.preventDefault();
+    openHelp(currentRoute());
+  } else if (e.key === '/') {
+    const search = document.querySelector('#view input[type="search"]');
+    if (search) {
+      e.preventDefault();
+      search.focus();
+    }
+  }
+}
+
+// Drop files (or a TikTok/Instagram/Facebook link) anywhere: a full-window hint while
+// dragging, then "what is this?" and the import. Places with their own drop handling
+// (the studio's computers, the Footage drop box) keep it.
+let internalDrag = false;
+let overlay = null;
+function showOverlay(kind) {
+  if (!overlay) {
+    overlay = h('div', { class: 'drop-overlay', 'aria-hidden': 'true' }, h('div', { class: 'drop-overlay-box' }, h('strong', null), h('span', { class: 'small' })));
+    document.body.append(overlay);
+  }
+  const [title, sub] = kind === 'link'
+    ? ['Drop the link to use it as a reference', 'TikTok, Instagram or Facebook videos']
+    : ['Drop to add to your library', "You'll say what the files are next"];
+  overlay.querySelector('strong').textContent = title;
+  overlay.querySelector('span').textContent = sub;
+  overlay.classList.add('on');
+}
+const hideOverlay = () => overlay?.classList.remove('on');
+const dragKind = (e) => {
+  const types = [...(e.dataTransfer?.types || [])];
+  if (types.includes('Files')) return 'files';
+  if (!internalDrag && types.includes('text/uri-list')) return 'link';
+  return null;
+};
+const ownDrop = (e) => !!e.target.closest?.('.studio-canvas, .dropzone, dialog');
+function setupDropAnywhere() {
+  document.addEventListener('dragstart', () => (internalDrag = true));
+  document.addEventListener('dragend', () => (internalDrag = false));
+  document.addEventListener('dragover', (e) => {
+    const kind = dragKind(e);
+    if (!kind) return;
+    if (ownDrop(e)) {
+      hideOverlay();
+      return;
+    }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    showOverlay(kind);
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (!e.relatedTarget) hideOverlay();
+  });
+  document.addEventListener('drop', async (e) => {
+    hideOverlay();
+    const kind = dragKind(e);
+    internalDrag = false;
+    if (!kind || e.defaultPrevented || ownDrop(e)) return;
+    e.preventDefault();
+    if (kind === 'files') {
+      addFiles([...e.dataTransfer.files]);
+      return;
+    }
+    const text = e.dataTransfer.getData('text/uri-list').split('\n').find((l) => l && !l.startsWith('#')) || '';
+    try {
+      parseVideoLink(text);
+    } catch {
+      return; // not a video link: ignore quietly
+    }
+    try {
+      const asset = await addLinkReference(text);
+      state.refId = asset.id;
+      const a = await openTapper(asset);
+      toast(a ? `Saved “${asset.title}” as a reference: ${a.shotCount} shots.` : `Added “${asset.title}”. Tap its cuts any time in the Reference Lab.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
+    } catch (err) {
+      toast(err.message, 'error', 7000);
+    }
+  });
+}
+
 async function start() {
   applyMotion();
+  document.getElementById('help-btn')?.addEventListener('click', () => openHelp(currentRoute()));
+  document.addEventListener('keydown', onKeys);
+  setupDropAnywhere();
   document.addEventListener('pointerdown', pixelBurst);
   buildNav();
   try {

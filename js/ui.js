@@ -35,17 +35,31 @@ export function clearNode(el) {
 }
 
 let toastHost = null;
-export function toast(message, kind = 'ok', ms = 3200) {
+// A short message at the bottom of the screen. With an action ({ label, run }), it gets a
+// button for the obvious next step and stays up longer.
+export function toast(message, kind = 'ok', ms = 3200, action = null) {
   if (!toastHost) {
     toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastHost);
   }
-  const t = h('div', { class: `toast toast-${kind}` }, message);
-  toastHost.append(t);
-  setTimeout(() => {
+  const t = h('div', { class: `toast toast-${kind}${action ? ' has-action' : ''}` }, h('span', { class: 'toast-text' }, message));
+  const close = () => {
     t.classList.add('out');
     setTimeout(() => t.remove(), 300);
-  }, ms);
+  };
+  if (action) {
+    t.append(h('button', { class: 'toast-action', type: 'button', onclick: () => {
+      close();
+      action.run();
+    } }, action.label));
+    ms = Math.max(ms, 8000);
+  }
+  toastHost.append(t);
+  // Keep it up while the pointer is on it, so there's time to read it or press its button.
+  let timer = setTimeout(close, ms);
+  t.addEventListener('pointerenter', () => clearTimeout(timer));
+  t.addEventListener('pointerleave', () => (timer = setTimeout(close, 2500)));
+  return t;
 }
 
 // In-page dialog. Returns a promise of the clicked button's value (or null on cancel).

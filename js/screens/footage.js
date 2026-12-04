@@ -55,7 +55,9 @@ export async function previewDialog(a) {
 
 export async function renderFootage(view) {
   const fileInput = h('input', { type: 'file', accept: 'video/*,audio/*', multiple: true, id: 'footage-file', class: 'visually-hidden' });
-  const role = select(ROLES, 'broll', { id: 'import-role' });
+  // Until you have a recording, the first thing you add is most likely it.
+  const hasSource = (await listAssets()).some((a) => a.role === 'source');
+  const role = select(ROLES, hasSource ? 'broll' : 'source', { id: 'import-role' });
   const progressList = h('ul', { class: 'import-list' });
   const search = h('input', { type: 'search', placeholder: 'Search titles, tags, what is said, or what is shown', id: 'footage-search', 'aria-label': 'Search footage' });
   const roleFilter = select([['', 'All roles'], ...ROLES], '', { id: 'footage-role-filter', 'aria-label': 'Filter by role' });
@@ -92,7 +94,7 @@ export async function renderFootage(view) {
       progressList.append(li);
       return [f.name, { li, bar }];
     }));
-    await importFiles(files, role.value, (asset, err, file) => {
+    const added = await importFiles(files, role.value, (asset, err, file) => {
       const row = rows.get(asset ? asset.filename : file.name);
       if (!row) return;
       if (err) {
@@ -105,6 +107,14 @@ export async function renderFootage(view) {
     });
     await paint();
     paintStorage();
+    if (added.length) {
+      const first = added[0];
+      const next = first.role === 'source' ? { label: 'Make a blueprint', run: () => { state.srcId = first.id; location.hash = 'reference'; } }
+        : first.role === 'reference' ? { label: 'Measure it', run: () => { state.refId = first.id; location.hash = 'reference'; } }
+          : null;
+      toast(added.length === 1 ? `Added “${first.title}”.` : `Added ${added.length} files.`, 'ok', next ? 8000 : 3200, next);
+      if (first.role === 'source' && !hasSource) role.value = 'broll'; // the next files are probably B-roll
+    }
   }
 
   view.append(

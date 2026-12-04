@@ -1,0 +1,98 @@
+// The "?" help sheet: what the current screen is for, how to use it, and shortcuts.
+
+import { h, dialog } from '../ui.js';
+import { setMeta } from '../store.js';
+
+const HELP = {
+  studio: {
+    title: 'The Studio',
+    what: 'Your home screen. The crew shows what Creator OS is working on: a bot walks to its desk when a job starts, and its computer wakes up.',
+    steps: [
+      'Follow "Make your first video" at the top: it ticks off each step and has a button for the next one.',
+      'Drag a file onto any computer and that bot handles it. Lens measures references, Quill transcribes, Scout adds footage.',
+      'On a phone, tap a bot and choose Give a file.',
+      'Click a bot to meet it, a computer to open its page, or the café, arcade, dance pad, ping-pong table or TV to send someone over.',
+      'The room has a few things to play with: pet Byte the cat, switch the lamp, and win a trophy for each video you render.',
+    ],
+  },
+  projects: {
+    title: 'Projects',
+    what: 'One project per video you make. Each keeps its blueprint, timeline and saved versions.',
+    steps: ['Press New project to start one, or make one from the Reference Lab when you create a blueprint.', 'Open a project to review its blueprint, edit the timeline and check it.'],
+  },
+  project: {
+    title: 'A project',
+    what: 'Overview, Blueprint, Timeline and QA for one video.',
+    steps: [
+      'Blueprint: each suggested shot says why. Approve, edit or reject it, or Approve all pending, then Send to timeline.',
+      'Timeline: click a clip to change it on the right. Space plays and pauses. Save version keeps a copy you can go back to.',
+      'QA: lists problems to fix before rendering, like gaps or missing files.',
+    ],
+  },
+  reference: {
+    title: 'Reference Lab',
+    what: 'Learn the pacing of a video you like, then make a plan (a blueprint) for your own recording that follows it.',
+    steps: [
+      'Choose or upload a reference video, or paste a TikTok, Instagram or Facebook link and tap the cuts while it plays.',
+      'Choose or upload your recording, then press Measure both.',
+      'Pick a creative direction (match, punchier or calmer) and press Create blueprint.',
+      'No reference? That works too: the blueprint follows your Editing DNA.',
+    ],
+  },
+  footage: {
+    title: 'Footage library',
+    what: 'Everything you have added: recordings, B-roll, references and music. Files stay in this browser.',
+    steps: [
+      'Drop files on the box (or anywhere in the app) and say what they are.',
+      'Transcribe a recording so cuts land between words and captions write themselves.',
+      'Index B-roll for search, so it can be matched to what you say.',
+      'Search finds titles, tags, words that were said, and things that are shown.',
+    ],
+    keys: [['/', 'Search']],
+  },
+  dna: {
+    title: 'Editing DNA',
+    what: 'Your editing style as settings: pacing, hook length, B-roll, captions, music. Every blueprint follows them.',
+    steps: ['Change a setting and save: you get a new version, and you can restore any older one.', 'Claude and your review decisions can suggest changes, but nothing changes unless you accept.'],
+  },
+  render: {
+    title: 'Render',
+    what: 'Turn a project into an MP4.',
+    steps: [
+      'Render MP4 here makes the video in this browser and downloads it, with a report.',
+      'For very long videos or AAC audio everywhere, export a package and run the render worker on a computer.',
+      'Download backup saves your projects and settings (not the video files).',
+    ],
+  },
+  settings: {
+    title: 'Settings',
+    what: 'Claude (with your own API key), on-device transcription, cloud sync to your own Supabase, and display options.',
+    steps: ['Everything here is optional. The app works without a key or sync.', 'Display: turn animations on or off.'],
+  },
+};
+
+const KEYS = [['?', 'Open this help'], ['Esc', 'Close a dialog or card'], ['C', 'Tap a cut (in the tap screen)']];
+
+export function openHelp(route) {
+  const info = HELP[route] || HELP.studio;
+  const keys = [...(info.keys || []), ...KEYS];
+  return dialog({
+    title: `Help: ${info.title}`,
+    body: h('div', { class: 'help' },
+      h('p', null, info.what),
+      h('ol', { class: 'help-steps' }, info.steps.map((s) => h('li', null, s))),
+      h('h3', { class: 'help-sub' }, 'Shortcuts'),
+      h('dl', { class: 'help-keys' }, keys.flatMap(([k, d]) => [h('dt', null, h('kbd', null, k)), h('dd', null, d)])),
+      h('p', { class: 'muted small' }, 'Tip: drop video or audio files anywhere in the app to add them.')),
+    buttons: [
+      { label: 'Show the Studio guide again', value: 'guide' },
+      { label: 'Close', value: null, kind: 'primary' },
+    ],
+  }).then(async (v) => {
+    if (v === 'guide') {
+      await setMeta('guideHidden', false);
+      location.hash = 'studio';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
+  });
+}
