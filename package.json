@@ -1,6 +1,6 @@
 {
   "name": "creator-os-2",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "description": "Local-first video production studio: on-device transcription and search, Claude as director, in-browser MP4 rendering, optional Supabase sync",
   "type": "module",
@@ -10,6 +10,7 @@
     "fixtures": "bash tests/e2e/make-fixtures.sh",
     "e2e": "node tests/e2e/run.cjs",
     "e2e:ai": "node tests/e2e/ai.cjs",
+    "e2e:link": "node tests/e2e/link.cjs",
     "vendor": "node scripts/vendor.mjs",
     "render": "node worker/render.mjs"
   },

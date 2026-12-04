@@ -9,6 +9,10 @@ import { importFiles, assetMetaLine, previewDialog } from './footage.js';
 import { state } from '../state.js';
 import { referenceClaudePanel, settingsLink } from './claude-ui.js';
 import { hasClaudeKey, directEdit } from '../ai-claude.js';
+import { addLinkReference, PLATFORMS } from '../links.js';
+import { openTapper } from './tapper.js';
+
+const linkLabel = (a) => `${a.title} (${PLATFORMS[a.platform]?.name || 'link'} link)`;
 
 const NS = 'http://www.w3.org/2000/svg';
 function svgEl(tag, attrs) {
@@ -87,25 +91,30 @@ async function evidenceGrid(analysis) {
 export async function renderReference(view) {
   const assets = await listAssets();
   const videos = assets.filter((a) => a.kind === 'video' && a.blobId);
-  const refOptions = [['', 'Choose a reference video'], ...videos.filter((a) => a.role === 'reference').map((a) => [a.id, a.title]), ...videos.filter((a) => a.role !== 'reference').map((a) => [a.id, `${a.title} (${a.role})`])];
+  const links = assets.filter((a) => a.kind === 'link' && a.embedUrl);
+  const refOptions = [['', 'Choose a reference video'], ...videos.filter((a) => a.role === 'reference').map((a) => [a.id, a.title]), ...links.map((a) => [a.id, linkLabel(a)]), ...videos.filter((a) => a.role !== 'reference').map((a) => [a.id, `${a.title} (${a.role})`])];
   const srcOptions = [['', 'Choose your recording'], ...videos.filter((a) => a.role === 'source').map((a) => [a.id, a.title]), ...videos.filter((a) => a.role !== 'source' && a.role !== 'reference').map((a) => [a.id, `${a.title} (${a.role})`])];
 
-  const refSel = select(refOptions, state.refId || refOptions.find(([v]) => v && videos.find((a) => a.id === v)?.role === 'reference')?.[0] || '', { id: 'ref-asset' });
+  const refSel = select(refOptions, state.refId || refOptions.find(([v]) => v && [...videos, ...links].find((a) => a.id === v)?.role === 'reference')?.[0] || '', { id: 'ref-asset' });
   const srcSel = select(srcOptions, state.srcId || srcOptions.find(([v]) => v && videos.find((a) => a.id === v)?.role === 'source')?.[0] || '', { id: 'src-asset' });
   const refUpload = h('input', { type: 'file', accept: 'video/*', id: 'ref-upload', class: 'visually-hidden' });
   const srcUpload = h('input', { type: 'file', accept: 'video/*', id: 'src-upload', class: 'visually-hidden' });
+  const linkInput = h('input', { type: 'url', id: 'ref-link', inputmode: 'url', autocomplete: 'off', placeholder: 'Paste a TikTok, Instagram or Facebook link', 'aria-label': 'Reference video link' });
+  const linkBtn = h('button', { class: 'btn btn-small', id: 'ref-link-add', type: 'button' }, 'Add link');
   const results = h('div', { class: 'stack' });
   const plan = h('div');
 
   view.append(
     h('header', { class: 'page-head' },
       h('div', null, h('p', { class: 'eyebrow' }, 'Reference Lab'), h('h1', null, 'Learn from a reference')),
-      h('p', { class: 'muted page-sub' }, 'Measures pacing and audio in your browser: shot lengths from frame differences, pauses and loud moments from the soundtrack. Measuring uses no AI and nothing is uploaded. With your Anthropic key, Claude can also explain the edit from these measurements and sample frames.')),
+      h('p', { class: 'muted page-sub' }, 'Measures pacing and audio in your browser: shot lengths from frame differences, pauses and loud moments from the soundtrack. Measuring uses no AI and nothing is uploaded. Or paste a TikTok, Instagram or Facebook link and tap the cuts while it plays, with nothing to download. With your Anthropic key, Claude can also explain the edit from these measurements.')),
     h('section', { class: 'panel' },
       h('div', { class: 'row-2' },
         h('div', { class: 'stack-sm' },
           field('Reference video', refSel, 'A video whose pacing you want to learn from. It is only measured, never used in your edit.'),
-          h('label', { class: 'btn btn-small', for: 'ref-upload' }, 'Upload a reference'), refUpload),
+          h('label', { class: 'btn btn-small', for: 'ref-upload' }, 'Upload a reference'), refUpload,
+          h('div', { class: 'link-row' }, linkInput, linkBtn),
+          h('p', { class: 'muted small' }, 'No download needed: the video plays here in its own player and you tap each cut.')),
         h('div', { class: 'stack-sm' },
           field('Your original recording', srcSel, 'The footage you want to edit.'),
           h('label', { class: 'btn btn-small', for: 'src-upload' }, 'Upload a recording'), srcUpload)),
@@ -132,11 +141,53 @@ export async function renderReference(view) {
   onUpload(refUpload, 'reference', refSel);
   onUpload(srcUpload, 'source', srcSel);
   refSel.addEventListener('change', () => (state.refId = refSel.value));
+
+  async function addLink() {
+    if (linkBtn.disabled) return; // already adding (paste and Enter can both fire)
+    const raw = linkInput.value.trim();
+    if (!raw) {
+      linkInput.focus();
+      toast('Paste a link first. In the app, tap Share → Copy link.', 'error');
+      return;
+    }
+    linkBtn.disabled = true;
+    try {
+      const a = await addLinkReference(raw);
+      linkInput.value = '';
+      state.refId = a.id;
+      refSel.append(h('option', { value: a.id }, linkLabel(a)));
+      refSel.value = a.id;
+      toast(`Added “${a.title}”. Play it and tap each cut.`);
+      const tapped = await openTapper(a);
+      if (tapped) a.durationSec = tapped.durationSec;
+      if (tapped && srcSel.value) await measure(false);
+      else if (tapped) await showRefOnly(a, tapped);
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+    } finally {
+      linkBtn.disabled = false;
+    }
+  }
+  linkBtn.addEventListener('click', addLink);
+  linkInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addLink();
+    }
+  });
+  // Pasting a whole share message (text + link) is fine: the link is picked out of it.
+  linkInput.addEventListener('paste', () => setTimeout(() => /https?:\/\//.test(linkInput.value) && addLink(), 0));
   srcSel.addEventListener('change', () => (state.srcId = srcSel.value));
 
   async function ensureAnalysis(asset, force, label) {
     let a = force ? null : await get('analyses', asset.id);
     if (a) return a;
+    if (asset.kind === 'link') {
+      a = await openTapper(asset);
+      if (!a) throw new Error(`“${asset.title}” isn't timed yet. Play it and tap the cuts, then save.`);
+      asset.durationSec = a.durationSec; // the tapper saved it; keep this copy in step
+      return a;
+    }
     const bar = progressBar(0);
     const msg = h('span', { class: 'muted small' }, `Measuring ${asset.title}…`);
     const row = h('div', { class: 'panel progress-panel' }, msg, bar);
@@ -158,6 +209,11 @@ export async function renderReference(view) {
     const ref = all.find((a) => a.id === refSel.value);
     const src = all.find((a) => a.id === srcSel.value);
     if (!src) {
+      if (ref?.kind === 'link') {
+        const refA = await ensureAnalysis(ref, force, 'Tap reference').catch((e) => (toast(e.message, 'error', 6000), null));
+        if (refA) await showRefOnly(ref, refA);
+        return;
+      }
       toast('Choose or upload your original recording first.', 'error');
       return;
     }
@@ -172,25 +228,48 @@ export async function renderReference(view) {
     }
   }
 
-  async function show(ref, refA, src, srcA) {
-    const dna = await activeDna();
-    results.replaceChildren();
-    if (ref && refA) {
-      const sec = h('section', { class: 'panel' },
-        h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `Reference profile · ${ref.title}`), h('button', { class: 'btn btn-small', onclick: () => previewDialog(ref) }, 'Watch')),
+  // A tapped link with no recording chosen yet: show its profile on its own.
+  async function showRefOnly(ref, refA) {
+    results.replaceChildren(await refPanel(ref, refA), await referenceClaudePanel(ref, refA),
+      h('div', { class: 'panel callout-soft' }, h('p', null, 'Now choose or upload your original recording above and press ', h('strong', null, 'Measure both'), ' to make a blueprint that follows this pacing.')));
+    plan.replaceChildren();
+  }
+
+  async function retap(ref) {
+    const a = await openTapper(ref);
+    if (!a) return;
+    if (srcSel.value) await measure(false);
+    else await showRefOnly(await get('assets', ref.id), a);
+  }
+
+  async function refPanel(ref, refA) {
+    const isLink = ref.kind === 'link';
+    return h('section', { class: 'panel' },
+        h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `Reference profile · ${ref.title}`),
+          isLink
+            ? h('div', { class: 'actions-inline' },
+              h('button', { class: 'btn btn-small', id: 'ref-retap', onclick: () => retap(ref) }, 'Tap again'),
+              h('a', { class: 'btn btn-small', href: ref.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${PLATFORMS[ref.platform]?.name || 'site'}`))
+            : h('button', { class: 'btn btn-small', onclick: () => previewDialog(ref) }, 'Watch')),
         h('p', { class: 'muted small mono' }, assetMetaLine(ref)),
         refA.shotCount ? h('div', { class: 'stats' },
           stat('Shots', String(refA.shotCount)),
           stat('Average shot', `${refA.avgShotSec}s`, `median ${refA.medianShotSec}s`),
           stat('Cuts per minute', String(refA.cutsPerMin)),
           stat('First cut', refA.firstCutSec !== null ? `${refA.firstCutSec.toFixed(2)}s` : 'none'),
-          stat('Talking time', refA.activeRatio !== undefined ? `${Math.round(refA.activeRatio * 100)}%` : '–', 'share of time above the pause level'),
-          stat('Level', refA.rmsDb !== undefined ? `${refA.rmsDb} dBFS` : '–', 'RMS, not LUFS')) : null,
+          isLink ? stat('Measured by', 'your taps', '±0.3 s per cut') : stat('Talking time', refA.activeRatio !== undefined ? `${Math.round(refA.activeRatio * 100)}%` : '–', 'share of time above the pause level'),
+          isLink ? null : stat('Level', refA.rmsDb !== undefined ? `${refA.rmsDb} dBFS` : '–', 'RMS, not LUFS')) : null,
         refA.shots ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Shot lengths'), shotStrip(refA)) : null,
         refA.energy?.length ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Audio level'), levelLine(refA)) : null,
-        h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence?.length || 0})`), await evidenceGrid(refA)),
+        refA.evidence?.length ? h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence.length})`), await evidenceGrid(refA)) : null,
         h('ul', { class: 'notes' }, (refA.notes || []).map((n) => h('li', { class: 'muted small' }, n))));
-      results.append(sec);
+  }
+
+  async function show(ref, refA, src, srcA) {
+    const dna = await activeDna();
+    results.replaceChildren();
+    if (ref && refA) {
+      results.append(await refPanel(ref, refA));
       results.append(await referenceClaudePanel(ref, refA));
     } else {
       results.append(h('div', { class: 'panel callout-soft' }, h('p', null, 'No reference chosen. The blueprint will follow your Editing DNA only.')));
@@ -296,7 +375,10 @@ export async function renderReference(view) {
     const srcA = await get('analyses', src.id);
     const refA = ref ? await get('analyses', ref.id) : null;
     if (srcA && (!ref || refA)) await show(ref, refA, src, srcA);
-  } else if (!videos.length) {
+  } else if (ref?.kind === 'link') {
+    const refA = await get('analyses', ref.id);
+    if (refA) await showRefOnly(ref, refA);
+  } else if (!videos.length && !links.length) {
     results.append(emptyState('No videos yet', 'Upload a reference and your recording above, or import them in the Footage Library.'));
   }
 }

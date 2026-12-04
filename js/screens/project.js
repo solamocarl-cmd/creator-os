@@ -104,7 +104,7 @@ async function overviewTab(body, project, { rerender }) {
   const aspect = select(ASPECTS, project.aspect, { id: 'ov-aspect' });
   const rate = select(RATE_OPTIONS.some(([k]) => k === rateKey(project.rate)) ? RATE_OPTIONS : [[rateKey(project.rate), rateLabel(project.rate)], ...RATE_OPTIONS], rateKey(project.rate), { id: 'ov-rate' });
   const source = select([['', 'None'], ...videos.map((a) => [a.id, a.title])], project.sourceAssetId || '', { id: 'ov-source' });
-  const reference = select([['', 'None'], ...videos.map((a) => [a.id, a.title])], project.referenceAssetId || '', { id: 'ov-ref' });
+  const reference = select([['', 'None'], ...videos.map((a) => [a.id, a.title]), ...assets.filter((a) => a.kind === 'link').map((a) => [a.id, `${a.title} (link)`])], project.referenceAssetId || '', { id: 'ov-ref' });
   const tl = await getTimeline(project.id);
   const versions = await listTimelineVersions(project.id);
   const bps = await listBlueprints(project.id);

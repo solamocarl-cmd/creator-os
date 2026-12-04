@@ -140,6 +140,12 @@ export async function interpretReference(asset, analysis, frames, transcriptWord
     talkingShare: analysis.activeRatio ?? null,
     levelRmsDb: analysis.rmsDb ?? null,
   };
+  if (analysis.method === 'tapped-cuts-v1') {
+    // A pasted link: the creator tapped each cut while watching. No frames or audio.
+    m.measuredBy = 'cuts tapped by hand while watching (about ±0.3 s each); no frames or audio were available';
+    m.platform = asset.platform || null;
+    m.caption = asset.caption || null;
+  }
   const content = [{ type: 'text', text: `Reference video “${asset.title}”. Measurements (JSON):\n${JSON.stringify(m)}` }];
   const picked = frames.slice(0, 12);
   for (let i = 0; i < picked.length; i++) {

@@ -668,3 +668,54 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .panel:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 input, select, textarea { transition: border-color 0.15s, box-shadow 0.15s; }
 input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* ---- Reference from a link: paste, watch, tap the cuts -------------------------------- */
+.link-row { display: flex; gap: 6px; }
+.link-row input { flex: 1; min-width: 0; }
+.actions-inline { display: flex; flex-wrap: wrap; gap: 6px; }
+.card-thumb.is-link { background: linear-gradient(135deg, var(--surface-2), color-mix(in srgb, var(--accent) 22%, var(--surface-2))); }
+.card-thumb.is-link img { object-fit: contain; }
+.link-glyph { font-family: var(--font-pixel); font-size: 1.1rem; color: var(--fg); letter-spacing: 0.04em; }
+
+.tapper { width: min(96vw, 900px); max-height: 94vh; }
+.tapper [hidden] { display: none !important; }
+.tapper-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 340px) 1fr; gap: 16px; padding: 8px 16px 16px; overflow: auto; }
+.tapper-player { display: grid; gap: 6px; align-content: start; }
+.tapper-frame { width: 100%; aspect-ratio: 9 / 16; max-height: 70vh; border: 2px solid var(--line); border-radius: var(--r); background: #000; }
+.tapper-side { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.tapper-status { margin: 0; padding: 8px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent-2) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent-2) 40%, var(--line)); }
+.tapper-clockrow { display: flex; align-items: baseline; gap: 8px; }
+.tapper-clock { font-family: var(--font-pixel); font-size: 2.2rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.tapper-manual, .tapper-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tapper-row { justify-content: space-between; }
+.tapper-count { font-family: var(--font-pixel); }
+.tapper-cut {
+  display: grid; place-items: center; gap: 2px; width: 100%; min-height: 120px; padding: 12px;
+  border: 2px solid var(--hard); border-radius: var(--r); background: var(--accent); color: var(--accent-ink);
+  box-shadow: 0 6px 0 var(--hard); cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+  font-family: var(--font-pixel); transition: transform 0.06s, box-shadow 0.06s;
+}
+.tapper-cut span { font-size: 2.4rem; line-height: 1; }
+.tapper-cut small { font-family: var(--font); font-size: 0.8rem; opacity: 0.85; }
+.tapper-cut:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--hard); }
+.tapper-cut.flash { animation: cut-flash 0.25s ease-out; }
+@keyframes cut-flash { from { background: var(--focus); } }
+.tapper-track { position: relative; height: 34px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
+.tapper-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--fg); opacity: 0.7; pointer-events: none; }
+.tapper-tick { position: absolute; top: 3px; bottom: 3px; width: 10px; margin-left: -5px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.tapper-tick::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.tapper-tick:hover::after, .tapper-tick:focus-visible::after { background: var(--err); width: 3px; }
+.tapper-len { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
+.tapper-len input { width: 7em; }
+@media (max-width: 700px) {
+  .tapper { width: 100vw; max-width: 100vw; max-height: 100dvh; height: 100dvh; border-radius: 0; margin: 0; }
+  .tapper-body { grid-template-columns: 1fr; gap: 10px; padding: 6px 10px 10px; }
+  .tapper-frame { max-height: 36vh; aspect-ratio: auto; height: 36vh; }
+  .tapper-player { justify-items: center; }
+  .tapper-player p { font-size: 0.78rem; margin: 0; }
+  /* Phone order: clock, clock buttons and CUT straight under the video, details below. */
+  .tapper-clockrow { order: -3; }
+  .tapper-manual { order: -2; }
+  .tapper-cut { order: -1; min-height: 88px; }
+  .tapper-clock { font-size: 1.8rem; }
+}

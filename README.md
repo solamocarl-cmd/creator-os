@@ -1,7 +1,7 @@
-# Creator OS 2.4
+# Creator OS 2.5
 
 A local-first video production studio for creators:
-- Learn pacing from a reference video, and have Claude explain how it's edited.
+- Learn pacing from a reference video, or just **paste a TikTok, Instagram or Facebook link**, and have Claude explain how it's edited.
 - Transcribe and search your footage on your own device.
 - Save your editing preferences as versioned **Editing DNA**.
 - Review an editable shot-by-shot **blueprint**, directed by rules or by Claude.
@@ -16,7 +16,7 @@ Your library lives in your browser. Video only leaves the device when you turn o
 | --- | --- |
 | **Studio** | An isometric pixel-art studio, like a little diorama, with seven original crew creatures (including **Quill**, who handles scripting and transcription). Idle crew hang out: coffee at the café bar, the arcade cabinets, the dance pad, ping-pong, or the TV beanbags, walking around the furniture. When a job starts, that bot walks to its desk. Each desk has a retro CRT monitor with its role on a sticky note: asleep with drifting Zs when there is no work, a progress bar while working, a smile when done, X eyes on failure. All of it comes from real job records. It's interactive: hover a bot to hear what it's doing, click it for its card, click the café, arcade, dance pad, ping-pong table, TV or floor to send a bot over, and hover a crew member in the list to spotlight them. Monitors hop awake when a job starts, and finished jobs get confetti. Animations follow your device's reduce-motion setting unless you choose otherwise (**Settings → Display**, or the studio's Pause/Play button). On phones the room scrolls sideways. |
 | **Footage Library** | Imports video and audio into IndexedDB. **Exact frame rates are read from the MP4/MOV container** (packet timing), and variable frame rate is detected. Browser playback timing is only a fallback, and is labelled as an estimate. Also: **on-device transcription** (Whisper, word timestamps), and search by what is **said** and by what is **shown** (CLIP image search, after "Index for search"). |
-| **Reference Lab** | Measures cuts (frame differences), pauses, talking time and the loudest moment (decoded audio), with charts and timestamped evidence frames. **Explain with Claude** turns the measurements, up to 12 sample frames and the transcript into an explanation. Every claim cites its evidence ("frame 3", "measured average shot 1.5 s"). Claude's suggested Editing DNA changes are only saved, as a new version, if you accept them. |
+| **Reference Lab** | Measures cuts (frame differences), pauses, talking time and the loudest moment (decoded audio), with charts and timestamped evidence frames. **Explain with Claude** turns the measurements, up to 12 sample frames and the transcript into an explanation. Every claim cites its evidence ("frame 3", "measured average shot 1.5 s"). Claude's suggested Editing DNA changes are only saved, as a new version, if you accept them. **Paste a link instead of uploading:** a TikTok, Instagram or Facebook link plays in the platform's own embedded player, and you tap **CUT** at every cut (or press C). The taps become shots, average and median shot, cuts per minute and first cut, and blueprints follow them like a measured file. Nothing is downloaded. With TikTok, taps are timed by the player itself when it reports its time; otherwise a clock starts when you tap the video (or press Start), and you press **Video ended** at the end. Double taps are merged, ticks can be clicked away, and the screen works one-handed on a phone. |
 | **Blueprints** | Rules use the transcript when there is one: cuts land between words, the hook is a whole sentence, and pauses are timed from words aligned to measured silences. B-roll is placed where **what you say matches what a clip shows** (CLIP), then by tags. **Let Claude direct** picks the opening line, cuts filler sentences and writes the title card, from the transcript, brief and DNA (text only, never video). Every suggestion explains why and can be rejected or edited. |
 | **Captions** | "Captions from transcript": word-timed phrases of up to 4 words. They never cross a cut and never cover the title card or call to action. You can rebuild them on the timeline after editing. |
 | **Timeline** | Four tracks in whole frames at an exact project rate. Canvas preview that shares its drawing code with the browser renderer. Inspector, split, close gaps, saved versions with a content hash. |
@@ -34,6 +34,8 @@ Your library lives in your browser. Video only leaves the device when you turn o
 - **Transcription quality is Whisper's.** Robotic or noisy speech gets misheard. Set the spoken language in Settings and fix captions on the timeline.
 - **Sync is to your own Supabase project.** You create it and run `supabase/schema.sql` once. Large files are limited by your Supabase plan's upload size and storage. Concurrent edits to the same item on two devices are not merged: the one synced last wins. Search indexes (CLIP) and thumbnails are rebuilt per device rather than synced.
 - **In-browser renders depend on the browser's encoders.** Desktop Chrome often has no AAC encoder, so the MP4 gets Opus audio, which plays in browsers, Android, YouTube and most editors, but not in some older Apple apps. Use the worker when you need AAC.
+- **A pasted link gives pacing only.** Cut times are your taps, about ±0.3 s each. There are no pauses, talking time, levels, transcript or evidence frames, because the video isn't downloaded. Claude gets the tapped numbers and the caption, not frames. Upload the file when you need those.
+- **Embeds are up to the platforms.** Private posts and accounts that turn off embedding won't play in the app: open the video on the platform (or your phone) and tap along with the clock. TikTok's player sync couldn't be tested against the live player from the build environment, so if it doesn't report its time, the manual clock is used automatically. Short `vm.tiktok.com` links are resolved through TikTok's public oEmbed; if that fails, paste the full link with `/video/` in it.
 - **No CapCut, Premiere or Resolve project export yet.** The CSV shot list and project.json are the handoff.
 
 ## Run it
@@ -95,7 +97,7 @@ Host the folder on any HTTPS static host (GitHub Pages works), open it in Chrome
 npm test
 ```
 
-There are 44 unit tests: time math, timeline QA, blueprints, render plan, container probing, loudness, word timing and captions, and two-device sync.
+There are 50 unit tests: time math, timeline QA, blueprints, render plan, container probing, loudness, word timing and captions, two-device sync, and pasted links (link parsing, tapped cuts, player messages).
 
 Browser tests need Playwright with Chromium, FFmpeg and espeak-ng (for the speech fixture). Make the fixtures and start the server:
 
@@ -117,6 +119,12 @@ And the AI and sync flow: Settings, real Whisper and CLIP, Claude with recorded 
 
 ```bash
 npm run e2e:ai
+```
+
+And references from links: a stand-in TikTok player that reports its time, an Instagram reel on the manual clock, removing and undoing taps, a blueprint from the tapped pacing, library link cards, and the tap screen on a phone. Platform pages are stubbed, so nothing goes to TikTok, Instagram or Facebook.
+
+```bash
+npm run e2e:link
 ```
 
 `supabase/schema.sql` is also tested on a real Postgres. The script runs 14 Row Level Security checks:
@@ -144,9 +152,10 @@ js/
   render-browser.js WebCodecs MP4 renderer with QA report
   sync.js, cloud.js sync engine, Supabase adapter and sign-in
   media.js          import, thumbnails, measurement
+  links.js          pasted TikTok/Instagram/Facebook links and tapped-cut measurements
   preview.js        canvas compositor shared by preview and renderer
   store.js, jobs.js, zip.js, studio.js, state.js, ui.js
-  screens/          studio, projects, project, reference, footage, dna, render, settings, claude-ui
+  screens/          studio, projects, project, reference, tapper, footage, dna, render, settings, claude-ui
   vendor/           mediabunny, transformers.js + ONNX runtime, Anthropic SDK, supabase-js
 worker/             FFmpeg render worker
 supabase/schema.sql cloud schema with Row Level Security

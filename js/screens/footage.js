@@ -7,6 +7,8 @@ import { importFile, deleteAsset, analyzeAsset } from '../media.js';
 import { runJob } from '../jobs.js';
 import { frameUrl, blobUrl, get, now, storageEstimate, requestPersistence } from '../db.js';
 import { formatSeconds, rateLabel } from '../time.js';
+import { state } from '../state.js';
+import { PLATFORMS } from '../links.js';
 
 export const ROLES = [['source', 'Original recording'], ['broll', 'B-roll'], ['reference', 'Reference'], ['music', 'Music']];
 const roleLabel = (r) => (ROLES.find(([v]) => v === r) || [r, r])[1];
@@ -29,6 +31,9 @@ export async function importFiles(files, role, onEach) {
 }
 
 export function assetMetaLine(a) {
+  if (a.kind === 'link') {
+    return [`${PLATFORMS[a.platform]?.name || 'Web'} link`, a.author, a.durationSec ? formatSeconds(a.durationSec) : 'not timed yet'].filter(Boolean).join(' · ');
+  }
   const bits = [formatSeconds(a.durationSec)];
   if (a.width) bits.push(`${a.width}×${a.height}`);
   if (a.kind === 'video') bits.push(`${rateLabel(a.rate)}${a.rateEstimated ? ' est.' : ''}${a.variableRate ? ', variable' : ''}`);
@@ -170,6 +175,7 @@ export async function renderFootage(view) {
   }
 
   async function assetCard(a, hit = {}) {
+    if (a.kind === 'link') return linkCard(a);
     const thumb = h('div', { class: `card-thumb ${a.kind === 'audio' ? 'is-audio' : ''}` });
     const url = await frameUrl(a.thumbFrameId);
     if (url) thumb.append(h('img', { src: url, alt: '', loading: 'lazy' }));
@@ -240,6 +246,39 @@ export async function renderFootage(view) {
             paint();
             paintStorage();
           } }, 'Delete'))));
+  }
+
+  // A pasted TikTok/Instagram/Facebook link: no file, measured by tapping cuts.
+  async function linkCard(a) {
+    const name = PLATFORMS[a.platform]?.name || 'Web';
+    const thumb = h('div', { class: `card-thumb is-link is-${a.platform}` });
+    if (a.thumbnailUrl) {
+      const img = h('img', { src: a.thumbnailUrl, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+      img.addEventListener('error', () => img.replaceWith(h('span', { class: 'link-glyph', 'aria-hidden': 'true' }, name)));
+      thumb.append(img);
+    } else thumb.append(h('span', { class: 'link-glyph', 'aria-hidden': 'true' }, name));
+    const analysis = await get('analyses', a.id);
+    return h('article', { class: 'card' },
+      thumb,
+      h('div', { class: 'card-body' },
+        h('div', { class: 'card-top' }, h('h3', null, a.title), chip(roleLabel(a.role), a.role)),
+        h('p', { class: 'muted small mono' }, assetMetaLine(a)),
+        h('p', { class: 'muted small' }, analysis ? `Tapped: ${analysis.shotCount} shots, average ${analysis.avgShotSec}s` : 'Link only, nothing downloaded. Tap its cuts in the Reference Lab.'),
+        h('div', { class: 'card-actions' },
+          h('button', { class: 'btn btn-small', onclick: () => {
+            state.refId = a.id;
+            location.hash = '#reference';
+          } }, analysis ? 'Open in Reference Lab' : 'Tap cuts'),
+          h('a', { class: 'btn btn-small', href: a.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${name}`),
+          h('button', { class: 'btn btn-small', onclick: () => editDialog(a) }, 'Edit'),
+          h('button', { class: 'btn btn-small btn-danger-ghost', onclick: async () => {
+            const used = await assetUsage(a.id);
+            const msg = used.length ? `“${a.title}” is the reference for ${used.join(', ')}. Remove the link anyway? Blueprints keep the pacing they already took from it.` : `Remove the link “${a.title}” and its tapped cuts?`;
+            if (!(await confirmDialog(msg, { confirm: 'Remove' }))) return;
+            await deleteAsset(a);
+            toast(`Removed “${a.title}”`);
+            paint();
+          } }, 'Remove'))));
   }
 
   async function transcriptDialog(a, t, retranscribe) {
