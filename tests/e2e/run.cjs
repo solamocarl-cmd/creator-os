@@ -22,7 +22,7 @@ const log = (...a) => console.log('•', ...a);
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
 
   await page.goto(URL + '#studio');
-  await page.waitForSelector('.studio-svg');
+  await page.waitForSelector('.studio-canvas');
   log('studio loaded');
 
   // Footage
@@ -158,7 +158,7 @@ const log = (...a) => console.log('•', ...a);
   await page.screenshot({ path: path.join(SHOTS, 'dna.png'), fullPage: true });
 
   await page.goto(URL + '#studio');
-  await page.waitForSelector('.studio-svg');
+  await page.waitForSelector('.studio-canvas');
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(SHOTS, 'studio-desktop.png') });
 
@@ -167,7 +167,7 @@ const log = (...a) => console.log('•', ...a);
   const mp = await m.newPage();
   mp.on('pageerror', (e) => errors.push(`mobile pageerror: ${e.message}`));
   await mp.goto(URL + '#studio');
-  await mp.waitForSelector('.studio-svg');
+  await mp.waitForSelector('.studio-canvas');
   await mp.screenshot({ path: path.join(SHOTS, 'studio-mobile.png'), fullPage: true });
   for (const r of ['projects', 'footage', 'reference', 'dna', 'render']) {
     await mp.goto(URL + '#' + r);

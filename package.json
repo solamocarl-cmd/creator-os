@@ -1,6 +1,6 @@
 {
   "name": "creator-os-2",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Local-first video production studio: on-device transcription and search, Claude as director, in-browser MP4 rendering, optional Supabase sync",
   "type": "module",

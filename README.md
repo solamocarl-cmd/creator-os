@@ -1,4 +1,4 @@
-# Creator OS 2.1
+# Creator OS 2.2
 
 A local-first video production studio for creators:
 - Learn pacing from a reference video, and have Claude explain how it's edited.
@@ -14,7 +14,7 @@ Your library lives in your browser. Video only leaves the device when you turn o
 
 | Area | What it does |
 | --- | --- |
-| **Studio** | Isometric studio with six bots. Each bot's light and animation come from real job records: working, needs you, done, failed. |
+| **Studio** | A pixel-art night studio with six original crew creatures. Idle crew wander the room; when a job starts, that bot walks to its desk. Each desk has a retro CRT monitor with its role on a sticky note: it sleeps (closed eyes, drifting Zs) when there is no work, shows a progress bar while working, smiles when done and shows X eyes on failure. All of it comes from real job records. Respects reduced motion. |
 | **Footage Library** | Imports video and audio into IndexedDB. **Exact frame rates are read from the MP4/MOV container** (packet timing), and variable frame rate is detected. Browser playback timing is only a fallback, and is labelled as an estimate. Also: **on-device transcription** (Whisper, word timestamps), and search by what is **said** and by what is **shown** (CLIP image search, after "Index for search"). |
 | **Reference Lab** | Measures cuts (frame differences), pauses, talking time and the loudest moment (decoded audio), with charts and timestamped evidence frames. **Explain with Claude** turns the measurements, up to 12 sample frames and the transcript into an explanation. Every claim cites its evidence ("frame 3", "measured average shot 1.5 s"). Claude's suggested Editing DNA changes are only saved, as a new version, if you accept them. |
 | **Blueprints** | Rules use the transcript when there is one: cuts land between words, the hook is a whole sentence, and pauses are timed from words aligned to measured silences. B-roll is placed where **what you say matches what a clip shows** (CLIP), then by tags. **Let Claude direct** picks the opening line, cuts filler sentences and writes the title card, from the transcript, brief and DNA (text only, never video). Every suggestion explains why and can be rejected or edited. |
@@ -86,6 +86,7 @@ Host the folder on any HTTPS static host (GitHub Pages works), open it in Chrome
 - **Secrets stay put.** Keys and sessions are in a `secrets` store excluded from backup, export and sync, and the Supabase session is not kept in `localStorage`.
 - **Renders point at saved versions** with a SHA-256 hash, in both renderers.
 - **One QA code path.** The app, the browser renderer and the worker share `js/timeline.js`.
+- **Pixel font.** Headings use Silkscreen (SIL Open Font License, `assets/fonts/SILKSCREEN-OFL.txt`), bundled so it works offline.
 - **Loudness is measured to the standard.** `js/loudness.js` implements BS.1770 gating and 4× true peak, and is tested against FFmpeg's `ebur128` filter.
 
 ## Tests

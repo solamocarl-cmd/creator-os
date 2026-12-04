@@ -1,6 +1,6 @@
 import { h, clearNode, chip, fmtAgo } from '../ui.js';
 import { STATIONS, listJobs, stationState, onJobs } from '../jobs.js';
-import { studioScene } from '../studio.js';
+import { createStudio } from '../studio.js';
 import { listProjects, listAssets, listBlueprints, blueprintSuggestions } from '../store.js';
 import { state } from '../state.js';
 
@@ -31,17 +31,18 @@ export async function renderStudio(view) {
   view.append(
     h('header', { class: 'page-head' },
       h('div', null,
-        h('p', { class: 'eyebrow' }, 'Creator OS 2.0'),
+        h('p', { class: 'eyebrow' }, 'Creator OS'),
         h('h1', null, 'Studio')),
       h('div', { class: 'head-actions' },
         h('button', { class: 'btn btn-primary', onclick: () => state.go('projects') }, 'New project'),
         h('button', { class: 'btn', onclick: () => state.go('footage') }, 'Import footage'))),
     intro,
+    h('section', { class: 'panel studio-panel' }, sceneHost),
     h('section', { class: 'studio-grid' },
-      h('div', { class: 'panel studio-panel' }, sceneHost),
-      h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Crew'), roster)),
-    h('section', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Recent activity'), feed),
+      h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Crew'), roster),
+      h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Recent activity'), feed)),
   );
+  const scene = createStudio(sceneHost, STATIONS, (st) => open(st));
 
   const open = (st) => {
     if (st.route === 'project' && !state.projectId) state.go('projects');
@@ -59,7 +60,7 @@ export async function renderStudio(view) {
         h('li', null, h('a', { href: '#footage' }, 'Import'), ' your recording, any B-roll, and a reference video you like.'),
         h('li', null, 'Measure them in the ', h('a', { href: '#reference' }, 'Reference Lab'), ' and create a blueprint.'),
         h('li', null, 'Approve the shots you want, then check the timeline and export it for rendering.')),
-      h('p', { class: 'muted small' }, 'Everything stays in this browser. Nothing is uploaded.')));
+      h('p', { class: 'muted small' }, 'Your library stays in this browser unless you turn on sync. The crew naps until there is work.')));
   }
 
   async function paint() {
@@ -69,7 +70,7 @@ export async function renderStudio(view) {
       const waiting = st.id === 'director' && review.count ? `${review.count} suggestion${review.count === 1 ? '' : 's'} to review` : false;
       states[st.id] = stationState(st.id, jobs, waiting);
     }
-    clearNode(sceneHost).append(studioScene(STATIONS, states, open));
+    scene.update(states);
     clearNode(roster);
     for (const st of STATIONS) {
       const sState = states[st.id];
@@ -106,5 +107,6 @@ export async function renderStudio(view) {
   return () => {
     off();
     clearTimeout(timer);
+    scene.destroy();
   };
 }
