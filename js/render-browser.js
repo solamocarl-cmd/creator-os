@@ -9,6 +9,7 @@ import { aspectSize, framesToSeconds, fps, rateLabel } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt, checkTimeline } from './timeline.js';
 import { drawComposite } from './preview.js';
 import { normalize } from './loudness.js';
+import { openVideo, closeVideo, seek } from './media.js';
 
 const SR = 48000;
 let mb = null;
@@ -35,10 +36,52 @@ async function openSources(timeline, assets) {
     const input = new Input({ source: new BlobSource(rec.blob), formats: ALL_FORMATS });
     const video = await input.getPrimaryVideoTrack();
     const audio = await input.getPrimaryAudioTrack();
-    if (video && !(await video.canDecode())) throw new Error(`This browser can't decode “${a.title}” (${await video.getCodec()}). Use the render worker or convert it to H.264.`);
-    map.set(id, { asset: a, input, video, audio: audio && (await audio.canDecode()) ? audio : null, base: await input.getFirstTimestamp() });
+    // Some browsers can play a file (HEVC from phones, often) in a <video> element but not
+    // decode it with WebCodecs. Then frames are read from the element instead: slower, same result.
+    let element = null;
+    if (video && !(await video.canDecode())) {
+      const codec = await video.getCodec();
+      element = await openVideo(rec.blob, `“${a.title}”`).catch(() => null);
+      if (!element?.videoWidth) {
+        if (element) closeVideo(element);
+        input.dispose();
+        for (const src of map.values()) closeSource(src);
+        throw new Error(cantPlayMessage(a.title, codec));
+      }
+    }
+    map.set(id, { asset: a, input, video: element ? null : video, element, audio: audio && (await audio.canDecode()) ? audio : null, base: await input.getFirstTimestamp() });
   }
   return map;
+}
+
+function closeSource(src) {
+  src.input.dispose();
+  if (src.element) closeVideo(src.element);
+}
+
+const CODEC_NAMES = { hevc: 'HEVC/H.265, the iPhone “High Efficiency” format', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', avc: 'H.264' };
+export function cantPlayMessage(title, codec) {
+  const name = CODEC_NAMES[codec] || codec || 'an unknown format';
+  return `This browser can't play the video in “${title}” (${name}). Convert it to H.264 MP4, or render it with the render worker on a computer.${codec === 'hevc' ? ' Safari on a Mac or iPhone can usually play it. To record H.264 on an iPhone: Settings → Camera → Formats → Most Compatible.' : ''}`;
+}
+
+// Frames from a <video> element, cover-fitted to w×h like CanvasSink. One seek per new time.
+async function* elementFrames(v, times, w, h) {
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const s = Math.max(w / v.videoWidth, h / v.videoHeight);
+  const dw = v.videoWidth * s;
+  const dh = v.videoHeight * s;
+  let last = null;
+  for (const t of times) {
+    // A hair past the frame's start, so rounding never lands on the frame before.
+    if (t !== last) {
+      await seek(v, t + 0.0005);
+      ctx.drawImage(v, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      last = t;
+    }
+    yield { canvas };
+  }
 }
 
 // Decode [start, end) seconds of a source's audio into one AudioBuffer.
@@ -128,8 +171,14 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
 
   // 1. Audio first: it is small, and loudness must be measured on the whole mix.
   onProgress(0.01, 'Mixing audio');
-  const mix = await mixAudio(timeline, rate, totalSec, sources, (f) => onProgress(0.01 + f * 0.09, 'Mixing audio'));
-  check();
+  let mix;
+  try {
+    mix = await mixAudio(timeline, rate, totalSec, sources, (f) => onProgress(0.01 + f * 0.09, 'Mixing audio'));
+    check();
+  } catch (e) {
+    for (const src of sources.values()) closeSource(src);
+    throw e;
+  }
   const chans = [mix.getChannelData(0), mix.getChannelData(1)];
   const loud = normalize(chans, SR, { target: s.loudnessTarget, peakDb: s.truePeak });
   onProgress(0.12, 'Encoding video');
@@ -174,6 +223,11 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
         const times = [];
         for (let f = run.start; f < run.end; f++) times.push(src.base + sourceSecondsAt(c, f, rate, src.asset.rate));
         frames = sink.canvasesAtTimestamps(times);
+      } else if (src?.element) {
+        const z = Math.max(1, c.zoom || 1);
+        const times = [];
+        for (let f = run.start; f < run.end; f++) times.push(sourceSecondsAt(c, f, rate, src.asset.rate));
+        frames = elementFrames(src.element, times, Math.round(W * z), Math.round(H * z));
       }
       let last = null;
       for (let f = run.start; f < run.end; f++) {
@@ -188,7 +242,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
         await videoSource.add(t, frameDur);
         await sendAudioUntil(t + 1);
         done++;
-        if (done % 15 === 0) onProgress(0.12 + (done / total) * 0.83, `Encoding frame ${done} of ${total}`);
+        if (done % 15 === 0) onProgress(0.12 + (done / total) * 0.83, `Encoding frame ${done} of ${total}${src?.element ? ` (reading “${src.asset.title}” the slower way: this browser can't decode it directly)` : ''}`);
       }
       await frames?.return?.();
     }
@@ -199,7 +253,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
     await output.cancel().catch(() => {});
     throw e;
   } finally {
-    for (const src of sources.values()) src.input.dispose();
+    for (const src of sources.values()) closeSource(src);
   }
 
   const blob = new Blob([output.target.buffer], { type: 'video/mp4' });

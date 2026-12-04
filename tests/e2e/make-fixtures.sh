@@ -27,4 +27,7 @@ if command -v espeak-ng >/dev/null; then
 else
   echo "espeak-ng not found: skipping speech.mp4 (transcription test)"
 fi
+# A short HEVC (H.265) clip, like an iPhone "High Efficiency" video.
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=360x640:rate=30 -f lavfi -i sine=frequency=440 \
+  -t 2 -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p -c:a aac -shortest hevc.mp4
 echo "Fixtures written to $(pwd)"

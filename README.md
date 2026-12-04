@@ -20,7 +20,7 @@ Your library lives in your browser. Video only leaves the device when you turn o
 | **Blueprints** | Rules use the transcript when there is one: cuts land between words, the hook is a whole sentence, and pauses are timed from words aligned to measured silences. B-roll is placed where **what you say matches what a clip shows** (CLIP), then by tags. **Let Claude direct** picks the opening line, cuts filler sentences and writes the title card, from the transcript, brief and DNA (text only, never video). Every suggestion explains why and can be rejected or edited. |
 | **Captions** | "Captions from transcript": word-timed phrases of up to 4 words. They never cross a cut and never cover the title card or call to action. You can rebuild them on the timeline after editing. |
 | **Timeline** | Four tracks in whole frames at an exact project rate. Canvas preview that shares its drawing code with the browser renderer. Inspector, split, close gaps, saved versions with a content hash. |
-| **Render MP4 here** | WebCodecs render, faster than real time: every frame is drawn and encoded at exact timestamps, not screen-recorded. Audio is mixed offline, normalised to **−14 LUFS** with a **−1.5 dBTP** true-peak limiter, then checked (frames, duration, sound track, loudness, true peak) and saved as a render report. H.264 video, with AAC audio where the browser can encode it and Opus otherwise. Works on Android Chrome. |
+| **Render MP4 here** | WebCodecs render, faster than real time: every frame is drawn and encoded at exact timestamps, not screen-recorded. Audio is mixed offline, normalised to **−14 LUFS** with a **−1.5 dBTP** true-peak limiter, then checked (frames, duration, sound track, loudness, true peak) and saved as a render report. H.264 video, with AAC audio where the browser can encode it and Opus otherwise. Works on Android Chrome. | If this browser plays a clip but its WebCodecs decoder won't take it (HEVC from phones, often on Windows), frames are read from a video element instead: slower, same picture. If nothing in the browser can play it, the message names the clip and the format and says how to fix it.
 | **Render worker** | `node worker/render.mjs <package>`: FFmpeg render that re-measures sources with ffprobe, conforms variable-rate footage, verifies the file and runs QA (black frames, freezes, silence, loudness). Use it for AAC everywhere, very long timelines, or batch renders. |
 | **Cloud sync** | Your own Supabase project (free plan is fine). Email sign-in with a code; records and media sync between devices. Row Level Security limits each row and file to its owner. Last synced edit wins, per item. API keys and sign-in sessions never sync. |
 | **Editing DNA** | Versioned settings; saving or restoring always creates a new version. Review decisions and Claude can **propose** changes; nothing changes unless you accept. |
@@ -138,6 +138,12 @@ And the friendlier bits: the Studio guide, help, drop-anywhere with its question
 
 ```bash
 npm run e2e:friendly
+```
+
+And phone videos this browser can't decode: the slower video-element path gives the same picture, and an unplayable HEVC clip gives one clear message.
+
+```bash
+npm run e2e:hevc
 ```
 
 `supabase/schema.sql` is also tested on a real Postgres. The script runs 14 Row Level Security checks:

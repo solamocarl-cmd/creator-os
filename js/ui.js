@@ -37,13 +37,37 @@ export function clearNode(el) {
 let toastHost = null;
 // A short message at the bottom of the screen. With an action ({ label, run }), it gets a
 // button for the obvious next step and stays up longer.
+const MAX_TOASTS = 3;
+
+// A short message at the bottom. The same message twice (or one that repeats another, like
+// "Render failed: <reason>" and "<reason>") refreshes the first instead of stacking.
+// Errors stay longer and can be closed.
 export function toast(message, kind = 'ok', ms = 3200, action = null) {
   if (!toastHost) {
     toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastHost);
   }
-  const t = h('div', { class: `toast toast-${kind}${action ? ' has-action' : ''}` }, h('span', { class: 'toast-text' }, message));
+  const text = String(message);
+  const live = [...toastHost.querySelectorAll('.toast:not(.out)')];
+  const same = live.find((t) => t._kind === kind && (t._text.includes(text) || text.includes(t._text)));
+  if (same) {
+    // Keep the longer, more specific wording.
+    if (text.length > same._text.length) {
+      same._text = text;
+      same.querySelector('.toast-text').textContent = text;
+    }
+    same._restart();
+    same.classList.remove('bump');
+    void same.offsetWidth;
+    same.classList.add('bump');
+    return same;
+  }
+  if (kind === 'error') ms = Math.max(ms, 9000);
+  const t = h('div', { class: `toast toast-${kind}${action || kind === 'error' ? ' has-action' : ''}`, role: kind === 'error' ? 'alert' : null }, h('span', { class: 'toast-text' }, text));
+  t._text = text;
+  t._kind = kind;
   const close = () => {
+    clearTimeout(timer);
     t.classList.add('out');
     setTimeout(() => t.remove(), 300);
   };
@@ -54,9 +78,19 @@ export function toast(message, kind = 'ok', ms = 3200, action = null) {
     } }, action.label));
     ms = Math.max(ms, 8000);
   }
+  if (kind === 'error') t.append(h('button', { class: 'toast-close', type: 'button', 'aria-label': 'Dismiss', title: 'Dismiss', onclick: close }, '×'));
   toastHost.append(t);
+  // Never more than a few at once: the oldest goes first.
+  const shown = [...toastHost.querySelectorAll('.toast:not(.out)')];
+  shown.slice(0, Math.max(0, shown.length - MAX_TOASTS)).forEach((old) => old._close());
+  let timer = 0;
+  t._restart = () => {
+    clearTimeout(timer);
+    timer = setTimeout(close, ms);
+  };
+  t._close = close;
+  t._restart();
   // Keep it up while the pointer is on it, so there's time to read it or press its button.
-  let timer = setTimeout(close, ms);
   t.addEventListener('pointerenter', () => clearTimeout(timer));
   t.addEventListener('pointerleave', () => (timer = setTimeout(close, 2500)));
   return t;
