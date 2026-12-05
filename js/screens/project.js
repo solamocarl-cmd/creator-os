@@ -230,7 +230,8 @@ async function blueprintTab(body, project, { show }) {
         current.sourceMeasured ? '' : ' The recording wasn’t measured, so pauses and the hook weren’t detected. Measure it in the Reference Lab for a tighter plan.',
       ].join('')),
       current.summary.hook?.text ? h('p', { class: 'small' }, h('strong', null, current.summary.hook.ai ? 'Opening line (chosen by Claude): ' : 'Opening line: '), `“${current.summary.hook.text}”`) : null,
-      current.summary.aiNotes ? h('div', { class: 'callout-soft panel-inner' }, h('p', { class: 'small' }, h('strong', null, 'Claude’s notes: '), current.summary.aiNotes), h('p', { class: 'muted small' }, `${current.summary.aiCuts ? `${current.summary.aiCuts} ${current.summary.aiCuts === 1 ? 'sentence' : 'sentences'} suggested for cutting. ` : ''}Written by ${current.summary.aiModel}. Each choice below is a suggestion you can reject.`)) : null,
+      current.summary.aiNotes ? h('div', { class: 'callout-soft panel-inner' }, h('p', { class: 'small' }, h('strong', null, 'Claude’s notes: '), current.summary.aiNotes), h('p', { class: 'muted small' }, `${claudeCounts(current.summary)}Written by ${current.summary.aiModel}. Each choice below is a suggestion you can reject.`)) : null,
+      current.summary.retakes ? h('p', { class: 'small' }, `${current.summary.retakes} retake${current.summary.retakes === 1 ? '' : 's'} or filler line${current.summary.retakes === 1 ? '' : 's'} left out (found in the transcript; see the note below).`) : null,
       !current.summary.transcribed && current.sourceMeasured ? h('p', { class: 'muted small' }, 'Tip: transcribe the recording in the Footage Library for cuts between words, an opening line, and automatic captions.') : null,
       current.summary.brollNote ? h('p', { class: 'muted small' }, current.summary.brollNote) : null,
       current.summary.brollMatched ? h('p', { class: 'muted small' }, `${current.summary.brollMatched} B-roll clips were placed where your words match what the clip shows.`) : null,
@@ -729,12 +730,25 @@ async function timelineTab(body, project, { show }) {
   };
 }
 
+// "2 sentences cut, 1 stumble trimmed, 2 punch-ins. "
+function claudeCounts(sum) {
+  const n = (k, one, many) => (sum[k] ? `${sum[k]} ${sum[k] === 1 ? one : many}` : '');
+  const parts = [n('aiCuts', 'sentence cut', 'sentences cut'), n('aiTrims', 'stumble trimmed', 'stumbles trimmed'), n('aiEmphasis', 'line marked for a punch-in', 'lines marked for punch-ins')].filter(Boolean);
+  return parts.length ? `${parts.join(', ')}. ` : '';
+}
+
 // ---- QA -------------------------------------------------------------------------------
 
 async function qaTab(body, project, { show }) {
   const tl = await getTimeline(project.id);
   const amap = await assetsMap();
-  const issues = checkTimeline(tl, project, amap);
+  const ids = [...new Set((getTrack(tl, 'main')?.clips || []).map((c) => c.assetId).filter(Boolean))];
+  const analyses = new Map();
+  for (const id of ids) {
+    const an = await get('analyses', id);
+    if (an) analyses.set(id, an);
+  }
+  const issues = checkTimeline(tl, project, amap, { transcripts: await alignedTranscripts(ids), analyses });
   const counts = { error: 0, warning: 0, info: 0 };
   for (const i of issues) counts[i.severity]++;
   const renders = (await byIndex('renders', 'projectId', project.id)).sort((a, b) => b.importedAt.localeCompare(a.importedAt));

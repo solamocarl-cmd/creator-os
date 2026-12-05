@@ -1,6 +1,6 @@
 import { h, field, select, toast, progressBar, emptyState } from '../ui.js';
 import { listAssets, listProjects, createProject, createBlueprint, activeDna, get, alignedTranscript } from '../store.js';
-import { analyzeAsset } from '../media.js';
+import { analyzeAsset, grabFramesAt } from '../media.js';
 import { runJob } from '../jobs.js';
 import { frameUrl } from '../db.js';
 import { formatSeconds } from '../time.js';
@@ -8,7 +8,8 @@ import { DIRECTIONS, PACING_SHOT_SEC, targetShotLength } from '../blueprint.js';
 import { importFiles, assetMetaLine, previewDialog } from './footage.js';
 import { state } from '../state.js';
 import { referenceClaudePanel, settingsLink } from './claude-ui.js';
-import { hasClaudeKey, directEdit } from '../ai-claude.js';
+import { hasClaudeKey, directEdit, directorFrameTimes } from '../ai-claude.js';
+import { findRetakes } from '../words.js';
 import { addLinkReference, PLATFORMS } from '../links.js';
 import { openTapper } from './tapper.js';
 
@@ -329,10 +330,10 @@ export async function renderReference(view) {
     const srcWords = await alignedTranscript(src.id);
     const direct = h('input', { type: 'checkbox', id: 'bp-claude', checked: hasKey && !!srcWords, disabled: !hasKey || !srcWords });
     const directRow = h('div', null,
-      h('label', { class: 'check' }, direct, ' Let Claude direct: pick the opening line, cut weak sentences, write the title card'),
+      h('label', { class: 'check' }, direct, ' Let Claude direct: pick the opening line, cut retakes and weak sentences, trim stumbles, mark punch-ins, write the title card'),
       !hasKey ? h('p', { class: 'muted small' }, settingsLink(), ' to use this.')
         : !srcWords ? h('p', { class: 'muted small' }, 'Transcribe the recording in the Footage Library first, so Claude can read what you say.')
-          : h('p', { class: 'muted small' }, 'Claude sees the transcript, your brief and your Editing DNA, never the video. Every choice comes back as a suggestion you can reject.'));
+          : h('p', { class: 'muted small' }, 'Claude reads the transcript with the measured pauses and loudness, and looks at up to 16 frames from your recording (sent to Anthropic with your key, not stored by Creator OS anywhere else). Every choice comes back as a suggestion you can reject.'));
 
     plan.replaceChildren(h('section', { class: 'panel' },
       h('h2', { class: 'panel-title' }, 'Create a blueprint'),
@@ -352,7 +353,10 @@ export async function renderReference(view) {
                 u(15, 'Claude is directing');
                 const refRead = ref ? await get('ai', `ref_${ref.id}`) : null;
                 const refNotes = refRead ? [refRead.data.summary, `Hook: ${refRead.data.hook?.description}`, `Pacing: ${refRead.data.pacing}`].join('\n') : '';
-                ai = await directEdit({ project, source: src, words: srcWords, brief: brief.value, dna: dna.prefs, refNotes });
+                u(10, 'Picking frames for Claude');
+                const frames = await grabFramesAt(src, directorFrameTimes(srcWords, src.durationSec, 16), 384).catch(() => []);
+                u(20, `Claude is watching ${frames.length} frames and reading the transcript`);
+                ai = await directEdit({ project, source: src, words: srcWords, brief: brief.value, dna: dna.prefs, refNotes, frames, measures: srcA, hints: findRetakes(srcWords) });
               }
               u(60, 'Building shots');
               const bp = await createBlueprint(project, { source: src, reference: ref || null, direction: dir, brief: brief.value, ai });

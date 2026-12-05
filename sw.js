@@ -4,7 +4,7 @@
 // the first time you transcribe or index footage, then kept (WASM here, models in the
 // transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v2.7.1';
+const VERSION = 'creator-os-v2.8.0';
 const SHELL = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const SHELL = [
   './js/app.js',
   './js/blueprint.js',
   './js/cloud.js',
+  './js/cuts.js',
   './js/db.js',
   './js/jobs.js',
   './js/links.js',

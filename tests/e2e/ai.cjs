@@ -50,7 +50,13 @@ const REF_ANSWER = {
 const DIRECT_ANSWER = {
   hook: { sentence: 2, why: '“The lights downtown are incredible.” is the most vivid line.' },
   titleCard: 'City lights at night',
-  cut: [{ sentence: 0, why: 'The greeting is filler.' }, { sentence: 99, why: 'Out of range: must be ignored.' }],
+  cut: [{ sentence: 0, reason: 'filler', why: 'The greeting is filler.' }, { sentence: 99, reason: 'filler', why: 'Out of range: must be ignored.' }],
+  trim: [
+    { sentence: 4, words: 'If you like this video,', why: 'The ask is stronger without the condition.' },
+    { sentence: 1, words: 'words that are not there', why: 'Not in the sentence: must be ignored.' },
+  ],
+  emphasis: [{ sentence: 3, why: 'The skyline line is the payoff.' }],
+  visualNotes: [{ atSec: 5, note: 'A test pattern fills the frame; cover it with B-roll.' }],
   notes: 'Open on the lights line, drop the greeting, keep the subscribe ask at the end.',
 };
 
@@ -318,7 +324,10 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   await page.waitForSelector('.suggestions .sugg', { timeout: 60000 });
   const dirReq = claudeRequests[1];
   assert(/0\. \[.*\] Hi, welcome back/i.test(dirReq.body.messages[0].content[0].text), 'transcript sent as numbered sentences');
-  assert(!dirReq.body.messages[0].content.some((c) => c.type === 'image'), 'directing sends text only, no video frames');
+  const dirImages = dirReq.body.messages[0].content.filter((c) => c.type === 'image');
+  assert(dirImages.length >= 4 && dirImages.every((i) => i.source.media_type === 'image/jpeg' && i.source.data.length > 1000), `Claude is shown ${dirImages.length} frames from the recording`);
+  assert(/words\/s, -?\d+ dB/.test(dirReq.body.messages[0].content[0].text), 'each sentence comes with its speaking speed and loudness');
+  assert(dirReq.body.output_config.format.schema.properties.trim && dirReq.body.output_config.format.schema.properties.emphasis, 'Claude can trim words and mark emphasis');
   const head = await page.textContent('.panel');
   const hookText = await appEval(page, async () => {
     const { sentences } = await import('./js/words.js');
@@ -328,9 +337,13 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   });
   assert(/chosen by Claude/.test(head) && head.includes(hookText), `hook chosen by Claude is shown (“${hookText}”)`);
   assert(/Claude’s notes/.test(head), 'Claude notes are shown');
+  assert(/1 sentence cut, 1 stumble trimmed, 1 line marked for a punch-in\./.test(head), 'the summary counts every kind of choice Claude made');
   const sugg = await page.$$eval('.sugg', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
   assert(sugg.some((s) => /Title written by Claude/.test(s)), 'Claude title card is a suggestion');
   assert(sugg.some((s) => /Claude cut 1 sentence/.test(s)), 'Claude cut is a suggestion, out-of-range sentence ignored');
+  assert(sugg.some((s) => /Claude looked at the footage: 1 note/.test(s) && /test pattern fills the frame/.test(s)), 'what Claude saw in the frames is a note');
+  assert(sugg.some((s) => /for emphasis\. Claude: The skyline line is the payoff/.test(s)), 'the emphasised line gets a punch-in, with Claude\'s reason');
+  assert(sugg.filter((s) => /which Claude trimmed/.test(s)).length === 1, 'the matching trim is applied and explained; the one with words not in the sentence is ignored');
   await page.screenshot({ path: path.join(SHOTS, 'blueprint-claude.png'), fullPage: true });
 
   // Approve all and send to the timeline: captions come from the transcript.
@@ -345,7 +358,8 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   });
   const auto = tl.caps.filter((c) => c.auto);
   log('captions:', auto.slice(0, 6).map((c) => c.text).join(' | '));
-  assert(auto.length >= 6, `${auto.length} captions made from the transcript`);
+  assert(auto.length >= 5, `${auto.length} captions made from the transcript`);
+  assert(!auto.some((c) => /if you like/i.test(c.text)), 'words Claude trimmed have no captions');
   assert(auto.every((c) => c.text.split(' ').length <= 4), 'captions are short phrases');
   assert(!auto.some((c) => /welcome back/i.test(c.text)), 'cut sentence has no captions');
   const title = tl.caps.find((c) => !c.auto);

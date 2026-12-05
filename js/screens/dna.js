@@ -9,6 +9,7 @@ const LABELS = {
   hookStrategy: 'Opening',
   hookSeconds: 'Hook length (s)',
   trimSilence: 'Trim pauses',
+  removeRetakes: 'Remove retakes',
   minSilenceSec: 'Shortest pause to trim (s)',
   punchIns: 'Punch-ins on jump cuts',
   punchInZoom: 'Punch-in zoom',
@@ -35,7 +36,7 @@ export function diffPrefs(a, b) {
 
 export async function renderDna(view, { rerender }) {
   const dna = await activeDna();
-  const p = dna.prefs;
+  const p = { ...DEFAULT_DNA, ...dna.prefs }; // settings added later show their default
   const num = (k, attrs = {}) => h('input', { type: 'number', value: p[k], id: `dna-${k}`, step: 'any', ...attrs });
   const check = (k) => h('input', { type: 'checkbox', checked: !!p[k], id: `dna-${k}` });
   const c = {
@@ -44,6 +45,7 @@ export async function renderDna(view, { rerender }) {
     hookStrategy: select([['loudest', 'Start on the loudest moment'], ['start', 'Start from the beginning']], p.hookStrategy, { id: 'dna-hookStrategy' }),
     hookSeconds: num('hookSeconds', { min: 1, max: 10 }),
     trimSilence: check('trimSilence'),
+    removeRetakes: check('removeRetakes'),
     minSilenceSec: num('minSilenceSec', { min: 0.3, max: 5 }),
     punchIns: check('punchIns'),
     brollEverySec: num('brollEverySec', { min: 0, max: 120, step: 1 }),
@@ -65,6 +67,7 @@ export async function renderDna(view, { rerender }) {
     hookStrategy: c.hookStrategy.value,
     hookSeconds: clamp(Number(c.hookSeconds.value), 1, 10, p.hookSeconds),
     trimSilence: c.trimSilence.checked,
+    removeRetakes: c.removeRetakes.checked,
     minSilenceSec: clamp(Number(c.minSilenceSec.value), 0.3, 5, p.minSilenceSec),
     punchIns: c.punchIns.checked,
     brollEverySec: clamp(Number(c.brollEverySec.value), 0, 120, p.brollEverySec),
@@ -87,6 +90,7 @@ export async function renderDna(view, { rerender }) {
         h('div', { class: 'row-2' }, field(LABELS.targetLengthSec, c.targetLengthSec), field(LABELS.pacing, c.pacing)),
         h('div', { class: 'row-2' }, field(LABELS.hookStrategy, c.hookStrategy, 'The loudest moment is measured from the audio.'), field(LABELS.hookSeconds, c.hookSeconds)),
         h('div', { class: 'row-2' }, h('label', { class: 'check' }, c.trimSilence, ` ${LABELS.trimSilence}`), field(LABELS.minSilenceSec, c.minSilenceSec)),
+        h('label', { class: 'check' }, c.removeRetakes, ' Remove retakes: when you restart or repeat a line, keep only the last take (needs a transcript)'),
         h('label', { class: 'check' }, c.punchIns, ' Punch in on alternate shots to hide jump cuts'))),
     h('section', { class: 'panel' },
       h('h2', { class: 'panel-title' }, 'B-roll, text and sound'),

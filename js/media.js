@@ -2,7 +2,8 @@
 // file itself: metadata, sampled frames, frame differences, and decoded audio levels.
 
 import { put, putMany, uid, now, get, byIndex, del, delMany, revokeBlobUrl } from './db.js';
-import { snapRate, makeRate } from './time.js';
+import { snapRate, makeRate, fps } from './time.js';
+import { frameFeatures, detectCuts, refineCut } from './cuts.js';
 import { probeFile } from './probe.js';
 
 const AUDIO_EXT = /\.(m4a|mp3|wav|aac|ogg|oga|flac|opus)$/i;
@@ -306,48 +307,86 @@ function percentile(sorted, p) {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(sorted.length * p)))];
 }
 
-// Cut detection from frame differences on a small grid.
-async function measureCuts(v, durationSec, onProgress) {
-  const step = Math.max(0.2, durationSec / 400);
-  const W = 32;
-  const H = 18;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  let prev = null;
-  const diffs = [];
-  const times = [];
-  const total = Math.floor(durationSec / step);
-  for (let i = 0; i <= total; i++) {
-    const t = Math.min(durationSec - 0.01, i * step);
-    await seek(v, t);
-    ctx.drawImage(v, 0, 0, W, H);
-    const px = ctx.getImageData(0, 0, W, H).data;
-    if (prev) {
-      let sum = 0;
-      for (let k = 0; k < px.length; k += 4) {
-        sum += Math.abs(px[k] - prev[k]) + Math.abs(px[k + 1] - prev[k + 1]) + Math.abs(px[k + 2] - prev[k + 2]);
-      }
-      diffs.push(sum / ((px.length / 4) * 3 * 255));
-      times.push(t);
+// ---- Cut detection ---------------------------------------------------------------------
+// Every frame is decoded (WebCodecs, at a tiny size) and compared with the one before, so
+// cuts land on the exact frame. If this browser can only play the file in a <video> element,
+// frames are sampled by seeking and each cut is then narrowed down to its exact frame.
+
+const FEAT_W = 48;
+
+function featureSize(w, h) {
+  const fh = Math.max(12, Math.min(96, Math.round((FEAT_W * (h || 9)) / (w || 16))));
+  return [FEAT_W, fh];
+}
+
+async function cutsFromEveryFrame(blob, onProgress) {
+  const M = await import('./vendor/mediabunny.js');
+  const input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) return null;
+    const base = await track.getFirstTimestamp(); // the video's own clock, as a <video> element shows it
+    const duration = Math.max(0.001, (await input.computeDuration()) - base);
+    const [fw, fh] = featureSize(await track.getDisplayWidth(), await track.getDisplayHeight());
+    const sink = new M.CanvasSink(track, { width: fw, height: fh, fit: 'fill', poolSize: 1 });
+    const c = new OffscreenCanvas(fw, fh);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const feats = [];
+    const times = [];
+    for await (const w of sink.canvases()) {
+      ctx.drawImage(w.canvas, 0, 0, fw, fh);
+      feats.push(frameFeatures(ctx.getImageData(0, 0, fw, fh).data, fw, fh));
+      times.push(Math.max(0, w.timestamp - base));
+      if (feats.length % 30 === 0) onProgress(Math.min(1, times[times.length - 1] / duration));
     }
-    prev = px;
-    if (i % 5 === 0) onProgress(i / total);
+    if (feats.length < 2) return null;
+    const deltas = [];
+    for (let i = 1; i < times.length; i++) if (times[i] > times[i - 1]) deltas.push(times[i] - times[i - 1]);
+    deltas.sort((a, b) => a - b);
+    const step = deltas[Math.floor(deltas.length / 2)] || 1 / 30;
+    const { cuts, scores } = detectCuts(feats, times, { step });
+    return { cuts, scores: Array.from(scores), step, frameExact: true, framesChecked: feats.length };
+  } finally {
+    input.dispose();
   }
-  const sorted = [...diffs].sort((a, b) => a - b);
-  const med = percentile(sorted, 0.5);
-  const mad = percentile([...diffs.map((d) => Math.abs(d - med))].sort((a, b) => a - b), 0.5);
-  const threshold = Math.max(0.09, med + 8 * mad);
-  const cuts = [];
-  for (let i = 0; i < diffs.length; i++) {
-    const isPeak = diffs[i] > threshold && (i === 0 || diffs[i] >= diffs[i - 1]) && (i === diffs.length - 1 || diffs[i] >= diffs[i + 1]);
-    if (!isPeak) continue;
-    // The cut happened between the previous sample and this one.
-    const at = times[i] - step / 2;
-    if (!cuts.length || at - cuts[cuts.length - 1] > 0.3) cuts.push(Number(at.toFixed(3)));
+}
+
+async function cutsBySeeking(v, durationSec, rate, onProgress) {
+  const fd = 1 / (fps(rate) || 30);
+  const step = Math.max(fd * 3, durationSec / 900);
+  const [fw, fh] = featureSize(v.videoWidth, v.videoHeight);
+  const c = document.createElement('canvas');
+  c.width = fw;
+  c.height = fh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const frameAt = async (sec) => {
+    await seek(v, sec);
+    ctx.drawImage(v, 0, 0, fw, fh);
+    return frameFeatures(ctx.getImageData(0, 0, fw, fh).data, fw, fh);
+  };
+  const feats = [];
+  const times = [];
+  const total = Math.floor((durationSec - fd) / step);
+  for (let i = 0; i <= total; i++) {
+    // The middle of a frame, so seeking never lands on the frame before.
+    const t = Math.floor((i * step) / fd) * fd + fd / 2;
+    feats.push(await frameAt(t));
+    times.push(t);
+    if (i % 10 === 0) onProgress((0.85 * i) / Math.max(1, total));
   }
-  return { cuts, step, threshold, diffs: downsample(diffs, 200) };
+  const { cuts, scores } = detectCuts(feats, times, { step });
+  const exact = [];
+  for (const [n, cut] of cuts.entries()) {
+    onProgress(0.85 + (0.15 * n) / Math.max(1, cuts.length));
+    if (cut.kind !== 'cut') {
+      exact.push(cut);
+      continue;
+    }
+    const k = cut.index;
+    const t = await refineCut(frameAt, times[k - 1], times[k], feats[k - 1], feats[k], fd);
+    exact.push({ ...cut, t });
+  }
+  return { cuts: exact, scores: Array.from(scores), step, frameExact: true, framesChecked: feats.length, sampled: true };
 }
 
 function downsample(arr, n) {
@@ -433,7 +472,54 @@ async function measureAudio(blob) {
     activeRatio: Number((active.length / Math.max(1, n)).toFixed(3)),
     silenceThresholdDb: Number(thr.toFixed(1)),
     energy: downsample(db.map((d) => Math.max(0, (d + 60) / 60)), 200),
+    // The full level curve (dB every 50 ms), so the editor can cut at the quietest moment.
+    levels: db.map((d) => Math.round(Math.max(-100, d) * 10) / 10),
+    levelStepSec: 0.05,
   };
+}
+
+// JPEG frames straight from the file (for when a <video> element can't play it).
+async function frameGrabber(blob, width) {
+  const M = await import('./vendor/mediabunny.js');
+  const input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS });
+  const track = await input.getPrimaryVideoTrack();
+  const base = await track.getFirstTimestamp();
+  const dw = await track.getDisplayWidth();
+  const dh = await track.getDisplayHeight();
+  const w = Math.max(16, Math.round(width));
+  const h = Math.max(16, Math.round((w * dh) / dw));
+  const sink = new M.CanvasSink(track, { width: w, height: h, fit: 'fill' });
+  const grab = async (sec) => {
+    const r = await sink.getCanvas(base + sec);
+    const c = new OffscreenCanvas(w, h);
+    if (r) c.getContext('2d').drawImage(r.canvas, 0, 0, w, h);
+    return { blob: await c.convertToBlob({ type: 'image/jpeg', quality: 0.78 }), width: w, height: h };
+  };
+  grab.close = () => input.dispose();
+  return grab;
+}
+
+// JPEG frames of a video at the given times (seconds), for Claude to look at.
+// Uses a <video> element when the browser can play the file, otherwise decodes directly.
+export async function grabFramesAt(asset, secs, width = 384) {
+  const rec = asset?.blobId ? await get('blobs', asset.blobId) : null;
+  if (!rec?.blob || asset.kind !== 'video') return [];
+  let v = null;
+  try {
+    v = await openVideo(rec.blob, asset.title);
+  } catch {}
+  const grab = v ? async (sec) => {
+    await seek(v, sec);
+    return grabFrame(v, width);
+  } : await frameGrabber(rec.blob, width);
+  try {
+    const out = [];
+    for (const sec of secs) out.push({ sec, ...(await grab(Math.max(0, Math.min(sec, (asset.durationSec || sec) - 0.05)))) });
+    return out;
+  } finally {
+    if (v) closeVideo(v);
+    else await grab.close?.();
+  }
 }
 
 export async function analyzeAsset(asset, onProgress = () => {}) {
@@ -449,34 +535,54 @@ export async function analyzeAsset(asset, onProgress = () => {}) {
     evidence: [],
   };
   if (asset.kind === 'video') {
-    const v = await openVideo(blob, asset.filename);
+    let v = null;
+    let playError = null;
     try {
-      onProgress(2, 'Sampling frames for cuts');
-      const cutData = await measureCuts(v, asset.durationSec, (f) => onProgress(2 + f * 68, 'Sampling frames for cuts'));
-      const bounds = [0, ...cutData.cuts, asset.durationSec];
+      v = await openVideo(blob, asset.filename);
+    } catch (e) {
+      playError = e;
+    }
+    try {
+      onProgress(2, 'Checking every frame for cuts');
+      let cutData = await cutsFromEveryFrame(blob, (f) => onProgress(2 + f * 66, 'Checking every frame for cuts')).catch((e) => {
+        console.warn('Frame-by-frame decoding failed; sampling instead', e);
+        return null;
+      });
+      if (!cutData) {
+        if (!v) throw playError || new Error(`This browser can't read the video in “${asset.title}”.`);
+        cutData = await cutsBySeeking(v, asset.durationSec, asset.rate, (f) => onProgress(2 + f * 66, 'Sampling frames for cuts'));
+      }
+      const cutTimes = cutData.cuts.map((c) => Number(c.t.toFixed(3)));
+      const bounds = [0, ...cutTimes, asset.durationSec];
       const shots = [];
       for (let i = 1; i < bounds.length; i++) shots.push({ start: bounds[i - 1], end: bounds[i] });
       const lens = shots.map((s) => s.end - s.start).sort((a, b) => a - b);
       Object.assign(result, {
-        cuts: cutData.cuts,
+        method: 'browser-measurement-v2',
+        cuts: cutTimes,
+        cutDetails: cutData.cuts.map((c) => ({ t: Number(c.t.toFixed(3)), kind: c.kind, score: c.score })),
         shots,
         shotCount: shots.length,
         avgShotSec: Number((asset.durationSec / shots.length).toFixed(2)),
         medianShotSec: Number(percentile(lens, 0.5).toFixed(2)),
         shortestShotSec: Number(lens[0].toFixed(2)),
         longestShotSec: Number(lens[lens.length - 1].toFixed(2)),
-        cutsPerMin: Number(((cutData.cuts.length / asset.durationSec) * 60).toFixed(1)),
-        firstCutSec: cutData.cuts[0] ?? null,
-        sampleStepSec: Number(cutData.step.toFixed(3)),
-        diffCurve: cutData.diffs,
+        cutsPerMin: Number(((cutTimes.length / asset.durationSec) * 60).toFixed(1)),
+        firstCutSec: cutTimes[0] ?? null,
+        sampleStepSec: Number(cutData.step.toFixed(4)),
+        frameExact: cutData.frameExact,
+        framesChecked: cutData.framesChecked,
+        diffCurve: downsample(cutData.scores, 200),
         width: asset.width,
         height: asset.height,
         aspect: asset.width && asset.height ? `${asset.width}:${asset.height}` : null,
       });
-      onProgress(72, 'Saving evidence frames');
-      const evidenceTimes = [
-        ...cutData.cuts.slice(0, 24).map((t) => ({ sec: Math.min(asset.durationSec - 0.05, t + cutData.step / 2 + 0.02), label: `Cut at ${t.toFixed(2)}s` })),
-      ];
+      onProgress(70, 'Saving evidence frames');
+      const fd = 1 / (fps(asset.rate) || 30);
+      const evidenceTimes = cutData.cuts.slice(0, 24).map((c) => ({
+        sec: Math.min(asset.durationSec - 0.05, c.t + fd / 2),
+        label: `${c.kind === 'cut' ? 'Cut' : c.kind === 'fade' ? 'Fade' : 'Dissolve'} at ${c.t.toFixed(2)}s`,
+      }));
       const even = 6;
       for (let i = 0; i < even; i++) {
         const sec = (asset.durationSec * (i + 0.5)) / even;
@@ -485,19 +591,25 @@ export async function analyzeAsset(asset, onProgress = () => {}) {
       evidenceTimes.sort((a, b) => a.sec - b.sec);
       const old = (await byIndex('frames', 'assetId', asset.id)).filter((f) => f.kind === 'evidence');
       await delMany('frames', old.map((f) => f.id));
+      const grab = v ? async (sec) => {
+        await seek(v, sec);
+        return grabFrame(v, 240);
+      } : await frameGrabber(blob, 240);
       const frames = [];
       for (const e of evidenceTimes) {
-        await seek(v, e.sec);
-        const g = await grabFrame(v, 240);
+        const g = await grab(e.sec);
         const f = { id: uid('frame'), assetId: asset.id, sec: e.sec, kind: 'evidence', blob: g.blob, width: g.width, height: g.height };
         frames.push(f);
         result.evidence.push({ frameId: f.id, sec: e.sec, label: e.label });
       }
+      await grab.close?.();
       await putMany('frames', frames);
+      result.notes.push(cutData.sampled
+        ? `This browser can't decode the file frame by frame, so frames were sampled every ${cutData.step.toFixed(2)}s and each cut was then narrowed down to its exact frame. Very short shots (under ${cutData.step.toFixed(2)}s) can be missed.`
+        : `Every frame (${cutData.framesChecked}) was compared with the one before, so cuts are frame-exact. Flashes are ignored; dissolves and fades are marked at their middle.`);
     } finally {
-      closeVideo(v);
+      if (v) closeVideo(v);
     }
-    result.notes.push(`Cuts are found by comparing frames every ${result.sampleStepSec}s. Dissolves and very fast motion can be missed or miscounted.`);
   }
   onProgress(80, 'Measuring audio');
   const audio = await measureAudio(blob);

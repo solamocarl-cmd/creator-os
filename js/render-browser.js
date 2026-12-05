@@ -49,9 +49,17 @@ async function openSources(timeline, assets) {
         throw new Error(cantPlayMessage(a.title, codec));
       }
     }
-    map.set(id, { asset: a, input, video: element ? null : video, element, audio: audio && (await audio.canDecode()) ? audio : null, base: await input.getFirstTimestamp() });
+    map.set(id, { asset: a, input, video: element ? null : video, element, audio: audio && (await audio.canDecode()) ? audio : null, base: await sourceBase(input, video) });
   }
   return map;
+}
+
+// Where source time 0 is. Video frames are timed from the video track's first frame (as a
+// <video> element and the cut detector see them). Not from the earliest packet in the file:
+// AAC audio usually starts a few hundredths of a second early (encoder priming), which would
+// shift every frame and pick the one before.
+export async function sourceBase(input, video) {
+  return video ? await video.getFirstTimestamp() : await input.getFirstTimestamp();
 }
 
 function closeSource(src) {

@@ -161,3 +161,61 @@ export function alignToSilences(words, silences, minSilence = 0.3) {
   }
   return w;
 }
+
+// ---- Retakes ----------------------------------------------------------------------------
+// Creators often restart a line ("So the first thing... So the first thing you need is")
+// or say it twice. The earlier take is cut and the last one kept. Sentences that are only
+// filler ("Um." "Okay, so.") are cut too. Returns [{ start, end, text, why, kind }].
+
+const FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'hmm', 'mm', 'uhm', 'so', 'okay', 'ok', 'yeah', 'right', 'well', 'anyway', 'like', 'and', 'but', 'oh']);
+const normWords = (text) => String(text).toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9à-ɏ]+/).filter(Boolean);
+const withoutLeadingFiller = (ws) => {
+  let i = 0;
+  while (i < ws.length - 1 && FILLER.has(ws[i])) i++;
+  return ws.slice(i);
+};
+
+export function findRetakes(words, { lookahead = 2, maxGapSec = 10 } = {}) {
+  const list = sentences(words);
+  const out = [];
+  const short = (t) => (t.length > 60 ? `${t.slice(0, 57)}…` : t);
+  for (let i = 0; i < list.length; i++) {
+    const raw = normWords(list[i].text);
+    if (!raw.length) continue;
+    if (raw.length <= 4 && raw.every((w) => FILLER.has(w))) {
+      out.push({ start: list[i].start, end: list[i].end, text: list[i].text, kind: 'filler', why: 'Only filler words.' });
+      continue;
+    }
+    const a = withoutLeadingFiller(raw);
+    for (let j = i + 1; j <= Math.min(list.length - 1, i + lookahead); j++) {
+      if (list[j].start - list[i].end > maxGapSec) break;
+      const b = withoutLeadingFiller(normWords(list[j].text));
+      let prefix = 0;
+      while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+      // A restart: the later sentence begins the same way (or the earlier one is just its start).
+      // The rest of the earlier sentence must be short or mostly said again, so two different
+      // sentences that start alike ("I love this camera…", "I love this lens…") aren't cut.
+      const rest = a.slice(prefix).filter((w) => !FILLER.has(w));
+      const setB0 = new Set(b);
+      const restAgain = rest.length ? rest.filter((w) => setB0.has(w)).length / rest.length : 1;
+      const restart = (prefix === a.length && a.length >= 2 && b.length > a.length)
+        || (prefix >= 3 && prefix >= 0.5 * a.length && (rest.length <= 1 || restAgain >= 0.6));
+      // A repeat: most of the earlier sentence's words come back, at a similar length.
+      const setB = new Set(b);
+      const shared = a.filter((w) => setB.has(w) && !FILLER.has(w)).length;
+      const content = a.filter((w) => !FILLER.has(w)).length;
+      const repeat = content >= 3 && shared / content >= 0.75 && b.length >= 0.6 * a.length;
+      if (restart || repeat) {
+        out.push({
+          start: list[i].start,
+          end: list[i].end,
+          text: list[i].text,
+          kind: 'retake',
+          why: `${restart ? 'Restarted' : 'Said again'} at ${list[j].start.toFixed(1)}s: “${short(list[j].text)}”. The later take is kept.`,
+        });
+        break;
+      }
+    }
+  }
+  return out;
+}

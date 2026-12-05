@@ -27,6 +27,13 @@ if command -v espeak-ng >/dev/null; then
 else
   echo "espeak-ng not found: skipping speech.mp4 (transcription test)"
 fi
+# Editing events with known times (30 fps): a hard cut out of fast motion at 2.0 s, a
+# 0.6 s dissolve centred on 3.7 s, a 0.6 s fade through black centred on 5.1 s, and a
+# two-frame white flash at frames 189-190 (6.3 s) that is not a cut.
+ffmpeg $q -f lavfi -i "mandelbrot=s=360x640:r=30,trim=duration=2" -f lavfi -i "testsrc2=s=360x640:r=30:d=2" \
+  -f lavfi -i "smptehdbars=s=360x640:r=30:d=2" -f lavfi -i "cellauto=s=360x640:r=30:rule=110,trim=duration=2" \
+  -filter_complex "[0:v]setpts=PTS-STARTPTS,fps=30,settb=1/30,format=yuv420p[a];[1:v]fps=30,settb=1/30,format=yuv420p[b];[2:v]fps=30,settb=1/30,format=yuv420p[c];[3:v]setpts=PTS-STARTPTS,fps=30,settb=1/30,format=yuv420p[d];[a][b]concat=n=2:v=1:a=0,settb=1/30[ab];[ab][c]xfade=transition=fade:duration=0.6:offset=3.4,settb=1/30[abc];[abc][d]xfade=transition=fadeblack:duration=0.6:offset=4.8,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(n,189,190)'[v]" \
+  -map "[v]" -c:v libx264 -pix_fmt yuv420p -r 30 edits.mp4
 # A short HEVC (H.265) clip, like an iPhone "High Efficiency" video.
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=360x640:rate=30 -f lavfi -i sine=frequency=440 \
   -t 2 -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p -c:a aac -shortest hevc.mp4

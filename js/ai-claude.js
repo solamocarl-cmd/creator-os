@@ -15,7 +15,7 @@ export const CLAUDE_MODELS = [
   ['claude-haiku-5-5', 'Claude Haiku 5.5 (lowest cost)'],
 ];
 
-export const DNA_KEYS = ['targetLengthSec', 'pacing', 'hookStrategy', 'hookSeconds', 'trimSilence', 'punchIns', 'brollEverySec', 'brollLengthSec', 'titleCard', 'musicBed'];
+export const DNA_KEYS = ['targetLengthSec', 'pacing', 'hookStrategy', 'hookSeconds', 'trimSilence', 'removeRetakes', 'punchIns', 'brollEverySec', 'brollLengthSec', 'titleCard', 'musicBed'];
 
 export async function hasClaudeKey() {
   return !!(await get('secrets', 'anthropicKey'))?.value;
@@ -121,7 +121,7 @@ Describe how the reference is edited so the creator can reuse the approach with 
 Rules:
 - Every claim must cite evidence by name: "frame 3", "measured average shot 1.5 s", "transcript at 0:04". If something is not supported by the evidence, leave it out.
 - Measurements are facts; frames are samples, so say "in the sampled frames" when you generalize from them.
-- dnaSuggestions: only settings the evidence supports. Values: targetLengthSec, hookSeconds, brollEverySec, brollLengthSec are numbers in seconds; pacing is fast, balanced or slow; hookStrategy is loudest or start; trimSilence, punchIns, titleCard, musicBed are true or false.
+- dnaSuggestions: only settings the evidence supports. Values: targetLengthSec, hookSeconds, brollEverySec, brollLengthSec are numbers in seconds; pacing is fast, balanced or slow; hookStrategy is loudest or start; trimSilence, removeRetakes, punchIns, titleCard, musicBed are true or false.
 - Plain, concrete language. No hype.`;
 
 export async function interpretReference(asset, analysis, frames, transcriptWords = null) {
@@ -172,7 +172,7 @@ export function parseDnaSuggestion({ setting, value }) {
   }
   if (setting === 'pacing') return ['fast', 'balanced', 'slow'].includes(v) ? v : null;
   if (setting === 'hookStrategy') return ['loudest', 'start'].includes(v) ? v : null;
-  if (['trimSilence', 'punchIns', 'titleCard', 'musicBed'].includes(setting)) return v === 'true' ? true : v === 'false' ? false : null;
+  if (['trimSilence', 'removeRetakes', 'punchIns', 'titleCard', 'musicBed'].includes(setting)) return v === 'true' ? true : v === 'false' ? false : null;
   return null;
 }
 
@@ -181,35 +181,102 @@ export function parseDnaSuggestion({ setting, value }) {
 const DIRECT_SCHEMA = obj({
   hook: obj({ sentence: { type: 'integer' }, why: str }),
   titleCard: str,
-  cut: arr(obj({ sentence: { type: 'integer' }, why: str })),
+  cut: arr(obj({ sentence: { type: 'integer' }, reason: { type: 'string', enum: ['retake', 'repeat', 'filler', 'stall', 'off-topic', 'mistake'] }, why: str })),
+  trim: arr(obj({ sentence: { type: 'integer' }, words: str, why: str })),
+  emphasis: arr(obj({ sentence: { type: 'integer' }, why: str })),
+  visualNotes: arr(obj({ atSec: { type: 'number' }, note: str })),
   notes: str,
 });
 
-const DIRECT_SYSTEM = `You are directing the edit of a short vertical video from the creator's own recording.
-You get the transcript as numbered sentences with times, the creator's brief, their Editing DNA (preferences), and sometimes notes on a reference video.
-Decide:
-- hook: the one sentence that makes the strongest opening when moved to the start. It must make sense on its own. Use -1 if the recording already opens well.
+const DIRECT_SYSTEM = `You are an experienced short-form video editor cutting the creator's own recording into a tight vertical video.
+You get: the transcript as numbered sentences, each with its time, speaking speed, loudness and the pause before it; frames sampled from the video with their times; the creator's brief and Editing DNA; likely retakes the app found by comparing sentences; and sometimes notes on a reference video.
+Edit the way a careful human editor would:
+- hook: the one sentence that makes the strongest opening when moved to the start. It must make sense on its own, without what comes before. Use -1 if the recording already opens well.
 - titleCard: on-screen text for the opening, at most 6 words, in the creator's voice. Empty string for none.
-- cut: sentences to remove because they repeat, stall, or are filler. Keep the meaning intact. Do not cut the hook. Cut nothing if unsure.
+- cut: whole sentences to remove. A retake (a line restarted or said again: keep the LAST complete take, cut the earlier ones), a repeat of a point already made, filler, a stall, an off-topic aside, or a mistake the speaker corrects. Keep the meaning and the order of the argument intact. Never cut the hook. When unsure, keep it.
+- trim: words to remove inside a sentence that is otherwise kept: a stumble, a false start at its beginning ("So, um, basically"), a trailing "you know". Copy the words exactly as they appear in the transcript, consecutive, and only remove what a viewer won't miss. Leave it empty when nothing needs trimming.
+- emphasis: up to one sentence in five where a punch-in (a slight zoom) would land the key point or the punchline.
+- visualNotes: anything in the frames that matters to the edit: blur, bad framing, a frame where the speaker looks away or is cut off, something on screen to cover with B-roll. Use the frame's time. Leave it empty if the frames look fine. Only describe what the frames show.
 - notes: one or two sentences for the creator about the edit.
-Explain each choice in "why" with reference to the transcript text.`;
+Explain each choice in "why" by pointing at the transcript text, the measured numbers or a frame time.`;
 
-export async function directEdit({ project, source, words, brief, dna, refNotes }) {
+// Per-sentence facts from the measurements: speed, loudness, the pause before it.
+function sentenceFacts(list, measures) {
+  const lv = measures?.levels;
+  const step = measures?.levelStepSec || 0.05;
+  return list.map((x, i) => {
+    const dur = Math.max(0.01, x.end - x.start);
+    const facts = [`${(x.words.length / dur).toFixed(1)} words/s`];
+    if (lv?.length) {
+      const a = Math.floor(x.start / step);
+      const b = Math.max(a + 1, Math.ceil(x.end / step));
+      let p = 0;
+      for (let k = a; k < b && k < lv.length; k++) p += 10 ** (lv[k] / 10);
+      facts.push(`${(10 * Math.log10(p / (b - a) || 1e-12)).toFixed(0)} dB`);
+    }
+    if (i > 0) facts.push(`pause before ${(x.start - list[i - 1].end).toFixed(1)}s`);
+    return facts.join(', ');
+  });
+}
+
+const normTok = (w) => String(w).toLowerCase().replace(/[^a-z0-9à-ɏ']/g, '');
+
+// Finds Claude's quoted words inside a sentence's words. Returns { start, end } or null.
+export function locateWords(sentenceWords, quoted) {
+  const want = String(quoted).split(/\s+/).map(normTok).filter(Boolean);
+  if (!want.length || want.length >= sentenceWords.length) return null; // never the whole sentence
+  const have = sentenceWords.map((w) => normTok(w.w));
+  for (let i = 0; i + want.length <= have.length; i++) {
+    if (want.every((t, k) => have[i + k] === t)) return { start: sentenceWords[i].s, end: sentenceWords[i + want.length - 1].e };
+  }
+  return null;
+}
+
+/**
+ * Claude directs the edit. frames: [{ sec, blob }] sampled from the recording (optional);
+ * measures: the recording's analysis (levels, silences), optional; hints: likely retakes.
+ */
+export async function directEdit({ project, source, words, brief, dna, refNotes, frames = [], measures = null, hints = [] }) {
   const list = sentences(words);
   if (list.length < 2) throw new Error('The transcript is too short for Claude to direct. Transcribe the recording first.');
-  const numbered = list.map((s, i) => `${i}. [${formatSeconds(s.start)}–${formatSeconds(s.end)}] ${s.text}`).join('\n');
+  const facts = sentenceFacts(list, measures);
+  const numbered = list.map((x, i) => `${i}. [${formatSeconds(x.start)}–${formatSeconds(x.end)}; ${facts[i]}] ${x.text}`).join('\n');
   const content = [{ type: 'text', text: [
-    `Project: ${project.title}. Target length: ${dna.targetLengthSec} s. Pacing: ${dna.pacing}.`,
+    `Project: ${project.title}. Recording: “${source.title}”, ${formatSeconds(source.durationSec)} long. Target length: ${dna.targetLengthSec} s. Pacing: ${dna.pacing}.`,
     brief ? `Brief:\n${brief}` : 'No brief.',
     refNotes ? `Reference notes:\n${refNotes}` : '',
-    `Transcript of “${source.title}”:\n${numbered}`,
+    hints.length ? `Likely retakes found by comparing sentences (check them):\n${hints.map((x) => `- [${formatSeconds(x.start)}] “${x.text}”: ${x.why}`).join('\n')}` : '',
+    `Transcript, numbered sentences:\n${numbered}`,
   ].filter(Boolean).join('\n\n') }];
-  const res = await askClaude({ system: DIRECT_SYSTEM, content, schema: DIRECT_SCHEMA });
+  for (const f of frames) {
+    content.push({ type: 'text', text: `Frame at ${formatSeconds(f.sec)} (${f.sec.toFixed(1)} s):` });
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobToBase64(f.blob) } });
+  }
+  content.push({ type: 'text', text: 'Direct the edit.' });
+  const res = await askClaude({ system: DIRECT_SYSTEM, content, schema: DIRECT_SCHEMA, effort: 'high' });
   const d = res.data;
   const ok = (i) => Number.isInteger(i) && i >= 0 && i < list.length;
-  const hook = ok(d.hook?.sentence) ? { start: list[d.hook.sentence].start, end: list[d.hook.sentence].end, text: list[d.hook.sentence].text, why: d.hook.why } : null;
-  const cuts = (d.cut || []).filter((c) => ok(c.sentence) && c.sentence !== d.hook?.sentence).map((c) => ({ start: list[c.sentence].start, end: list[c.sentence].end, text: list[c.sentence].text, why: c.why }));
-  const out = { hook, cuts, titleCard: String(d.titleCard || '').trim().slice(0, 60), notes: d.notes || '', model: res.model };
+  const hookIdx = ok(d.hook?.sentence) ? d.hook.sentence : -1;
+  const hook = hookIdx >= 0 ? { start: list[hookIdx].start, end: list[hookIdx].end, text: list[hookIdx].text, why: d.hook.why } : null;
+  const cutIdx = new Set();
+  const cuts = (d.cut || []).filter((c) => ok(c.sentence) && c.sentence !== hookIdx && !cutIdx.has(c.sentence) && cutIdx.add(c.sentence))
+    .map((c) => ({ start: list[c.sentence].start, end: list[c.sentence].end, text: list[c.sentence].text, why: c.why, reason: c.reason }));
+  const trims = (d.trim || []).filter((t) => ok(t.sentence) && !cutIdx.has(t.sentence)).map((t) => {
+    const at = locateWords(list[t.sentence].words, t.words);
+    return at ? { ...at, text: String(t.words).trim(), sentence: list[t.sentence].text, why: t.why } : null;
+  }).filter(Boolean);
+  const emphasis = (d.emphasis || []).filter((e) => ok(e.sentence) && !cutIdx.has(e.sentence))
+    .map((e) => ({ start: list[e.sentence].start, end: list[e.sentence].end, text: list[e.sentence].text, why: e.why }));
+  const visualNotes = (d.visualNotes || []).filter((n) => Number.isFinite(n.atSec) && n.note).map((n) => ({ sec: Math.max(0, Math.min(source.durationSec || n.atSec, n.atSec)), note: n.note }));
+  const out = { hook, cuts, trims, emphasis, visualNotes, titleCard: String(d.titleCard || '').trim().slice(0, 60), notes: d.notes || '', model: res.model, framesSeen: frames.length };
   await put('ai', { id: `dir_${project.id}_${Date.now()}`, kind: 'direction', projectId: project.id, assetId: source.id, data: out, model: res.model, createdAt: now() });
   return out;
+}
+
+// Times to show Claude: the middle of sentences spread over the recording, at most `max`.
+export function directorFrameTimes(words, durationSec, max = 16) {
+  const list = sentences(words);
+  if (!list.length) return Array.from({ length: Math.min(max, 8) }, (_, i) => (durationSec * (i + 0.5)) / Math.min(max, 8));
+  const pick = list.length <= max ? list : Array.from({ length: max }, (_, i) => list[Math.floor((i * list.length) / max)]);
+  return pick.map((x) => Number(((x.start + x.end) / 2).toFixed(2)));
 }

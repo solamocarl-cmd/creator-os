@@ -4,7 +4,7 @@
 
 import { secondsToFrames, framesToSeconds, formatSeconds } from './time.js';
 import { sourceDuration, newTimeline, rippleMain, getTrack, sortTrack } from './timeline.js';
-import { cleanWords, pausesFromWords, sentenceAt, nearestGap, applyAutoCaptions } from './words.js';
+import { cleanWords, pausesFromWords, sentenceAt, nearestGap, applyAutoCaptions, findRetakes } from './words.js';
 
 export const DEFAULT_DNA = {
   targetLengthSec: 45,
@@ -13,6 +13,7 @@ export const DEFAULT_DNA = {
   hookSeconds: 3,
   trimSilence: true,
   minSilenceSec: 0.6,
+  removeRetakes: true,
   punchIns: true,
   punchInZoom: 1.12,
   brollEverySec: 8,
@@ -103,6 +104,52 @@ function subtract(regions, cut) {
   return out;
 }
 
+// The quietest moment near sec, from the measured audio level (dB every `step` seconds).
+// Quiet wins, but each second of distance costs 20 dB, so a cut doesn't wander far.
+export function quietestPoint(levels, step, sec, lo, hi, reach = 1) {
+  if (!levels?.length || !step) return sec;
+  const from = Math.max(lo, sec - reach);
+  const to = Math.min(hi, sec + reach);
+  if (to <= from) return sec;
+  let best = sec;
+  let bestCost = Infinity;
+  for (let k = Math.ceil(from / step); k * step <= to; k++) {
+    // Average three windows (150 ms) so a single quiet sample inside a word doesn't win.
+    const at = (j) => levels[Math.max(0, Math.min(levels.length - 1, j))];
+    const db = (at(k - 1) + at(k) + at(k + 1)) / 3;
+    const cost = db + Math.abs(k * step - sec) * 20;
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = k * step;
+    }
+  }
+  return best;
+}
+
+// A cut between two words: the gap nearest sec, then the quietest moment inside that gap
+// (Whisper's word edges can be off by a couple of hundred milliseconds).
+function cutBetweenWords(words, sec, lo, hi, m) {
+  const at = nearestGap(words, sec, lo, hi);
+  if (!m?.levels?.length) return at;
+  const w = cleanWords(words);
+  const k = w.findIndex((x) => x.s >= at - 1e-6);
+  if (k <= 0) return at;
+  const a = Math.max(lo, w[k - 1].e - 0.05);
+  const b = Math.min(hi, w[k].s + 0.05);
+  return b > a ? quietestPoint(m.levels, m.levelStepSec, at, a, b, b - a) : at;
+}
+
+// The nearest measured pause edge to sec in a direction, within `within` seconds.
+function pauseEdge(silences, sec, dir, within) {
+  let best = null;
+  for (const [a, b] of silences || []) {
+    const edge = dir < 0 ? b : a; // looking back: where a pause ends; forward: where one starts
+    const d = (edge - sec) * dir;
+    if (d >= -0.05 && d <= within && (best === null || Math.abs(edge - sec) < Math.abs(best - sec))) best = edge;
+  }
+  return best;
+}
+
 /**
  * input = {
  *   project: { rate, aspect },
@@ -143,6 +190,15 @@ export function generateSuggestions(input) {
   if (!regions.length) regions = [{ start: 0, end: D, after: null }];
   const aiCuts = (input.aiCuts || []).filter((c) => c.end > c.start);
   for (const c of aiCuts) regions = subtract(regions, { start: Math.max(0, c.start - 0.05), end: Math.min(D, c.end + 0.05) });
+  // Retakes and filler-only lines (from the transcript), unless Claude already cut them.
+  const retakes = dna.removeRetakes && words
+    ? findRetakes(words).filter((r) => !aiCuts.some((c) => c.start < r.end && c.end > r.start))
+    : [];
+  for (const c of retakes) regions = subtract(regions, { start: Math.max(0, c.start - 0.05), end: Math.min(D, c.end + 0.05) });
+  // Words Claude trimmed inside kept sentences (stumbles, false starts).
+  const aiTrims = (input.aiTrims || []).filter((t) => t.end > t.start);
+  for (const t of aiTrims) regions = subtract(regions, { start: Math.max(0, t.start - 0.02), end: Math.min(D, t.end + 0.02) });
+  const aiEmphasis = (input.aiEmphasis || []).filter((e) => e.end > e.start);
 
   // 2. Hook
   const hookSec = Math.min(dna.hookSeconds, D);
@@ -156,9 +212,16 @@ export function generateSuggestions(input) {
     if (line && line.start > 0.5 && line.end - line.start <= Math.max(hookSec * 2, 6)) {
       hook = { start: Math.max(0, line.start - 0.05), end: Math.min(D, line.end + 0.1), text: line.text };
     } else {
-      hook = { start: s, end: Math.min(D, s + hookSec) };
+      // No transcript: start where a pause ends and stop where one starts, so the hook
+      // doesn't begin or end mid-word. Failing that, at the quietest moment nearby.
+      const m = sourceMeasures;
+      const from = pauseEdge(m.silences, s, -1, 1.5) ?? quietestPoint(m.levels, m.levelStepSec, s, 0, D);
+      const want = from + hookSec;
+      const to = pauseEdge(m.silences, want, 1, 1.5) ?? quietestPoint(m.levels, m.levelStepSec, want, from + 1, D);
+      hook = { start: Math.max(0, from), end: Math.min(D, Math.max(from + 1, to)), snapped: true };
     }
   }
+
   if (hook) regions = subtract(regions, hook);
 
   // 3. Fit to target length
@@ -190,7 +253,10 @@ export function generateSuggestions(input) {
     const bounds = [seg.start];
     for (let i = 1; i < pieces; i++) {
       const raw = seg.start + (len * i) / pieces;
-      bounds.push(words ? nearestGap(words, raw, bounds[i - 1] + 0.5, seg.end - 0.5) : raw);
+      const lo = bounds[i - 1] + 0.5;
+      const hi = seg.end - 0.5;
+      // Between words when there's a transcript; otherwise at the quietest moment nearby.
+      bounds.push(words ? cutBetweenWords(words, raw, lo, hi, sourceMeasures) : quietestPoint(sourceMeasures?.levels, sourceMeasures?.levelStepSec, raw, lo, hi));
     }
     bounds.push(seg.end);
     for (let i = 0; i < pieces; i++) {
@@ -199,17 +265,21 @@ export function generateSuggestions(input) {
       const srcIn = secondsToFrames(a, aRate);
       const srcOut = Math.max(srcIn + 1, secondsToFrames(b, aRate));
       const duration = sourceDuration(srcIn, srcOut, aRate, pRate);
-      const punch = dna.punchIns && pieces > 1 && i % 2 === 1;
+      // Punch in where Claude marked a key line; otherwise on alternate shots to hide jump cuts.
+      const emph = dna.punchIns ? aiEmphasis.find((e) => a < e.end - 0.1 && b > e.start + 0.1) : null;
+      const punch = emph ? !seg.isHook : !aiEmphasis.length && dna.punchIns && pieces > 1 && i % 2 === 1;
       const why = [];
       if (seg.isHook && seg.ai) {
         why.push(`Claude picked this line as the hook: “${seg.text}” (${formatSeconds(a)}–${formatSeconds(b)}). ${seg.why || ''}`.trim());
       } else if (seg.isHook && seg.text) {
         why.push(`Opens on the loudest sentence: “${seg.text}” (${formatSeconds(a)}–${formatSeconds(b)}). Check that it makes sense out of context.`);
       } else if (seg.isHook) {
-        why.push(`Opens on the loudest ${hookSec}s of the recording (${formatSeconds(a)}–${formatSeconds(b)}), which often carries the strongest line. Check that it makes sense out of context.`);
+        why.push(`Opens on the loudest stretch of the recording (${formatSeconds(a)}–${formatSeconds(b)}), which often carries the strongest line${seg.snapped ? ', starting and ending on pauses' : ''}. Check that it makes sense out of context.`);
       } else {
-        if (pieces > 1) why.push(`Split into ${pieces} shots of about ${(len / pieces).toFixed(1)}s to follow ${shot.why}${words ? ', cutting between words' : ''}.`);
-        if (punch) why.push(`Punch-in of ${Math.round((dna.punchInZoom - 1) * 100)}% hides the jump cut.`);
+        if (pieces > 1) why.push(`Split into ${pieces} shots of about ${(len / pieces).toFixed(1)}s to follow ${shot.why}${words ? ', cutting between words' : sourceMeasures?.levels?.length ? ', cutting at the quietest moment nearby' : ''}.`);
+        if (punch && emph) why.push(`Punch-in of ${Math.round((dna.punchInZoom - 1) * 100)}% for emphasis. Claude: ${emph.why}`);
+        else if (punch) why.push(`Punch-in of ${Math.round((dna.punchInZoom - 1) * 100)}% hides the jump cut.`);
+        for (const t of aiTrims.filter((x) => Math.abs(x.end + 0.02 - a) < 0.05)) why.push(`Starts right after “${t.text}”, which Claude trimmed: ${t.why}`);
         if (i === pieces - 1 && seg.after) why.push(`Ends before a pause at ${formatSeconds(seg.after[0])}–${formatSeconds(seg.after[1])}.`);
         if (seg.trimmed && i === pieces - 1) why.push(`Trimmed so the edit fits your ${dna.targetLengthSec}s target length.`);
       }
@@ -346,13 +416,42 @@ export function generateSuggestions(input) {
       text: dna.ctaText,
     });
   }
+  if (retakes.length) {
+    const n = retakes.filter((r) => r.kind === 'retake').length;
+    const f = retakes.length - n;
+    push({
+      order: order++,
+      action: 'note',
+      track: null,
+      title: [n ? `Removed ${n} retake${n === 1 ? '' : 's'}` : '', f ? `${f} filler line${f === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and '),
+      instruction: retakes.map((c) => `“${c.text}” (${formatSeconds(c.start)}): ${c.why}`).join('\n'),
+      rationale: 'Found in the transcript: lines you restarted or said twice keep only the last take. To keep one, add a shot for it on the timeline, or turn off Remove retakes in Editing DNA.',
+      evidence: retakes.map((c) => ({ label: c.kind === 'retake' ? 'Retake' : 'Filler', sec: c.start })),
+      start: 0,
+      duration: 0,
+    });
+  }
+  const visual = (input.aiVisualNotes || []);
+  if (visual.length) {
+    push({
+      order: order++,
+      action: 'note',
+      track: null,
+      title: `Claude looked at the footage: ${visual.length} note${visual.length === 1 ? '' : 's'}`,
+      instruction: visual.map((n) => `${formatSeconds(n.sec)}: ${n.note}`).join('\n'),
+      rationale: 'From frames sampled across your recording. Check these moments before rendering.',
+      evidence: visual.map((n) => ({ label: 'Frame', sec: n.sec })),
+      start: 0,
+      duration: 0,
+    });
+  }
   if (aiCuts.length) {
     push({
       order: order++,
       action: 'note',
       track: null,
       title: `Claude cut ${aiCuts.length} sentence${aiCuts.length === 1 ? '' : 's'}`,
-      instruction: aiCuts.map((c) => `“${c.text}” (${formatSeconds(c.start)}): ${c.why}`).join('\n'),
+      instruction: aiCuts.map((c) => `“${c.text}” (${formatSeconds(c.start)}${c.reason ? `, ${c.reason}` : ''}): ${c.why}`).join('\n'),
       rationale: 'These lines are left out of the shots above. To keep one, add a shot for it on the timeline.',
       evidence: aiCuts.map((c) => ({ label: 'Cut', sec: c.start })),
       start: 0,
@@ -425,6 +524,9 @@ export function generateSuggestions(input) {
     silenceNote,
     hook: hook ? { start: hook.start, end: hook.end, text: hook.text || null, ai: !!hook.ai } : null,
     aiCuts: aiCuts.length,
+    retakes: retakes.length,
+    aiTrims: aiTrims.length,
+    aiEmphasis: aiEmphasis.length,
     transcribed: !!words,
   };
   return { suggestions: out, summary };

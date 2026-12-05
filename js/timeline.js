@@ -154,7 +154,9 @@ export function renderableSnapshot(timeline, project) {
 
 // Structural QA. Returns [{ severity: 'error'|'warning'|'info', code, message, trackId?, clipId?, frame? }].
 // assets: Map(assetId -> asset). An asset needs { durationSec, rate, blobId, role, title }.
-export function checkTimeline(timeline, project, assets) {
+// ctx (optional): { transcripts: Map(assetId → words), analyses: Map(assetId → analysis) }
+// adds edit checks: shots that start or end mid-word, very short shots, unhidden jump cuts.
+export function checkTimeline(timeline, project, assets, ctx = {}) {
   const issues = [];
   const r = project.rate;
   const add = (severity, code, message, extra = {}) => issues.push({ severity, code, message, ...extra });
@@ -248,6 +250,54 @@ export function checkTimeline(timeline, project, assets) {
       }
     }
   }
+  if (main?.clips.length) editChecks(main, timeline, r, assets, ctx, add, tc);
   const order = { error: 0, warning: 1, info: 2 };
   return issues.sort((a, b) => order[a.severity] - order[b.severity] || (a.frame ?? 0) - (b.frame ?? 0));
+}
+
+// ---- Edit checks ---------------------------------------------------------------------------
+// Things an editor would catch watching it back: a cut in the middle of a word, a shot too
+// short to read, the same framing on both sides of a jump cut, a cut while you're talking.
+function editChecks(main, timeline, r, assets, ctx, add, tc) {
+  const clips = [...main.clips].sort((a, b) => a.start - b.start);
+  const broll = getTrack(timeline, 'broll')?.clips || [];
+  const covered = (f) => broll.some((b) => b.assetId && f >= b.start && f < b.start + b.duration);
+  const shortest = Math.round(0.4 * (r.num / r.den));
+  const toSec = (frames, rate) => (frames * rate.den) / rate.num;
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
+    const a = c.assetId ? assets.get(c.assetId) : null;
+    const where = { trackId: 'main', clipId: c.id, frame: c.start };
+    const name = c.title || 'Untitled clip';
+    if (c.duration > 0 && c.duration < shortest) add('warning', 'short-shot', `“${name}” at ${tc(c.start)} is only ${c.duration} frames long. Shots under 0.4 s look like a glitch.`, where);
+    if (!a?.rate || !Number.isInteger(c.srcIn) || !Number.isInteger(c.srcOut)) continue;
+    const words = ctx.transcripts?.get(a.id);
+    const inSec = toSec(c.srcIn, a.rate);
+    const outSec = toSec(c.srcOut, a.rate);
+    if (words?.length) {
+      for (const [sec, edge, frame] of [[inSec, 'starts', c.start], [outSec, 'ends', c.start + c.duration]]) {
+        const w = words.find((x) => sec > x.s + 0.06 && sec < x.e - 0.06);
+        if (w) add('warning', 'mid-word', `“${name}” ${edge} in the middle of the word “${w.w}” (source ${w.s.toFixed(2)}–${w.e.toFixed(2)} s). Move the ${edge === 'starts' ? 'in' : 'out'} point to the gap ${edge === 'starts' ? 'before' : 'after'} it.`, { ...where, frame });
+      }
+    } else {
+      const an = ctx.analyses?.get(a.id);
+      const lv = an?.levels;
+      if (lv?.length) {
+        const step = an.levelStepSec || 0.05;
+        const sorted = [...lv].sort((x, y) => x - y);
+        const speech = sorted[Math.floor(sorted.length * 0.6)];
+        const loudAt = (sec) => {
+          const k = Math.round(sec / step);
+          return Math.min(lv[Math.max(0, k - 1)] ?? -100, lv[k] ?? -100, lv[Math.min(lv.length - 1, k + 1)] ?? -100) > speech - 3;
+        };
+        const prev = clips[i - 1];
+        const continues = prev && prev.assetId === c.assetId && prev.srcOut === c.srcIn;
+        if (i > 0 && !continues && loudAt(inSec)) add('info', 'cut-on-speech', `“${name}” starts at a loud moment (${inSec.toFixed(2)} s in the source), probably mid-word. Transcribe the recording for cuts between words.`, where);
+      }
+    }
+    const prev = clips[i - 1];
+    if (prev && prev.assetId === c.assetId && prev.srcOut !== c.srcIn && (prev.zoom || 1) === (c.zoom || 1) && !covered(c.start)) {
+      add('info', 'jump-cut', `Jump cut at ${tc(c.start)} with the same framing on both sides. A punch-in on one shot, or B-roll over the cut, hides it.`, where);
+    }
+  }
 }
