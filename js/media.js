@@ -5,6 +5,7 @@ import { put, putMany, uid, now, get, byIndex, del, delMany, revokeBlobUrl } fro
 import { snapRate, makeRate, fps } from './time.js';
 import { frameFeatures, detectCuts, refineCut } from './cuts.js';
 import { probeFile } from './probe.js';
+import { needsConversion, convertToH264 } from './convert.js';
 
 const AUDIO_EXT = /\.(m4a|mp3|wav|aac|ogg|oga|flac|opus)$/i;
 const AUDIO_RATE = makeRate(30); // audio-only files count positions in 1/30 s units
@@ -195,22 +196,54 @@ export async function importFile(file, { role = 'broll', title, tags = [], descr
     return asset;
   }
   onProgress(10, 'Reading the container');
-  const probe = await probeFile(file).catch(() => null);
+  let source = file;
+  let probe = await probeFile(file).catch(() => null);
+  // A video the browser can't show (HEVC from a phone, usually: sound but a black picture) is
+  // converted to H.264 here, on this device, so it previews, plays and renders like any other.
+  const need = await needsConversion(file).catch(() => ({ convert: false }));
+  let converted = false;
+  if (need.convert) {
+    try {
+      const out = await convertToH264(file, { durationSec: probe?.durationSec, name: `“${asset.title}”`, onProgress: (f, m) => onProgress(10 + f * 40, m) });
+      source = new File([out], `${file.name.replace(/\.[^.]+$/, '')}.mp4`, { type: 'video/mp4' });
+      asset.convertedFrom = { codec: need.codec, filename: file.name, size: file.size, at: now() };
+      Object.assign(asset, { filename: source.name, mime: 'video/mp4', size: source.size });
+      probe = (await probeFile(source).catch(() => null)) || probe;
+      converted = true;
+    } catch (e) {
+      console.warn('Conversion failed', e);
+      asset.convertError = e.message;
+    }
+  }
   if (probe) {
     asset.container = probe.container;
     asset.hasAudio = probe.hasAudio;
     asset.audioCodec = probe.audioCodec;
     if (probe.video) Object.assign(asset, { codec: probe.video.codec, rotation: probe.video.rotation });
   }
+  Object.assign(asset, await readVideoFacts(source, asset, probe, (p, m) => onProgress(converted ? 50 + p / 2 : p, m)));
+  await put('blobs', { id: blobId, blob: source });
+  if (asset.previewUnsupported) {
+    await put('assets', asset);
+    onProgress(100, asset.convertError ? 'Saved, but the picture will be black here' : 'Saved without preview');
+    return asset;
+  }
+  const frames = asset._frames;
+  delete asset._frames;
+  await putMany('frames', frames);
+  await put('assets', asset);
+  onProgress(100, converted ? 'Converted so the picture plays' : 'Done');
+  return asset;
+}
+
+// Size, duration, frame rate and three thumbnails of a video file. When no browser element can
+// show its picture, the facts come from the container and previewUnsupported is set.
+// Returns fields to merge into the asset (and _frames: thumbnails to save).
+async function readVideoFacts(blob, asset, probe, onProgress) {
   const pr = probe?.video?.rate;
-  let v;
-  try {
-    v = await openVideo(file, file.name);
-  } catch (e) {
-    // The browser can't play it (for example HEVC on some desktops). Keep the file anyway
-    // when the container is readable: the render worker can still use it.
-    if (!probe?.video) throw e;
-    Object.assign(asset, {
+  const fromContainer = () => {
+    if (!probe?.video) return null;
+    return {
       durationSec: probe.durationSec,
       width: probe.video.width,
       height: probe.video.height,
@@ -220,50 +253,104 @@ export async function importFile(file, { role = 'broll', title, tags = [], descr
       rateSource: pr ? 'container' : 'unknown',
       variableRate: !!pr?.variable,
       previewUnsupported: true,
-    });
-    await put('blobs', { id: blobId, blob: file });
-    await put('assets', asset);
-    onProgress(100, 'Saved without preview');
-    return asset;
+      thumbFrameId: null,
+    };
+  };
+  let v;
+  try {
+    v = await openVideo(blob, asset.filename || asset.title);
+  } catch (e) {
+    // The browser can't open it. Keep the file anyway when the container is readable: the
+    // render worker can still use it.
+    const facts = fromContainer();
+    if (!facts) throw e;
+    return facts;
   }
   try {
-    asset.durationSec = v.duration;
-    asset.width = v.videoWidth;
-    asset.height = v.videoHeight;
+    // Sound but no picture: the element opens the file but never decodes a frame.
+    if (!v.videoWidth || !v.videoHeight) {
+      const facts = fromContainer();
+      if (facts) return facts;
+      throw new Error(`This browser can't show the picture of ${asset.filename || asset.title}. Try an MP4 (H.264/AAC) file.`);
+    }
+    const out = { durationSec: v.duration, width: v.videoWidth, height: v.videoHeight, previewUnsupported: false };
     if (pr) {
-      Object.assign(asset, { rate: pr.rate, rateEstimated: !pr.exact, rateUnknown: false, rateSource: 'container', variableRate: pr.variable });
+      Object.assign(out, { rate: pr.rate, rateEstimated: !pr.exact, rateUnknown: false, rateSource: 'container', variableRate: pr.variable });
     } else {
       onProgress(25, 'Estimating frame rate');
       const est = await estimateRate(v).catch(() => null);
-      asset.rate = est?.rate || makeRate(30);
-      asset.rateEstimated = true;
-      asset.rateUnknown = !est;
-      asset.rateSource = est ? 'playback' : 'unknown';
-      asset.variableRate = !!est?.variable;
+      Object.assign(out, { rate: est?.rate || makeRate(30), rateEstimated: true, rateUnknown: !est, rateSource: est ? 'playback' : 'unknown', variableRate: !!est?.variable });
     }
     onProgress(55, 'Saving thumbnails');
     const frames = [];
     for (const [i, frac] of [0.1, 0.5, 0.9].entries()) {
-      const sec = asset.durationSec * frac;
+      const sec = out.durationSec * frac;
       await seek(v, sec);
       const g = await grabFrame(v, 320);
-      frames.push({ id: uid('frame'), assetId: id, sec, kind: 'thumb', blob: g.blob, width: g.width, height: g.height, order: i });
+      frames.push({ id: uid('frame'), assetId: asset.id, sec, kind: 'thumb', blob: g.blob, width: g.width, height: g.height, order: i });
     }
-    asset.thumbFrameId = frames[1].id;
-    await put('blobs', { id: blobId, blob: file });
-    await putMany('frames', frames);
-    await put('assets', asset);
-    onProgress(100, 'Done');
-    return asset;
+    out.thumbFrameId = frames[1].id;
+    out._frames = frames;
+    return out;
   } finally {
     closeVideo(v);
   }
 }
 
+// Converts a stored video whose picture this browser can't show (see importFile) and puts the
+// converted file in its place. The asset keeps its id, so projects, transcripts and blueprints
+// that use it keep working; frames line up because the conversion keeps every frame's time.
+// Measurements and the visual-search index were made from black frames, so they're redone.
+export async function convertAsset(asset, onProgress = () => {}) {
+  const rec = asset.blobId ? await get('blobs', asset.blobId) : null;
+  if (!rec?.blob) throw new Error(`The file for “${asset.title}” isn't stored in this browser. Re-import it.`);
+  const name = asset.filename || `${asset.title}.mp4`;
+  const out = await convertToH264(new File([rec.blob], name, { type: rec.blob.type || asset.mime || 'video/mp4' }), {
+    durationSec: asset.durationSec, name: `“${asset.title}”`, onProgress: (f, m) => onProgress(f * 80, m),
+  });
+  const file = new File([out], `${name.replace(/\.[^.]+$/, '')}.mp4`, { type: 'video/mp4' });
+  const probe = await probeFile(file).catch(() => null);
+  const facts = await readVideoFacts(file, asset, probe, (p, m) => onProgress(80 + p * 0.1, m));
+  if (facts.previewUnsupported) throw new Error(`Converted “${asset.title}”, but this browser still can't show its picture.`);
+  const frames = facts._frames;
+  delete facts._frames;
+  const blobId = uid('blob');
+  await put('blobs', { id: blobId, blob: file });
+  const old = await byIndex('frames', 'assetId', asset.id);
+  await delMany('frames', old.filter((f) => f.kind === 'thumb').map((f) => f.id));
+  await putMany('frames', frames);
+  const { mediaId, convertError, ...rest } = asset; // a new file: sync uploads it under a new id
+  const next = {
+    ...rest,
+    ...facts,
+    blobId,
+    filename: file.name,
+    mime: 'video/mp4',
+    size: file.size,
+    codec: probe?.video?.codec || 'avc',
+    rotation: probe?.video?.rotation ?? asset.rotation,
+    convertedFrom: asset.convertedFrom || { codec: asset.codec || null, filename: asset.filename, size: asset.size, at: now() },
+    updatedAt: now(),
+  };
+  await put('assets', next);
+  revokeBlobUrl(asset.blobId);
+  await del('blobs', asset.blobId);
+  // Frames grabbed for visual search were black: drop them so the clip can be indexed again.
+  const emb = await byIndex('embeddings', 'assetId', asset.id);
+  await delMany('embeddings', emb.map((e) => e.id));
+  await delMany('frames', old.filter((f) => f.kind !== 'thumb' && f.kind !== 'evidence').map((f) => f.id));
+  if (await get('analyses', asset.id)) {
+    onProgress(90, 'Measuring it again, now that the picture can be read');
+    await analyzeAsset(next, (p, m) => onProgress(90 + p / 10, m)).catch((e) => console.warn('Re-measure failed', e));
+  }
+  onProgress(100, 'Converted');
+  return next;
+}
+
 // Thumbnails are device-local (they aren't synced), so a file downloaded by sync gets
 // new ones here. Returns the updated asset, or the same asset if the file can't be read.
 export async function rebuildThumbnails(asset) {
-  if (!asset.blobId || asset.kind === 'audio' || asset.previewUnsupported) return asset;
+  if (!asset.blobId || asset.kind === 'audio' || asset.previewUnsupported || !asset.width) return asset;
   const rec = await get('blobs', asset.blobId);
   if (!rec?.blob) return asset;
   let v;

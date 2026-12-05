@@ -45,6 +45,8 @@ async function openSources(timeline, assets) {
       if (!element?.videoWidth) {
         if (element) closeVideo(element);
         input.dispose();
+        // Remember it, so the Footage Library and this queue offer to convert it.
+        if (!a.previewUnsupported) await put('assets', { ...a, previewUnsupported: true, codec, updatedAt: now() }).catch(() => {});
         for (const src of map.values()) closeSource(src);
         throw new Error(cantPlayMessage(a.title, codec));
       }
@@ -70,7 +72,7 @@ function closeSource(src) {
 const CODEC_NAMES = { hevc: 'HEVC/H.265, the iPhone “High Efficiency” format', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', avc: 'H.264' };
 export function cantPlayMessage(title, codec) {
   const name = CODEC_NAMES[codec] || codec || 'an unknown format';
-  return `This browser can't play the video in “${title}” (${name}). Convert it to H.264 MP4, or render it with the render worker on a computer.${codec === 'hevc' ? ' Safari on a Mac or iPhone can usually play it. To record H.264 on an iPhone: Settings → Camera → Formats → Most Compatible.' : ''}`;
+  return `This browser can't play the video in “${title}” (${name}). Press “Convert so it plays” in the Footage Library or the Render Queue to make an H.264 copy on this device, or render it with the render worker on a computer.${codec === 'hevc' ? ' Safari on a Mac or iPhone can usually play it. To record H.264 on an iPhone: Settings → Camera → Formats → Most Compatible.' : ''}`;
 }
 
 // Frames from a <video> element, cover-fitted to w×h like CanvasSink. One seek per new time.

@@ -1,6 +1,6 @@
 {
   "name": "creator-os-2",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "private": true,
   "description": "Local-first video production studio: on-device transcription and search, Claude as director, in-browser MP4 rendering, optional Supabase sync",
   "type": "module",
@@ -16,7 +16,8 @@
     "render": "node worker/render.mjs",
     "e2e:friendly": "node tests/e2e/friendly.cjs",
     "e2e:hevc": "node tests/e2e/hevc.cjs",
-    "e2e:analysis": "node tests/e2e/analysis.cjs"
+    "e2e:analysis": "node tests/e2e/analysis.cjs",
+    "e2e:convert": "node tests/e2e/convert.cjs"
   },
   "engines": {
     "node": ">=18"
@@ -28,6 +29,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
+    "@ffmpeg/core": "^0.12.10",
+    "@ffmpeg/ffmpeg": "^0.12.15",
     "@huggingface/transformers": "^4.3.2",
     "@supabase/supabase-js": "^2.120.0",
     "mediabunny": "^1.66.5"

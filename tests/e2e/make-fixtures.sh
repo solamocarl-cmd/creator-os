@@ -37,4 +37,12 @@ ffmpeg $q -f lavfi -i "mandelbrot=s=360x640:r=30,trim=duration=2" -f lavfi -i "t
 # A short HEVC (H.265) clip, like an iPhone "High Efficiency" video.
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=360x640:rate=30 -f lavfi -i sine=frequency=440 \
   -t 2 -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p -c:a aac -shortest hevc.mp4
+# An iPhone-style recording: HEVC in a .mov, stored sideways (960x540) with a 90° rotation
+# flag so it shows upright (540x960), AAC sound, and a hard cut from a colour test pattern to
+# bars at exactly 3.0 s. Most desktop browsers play its sound with a black picture.
+ffmpeg $q -f lavfi -i "testsrc2=s=960x540:r=30:d=3" -f lavfi -i "smptebars=s=960x540:r=30:d=3" -f lavfi -i "sine=f=330:d=6" \
+  -filter_complex "[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]" -map "[v]" -map 2:a \
+  -c:v libx265 -x265-params log-level=error -tag:v hvc1 -c:a aac -shortest phone-tmp.mov
+ffmpeg $q -display_rotation 90 -i phone-tmp.mov -c copy -tag:v hvc1 phone-hevc.mov
+rm -f phone-tmp.mov
 echo "Fixtures written to $(pwd)"

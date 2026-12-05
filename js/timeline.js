@@ -216,7 +216,7 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
           flaggedFps.add(a.id);
           if (a.variableRate) add('info', 'variable-rate', `“${a.title}” has a variable frame rate (common on phones). Both renderers conform it to the project rate.`, { ...where });
           else if (a.rateEstimated) add('info', 'estimated-rate', `The frame rate of “${a.title}” was estimated from playback because its container doesn't say. The render worker measures it again.`, { ...where });
-          if (a.previewUnsupported) add('warning', 'no-browser-decode', `This browser can't play “${a.title}” (${a.codec || 'unknown codec'}), so it can't preview or render it here. Use the render worker, or convert the file to H.264.`, { ...where });
+          if (a.previewUnsupported) add('warning', 'no-browser-decode', `This browser shows a black picture for “${a.title}” (${a.codec || 'unknown codec'}), so it can't preview or render it here. Press “Convert so it plays” in the Footage Library to make an H.264 copy on this device.`, { ...where });
         }
       } else if (!String(c.text || '').trim()) {
         add('warning', 'empty-caption', `Caption “${name}” at ${tc(c.start)} has no text.`, where);

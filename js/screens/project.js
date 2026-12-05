@@ -16,6 +16,7 @@ import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { TimelinePlayer } from '../preview.js';
 import { ASPECTS, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
+import { blackPictureNotice } from './convert-ui.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -470,6 +471,10 @@ async function timelineTab(body, project, { show }) {
       h('div', { class: 'tl-scroll' }, tracksEl)),
     h('section', { class: 'panel' }, versionsEl),
   );
+
+  const usedIds = new Set(tl.tracks.flatMap((t) => t.clips.map((c) => c.assetId)).filter(Boolean));
+  const blackNote = blackPictureNotice([...usedIds].map((id) => amap.get(id)), () => show('timeline'), { where: ' in this preview' });
+  if (blackNote) body.prepend(blackNote);
 
   let refreshSplit = () => {};
   const player = new TimelinePlayer({ canvas, project, timeline: tl, assets: amap, onTime: (f) => {

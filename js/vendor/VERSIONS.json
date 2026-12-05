@@ -3,5 +3,7 @@
   "@huggingface/transformers": "4.3.2",
   "@anthropic-ai/sdk": "1.17.0",
   "@supabase/supabase-js": "2.120.0",
-  "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0"
+  "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
+  "@ffmpeg/ffmpeg": "0.12.15",
+  "@ffmpeg/core": "0.12.10"
 }

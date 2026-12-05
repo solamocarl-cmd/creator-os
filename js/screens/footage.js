@@ -9,20 +9,25 @@ import { frameUrl, blobUrl, get, now, storageEstimate, requestPersistence } from
 import { formatSeconds, rateLabel } from '../time.js';
 import { state } from '../state.js';
 import { PLATFORMS } from '../links.js';
+import { blackPicture, blackPictureNotice, convertVideos } from './convert-ui.js';
+import { codecName } from '../convert.js';
 
 export const ROLES = [['source', 'Original recording'], ['broll', 'B-roll'], ['reference', 'Reference'], ['music', 'Music']];
 const roleLabel = (r) => (ROLES.find(([v]) => v === r) || [r, r])[1];
 
-export async function importFiles(files, role, onEach) {
+export async function importFiles(files, role, onEach, onProgress) {
   const out = [];
   for (const file of files) {
     try {
-      const asset = await runJob({ station: role === 'reference' ? 'reference' : 'scout', type: 'import', label: `Import ${file.name}` }, (update) => importFile(file, { role }, update).then((a) => {
+      const asset = await runJob({ station: role === 'reference' ? 'reference' : 'scout', type: 'import', label: `Import ${file.name}` }, (update) => importFile(file, { role }, (p, m) => {
+        update(p, m);
+        onProgress?.(file, p, m);
+      }).then((a) => {
         update(100, `Imported ${a.title}`);
         return a;
       }));
       out.push(asset);
-      onEach?.(asset, null);
+      onEach?.(asset, null, file);
     } catch (e) {
       onEach?.(null, e, file);
     }
@@ -37,10 +42,13 @@ export function assetMetaLine(a) {
   const bits = [formatSeconds(a.durationSec)];
   if (a.width) bits.push(`${a.width}×${a.height}`);
   if (a.kind === 'video') bits.push(`${rateLabel(a.rate)}${a.rateEstimated ? ' est.' : ''}${a.variableRate ? ', variable' : ''}`);
-  if (a.previewUnsupported) bits.push(`${a.codec || 'codec'} can't play in this browser`);
+  if (blackPicture(a)) bits.push(`${codecName(a.codec)}: black picture in this browser`);
+  else if (a.convertedFrom) bits.push(`converted from ${codecName(a.convertedFrom.codec)}`);
   bits.push(fmtBytes(a.size));
   return bits.join(' · ');
 }
+
+let onPreviewConverted = null;
 
 export async function previewDialog(a) {
   const url = await blobUrl(a.blobId);
@@ -49,8 +57,33 @@ export async function previewDialog(a) {
     return;
   }
   const media = a.kind === 'audio' ? h('audio', { controls: true, src: url, class: 'preview-media' }) : h('video', { controls: true, src: url, playsinline: true, class: 'preview-media' });
-  await dialog({ title: a.title, body: h('div', null, media, h('p', { class: 'muted small' }, assetMetaLine(a))), buttons: [{ label: 'Close', value: null }], wide: true });
+  const body = h('div', null, media, h('p', { class: 'muted small' }, assetMetaLine(a)));
+  let converted = false;
+  const offer = (asset) => {
+    if (body.querySelector('.black-picture')) return;
+    const note = blackPictureNotice([asset], () => {
+      converted = true;
+      body.closest('dialog')?.querySelector('.dlg-foot .btn')?.click();
+    }, { where: ' here' });
+    if (note) body.prepend(note);
+  };
+  if (a.kind === 'video') {
+    if (blackPicture(a)) offer(a);
+    // Saved before the app could tell, or a browser that differs: check what the element shows.
+    media.addEventListener('loadedmetadata', async () => {
+      if (media.videoWidth) return;
+      const flagged = { ...a, previewUnsupported: true, updatedAt: now() };
+      await put('assets', flagged);
+      offer(flagged);
+    }, { once: true });
+  }
+  await dialog({ title: a.title, body, buttons: [{ label: 'Close', value: null }], wide: true });
   media.pause?.();
+  if (converted) {
+    onPreviewConverted?.();
+    const next = await get('assets', a.id);
+    if (next && !blackPicture(next)) previewDialog(next);
+  }
 }
 
 export async function renderFootage(view) {
@@ -62,6 +95,8 @@ export async function renderFootage(view) {
   const search = h('input', { type: 'search', placeholder: 'Search titles, tags, what is said, or what is shown', id: 'footage-search', 'aria-label': 'Search footage' });
   const roleFilter = select([['', 'All roles'], ...ROLES], '', { id: 'footage-role-filter', 'aria-label': 'Filter by role' });
   const grid = h('div', { class: 'card-grid' });
+  const notice = h('div');
+  onPreviewConverted = () => paint();
   const storage = h('div', { class: 'storage-line muted small' });
 
   const drop = h('label', { class: 'dropzone', for: 'footage-file' },
@@ -95,7 +130,7 @@ export async function renderFootage(view) {
       return [f.name, { li, bar }];
     }));
     const added = await importFiles(files, role.value, (asset, err, file) => {
-      const row = rows.get(asset ? asset.filename : file.name);
+      const row = rows.get(file.name);
       if (!row) return;
       if (err) {
         row.li.classList.add('failed');
@@ -104,6 +139,12 @@ export async function renderFootage(view) {
         row.bar.set(100);
         setTimeout(() => row.li.remove(), 1500);
       }
+    }, (file, p, m) => {
+      const row = rows.get(file.name);
+      if (!row) return;
+      row.bar.set(p);
+      row.msg ||= row.li.appendChild(h('span', { class: 'muted small import-msg' }));
+      row.msg.textContent = m || '';
     });
     await paint();
     paintStorage();
@@ -127,6 +168,7 @@ export async function renderFootage(view) {
       h('div', { class: 'import-opts' }, field('Import as', role, 'Music files import as Music automatically.')),
       progressList),
     h('div', { class: 'toolbar' }, search, roleFilter),
+    notice,
     grid,
   );
 
@@ -177,6 +219,9 @@ export async function renderFootage(view) {
     for (const x of list) x.shown ||= shown.get(x.asset.id) || null;
     list.sort((a, b) => (b.shown?.score || 0) - (a.shown?.score || 0));
     grid.replaceChildren();
+    notice.replaceChildren();
+    const note = blackPictureNotice(all, () => paint(), { where: ' in this browser' });
+    if (note) notice.append(note);
     if (!list.length) {
       grid.append(q || r ? emptyState('No matches', 'Try a different search or role. To search what clips show, use “Index for search” on your B-roll.') : emptyState('Your library is empty', 'Import your recordings, B-roll, references and music. Files stay on this device.'));
       return;
@@ -224,7 +269,14 @@ export async function renderFootage(view) {
         indexed ? h('p', { class: 'muted small' }, `Indexed for visual search (${indexed} frames)`) : null,
         hit.shown ? h('p', { class: 'ok-text small' }, `Shows “${search.value.trim()}” · match ${(hit.shown.score * 100).toFixed(0)} at ${formatSeconds(hit.shown.sec)}`) : null,
         hit.said?.length ? h('p', { class: 'small said' }, '“', hit.said[0].text, '” at ', formatSeconds(hit.said[0].start)) : null,
+        blackPicture(a) ? h('p', { class: 'error-text small' }, 'Sound only here: this browser shows a black picture for this video until it is converted.') : null,
         h('div', { class: 'card-actions' },
+          blackPicture(a) ? h('button', { class: 'btn btn-small btn-primary', onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            e.currentTarget.textContent = 'Converting…';
+            await convertVideos([a]);
+            paint();
+          } }, 'Convert so it plays') : null,
           h('button', { class: 'btn btn-small', onclick: () => previewDialog(a), disabled: !a.blobId }, 'Preview'),
           h('button', { class: 'btn btn-small', onclick: () => editDialog(a) }, 'Edit'),
           h('button', { class: 'btn btn-small', disabled: !a.blobId, onclick: async () => {

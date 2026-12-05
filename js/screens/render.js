@@ -9,6 +9,7 @@ import { makeZip, ZIP_LIMIT } from '../zip.js';
 import { runJob } from '../jobs.js';
 import { renderInBrowser, browserRenderSupport, saveBrowserRender } from '../render-browser.js';
 import { state } from '../state.js';
+import { blackPicture, blackPictureNotice } from './convert-ui.js';
 
 const WORKER_README = (pkgName) => `Creator OS render package
 =========================
@@ -177,6 +178,7 @@ export async function renderRenderQueue(view, { rerender }) {
         h('div', { class: 'chips' },
           errors.length ? chip(`${errors.length} to fix`, 'error') : dur ? chip('Ready to export', 'done') : chip('Empty timeline', 'idle'),
           latest ? chip(latest.verified ? `Rendered v${latest.timelineVersion}` : 'Render not verified', latest.verified ? 'done' : 'error') : null)),
+      blackPictureNotice([...used].map((id) => amap.get(id)), () => rerender(), { where: ' in this project' }),
       errors.length ? h('p', { class: 'error-text small' }, errors[0].message, errors.length > 1 ? ` (+${errors.length - 1} more)` : '', ' ', h('button', { class: 'link', onclick: () => state.openProject(p.id, 'qa') }, 'Open QA')) : null,
       !errors.length && issues.length ? h('p', { class: 'muted small' }, `${issues.length} warning${issues.length === 1 ? '' : 's'} or note${issues.length === 1 ? '' : 's'} in QA.`) : null,
       h('div', { class: 'actions' },
@@ -193,6 +195,12 @@ export async function renderRenderQueue(view, { rerender }) {
   }
 
   async function renderHere(p, tl, amap) {
+    const used = new Set(tl.tracks.flatMap((t) => t.clips.map((c) => c.assetId)).filter(Boolean));
+    const black = [...used].map((id) => amap.get(id)).filter(blackPicture);
+    if (black.length) {
+      await dialog({ title: 'Convert first', body: blackPictureNotice(black, () => rerender(), { where: ' in this browser, so the render would be black too' }), buttons: [{ label: 'Close', value: null }], wide: true });
+      return;
+    }
     const support = await browserRenderSupport();
     if (!support.ok) {
       toast(support.reason, 'error', 7000);
