@@ -280,3 +280,22 @@ export function directorFrameTimes(words, durationSec, max = 16) {
   const pick = list.length <= max ? list : Array.from({ length: max }, (_, i) => list[Math.floor((i * list.length) / max)]);
   return pick.map((x) => Number(((x.start + x.end) / 2).toFixed(2)));
 }
+
+const CAPTION_SCHEMA = obj({ title: str, caption: str, hashtags: arr(str) });
+
+// A social post caption for a finished video, written from what is said in it.
+export async function writePostCaption({ title, text, usualTags = [], formatLabel = '' }) {
+  const res = await askClaude({
+    system: 'You write captions for short vertical videos (TikTok, Instagram Reels, YouTube Shorts) for a busy creator. Write in the creator\'s own voice, from what they actually say. The first line must make someone stop scrolling and must be true to the video. Then one or two short lines. No emojis unless the creator uses them. No made-up claims. 3 to 6 hashtags, specific to the topic, without the # sign; include the creator\'s usual hashtags if given. Title: up to 8 words, for the creator\'s own list.',
+    content: [{ type: 'text', text: [
+      `Working title: ${title || 'none'}`,
+      formatLabel ? `Format: ${formatLabel}` : '',
+      usualTags.length ? `Usual hashtags: ${usualTags.join(', ')}` : '',
+      `What is said in the video:\n${String(text).slice(0, 6000)}`,
+    ].filter(Boolean).join('\n\n') }],
+    schema: CAPTION_SCHEMA,
+    effort: 'low',
+  });
+  const hashtags = (res.data.hashtags || []).map((t) => String(t).replace(/^#+/, '').replace(/\s+/g, '')).filter(Boolean).slice(0, 8);
+  return { title: String(res.data.title || title).slice(0, 80), caption: String(res.data.caption || '').trim(), hashtags, model: res.model };
+}

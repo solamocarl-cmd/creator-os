@@ -270,10 +270,13 @@ async function planBroll(transcript, broll, dna) {
   }
 }
 
-export async function createBlueprint(project, { source, reference = null, direction, brief = '', ai = null }) {
+// range: { start, end } seconds to edit only part of the recording. dnaOverrides: settings for
+// this blueprint only (a Quick Post format), on top of the active Editing DNA.
+export async function createBlueprint(project, { source, reference = null, direction, brief = '', ai = null, range = null, dnaOverrides = null }) {
   if (!source) throw new Error('Pick the original recording to edit first.');
   if (!source.durationSec) throw new Error(`“${source.title}” has no duration. Re-import it.`);
-  const dna = await activeDna();
+  const active = await activeDna();
+  const dna = dnaOverrides ? { ...active, prefs: { ...active.prefs, ...dnaOverrides } } : active;
   const srcAnalysis = await get('analyses', source.id);
   const refAnalysis = reference ? await get('analyses', reference.id) : null;
   const assets = await listAssets();
@@ -299,6 +302,7 @@ export async function createBlueprint(project, { source, reference = null, direc
     brief,
     broll,
     music,
+    range,
   });
   const prev = await listBlueprints(project.id);
   const bp = {

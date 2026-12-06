@@ -188,6 +188,13 @@ export function generateSuggestions(input) {
     regions = [{ start: 0, end: D, after: null }];
   }
   if (!regions.length) regions = [{ start: 0, end: D, after: null }];
+  // Only part of the recording (one of several shorts made from it).
+  const range = input.range && input.range.end > input.range.start ? { start: Math.max(0, input.range.start), end: Math.min(D, input.range.end) } : null;
+  if (range) {
+    regions = regions.map((r) => ({ ...r, start: Math.max(r.start, range.start), end: Math.min(r.end, range.end) })).filter((r) => r.end - r.start > 0.3);
+    if (!regions.length) regions = [{ start: range.start, end: range.end, after: null }];
+  }
+  const inRange = (x) => !range || (x.start >= range.start - 0.05 && x.end <= range.end + 0.05);
   const aiCuts = (input.aiCuts || []).filter((c) => c.end > c.start);
   for (const c of aiCuts) regions = subtract(regions, { start: Math.max(0, c.start - 0.05), end: Math.min(D, c.end + 0.05) });
   // Retakes and filler-only lines (from the transcript), unless Claude already cut them.
@@ -204,9 +211,9 @@ export function generateSuggestions(input) {
   const hookSec = Math.min(dna.hookSeconds, D);
   let hook = null;
   const aiHook = input.aiHook && input.aiHook.end > input.aiHook.start ? input.aiHook : null;
-  if (aiHook && aiHook.start > 0.5) {
+  if (aiHook && aiHook.start > (range ? range.start + 0.5 : 0.5) && inRange(aiHook)) {
     hook = { start: Math.max(0, aiHook.start - 0.05), end: Math.min(D, aiHook.end + 0.1), text: aiHook.text, why: aiHook.why, ai: true };
-  } else if (dna.hookStrategy === 'loudest' && sourceMeasures?.loudest && sourceMeasures.loudest.start > hookSec) {
+  } else if (dna.hookStrategy === 'loudest' && !range && sourceMeasures?.loudest && sourceMeasures.loudest.start > hookSec) {
     const s = sourceMeasures.loudest.start;
     const line = words ? sentenceAt(words, s + 0.5) : null;
     if (line && line.start > 0.5 && line.end - line.start <= Math.max(hookSec * 2, 6)) {
@@ -225,7 +232,8 @@ export function generateSuggestions(input) {
   if (hook) regions = subtract(regions, hook);
 
   // 3. Fit to target length
-  const target = Math.min(dna.targetLengthSec || D, D);
+  const span = range ? range.end - range.start : D;
+  const target = Math.min(dna.targetLengthSec || span, span);
   const chosen = [];
   let total = 0;
   if (hook) {
@@ -528,6 +536,7 @@ export function generateSuggestions(input) {
     aiTrims: aiTrims.length,
     aiEmphasis: aiEmphasis.length,
     transcribed: !!words,
+    range,
   };
   return { suggestions: out, summary };
 }

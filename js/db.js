@@ -2,7 +2,7 @@
 // loads video data into memory.
 
 let DB_NAME = 'creator-os-2';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const SCHEMA = {
   projects: { keyPath: 'id', indexes: { updatedAt: 'updatedAt' } },
@@ -23,6 +23,9 @@ const SCHEMA = {
   transcripts: { keyPath: 'assetId' },
   embeddings: { keyPath: 'id', indexes: { assetId: 'assetId' } },
   ai: { keyPath: 'id', indexes: { projectId: 'projectId' } },
+  // v3: finished videos waiting to be posted (and posted ones), and ideas to record.
+  posts: { keyPath: 'id', indexes: { createdAt: 'createdAt', status: 'status' } },
+  ideas: { keyPath: 'id', indexes: { createdAt: 'createdAt' } },
   // API keys and sign-in sessions: never backed up, exported or synced.
   secrets: { keyPath: 'key' },
 };

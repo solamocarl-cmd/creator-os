@@ -4,7 +4,7 @@
 // the first time you transcribe or index footage, then kept (WASM here, models in the
 // transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v2.9.0';
+const VERSION = 'creator-os-v3.0.0';
 const SHELL = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const SHELL = [
   './js/ai-claude.js',
   './js/ai-local.js',
   './js/app.js',
+  './js/autopilot.js',
   './js/blueprint.js',
   './js/cloud.js',
   './js/convert.js',
@@ -27,6 +28,7 @@ const SHELL = [
   './js/links.js',
   './js/loudness.js',
   './js/media.js',
+  './js/posts.js',
   './js/preview.js',
   './js/probe.js',
   './js/render-browser.js',
@@ -48,13 +50,17 @@ const SHELL = [
   './js/screens/footage.js',
   './js/screens/guide.js',
   './js/screens/help.js',
+  './js/screens/post-ui.js',
   './js/screens/project.js',
   './js/screens/projects.js',
+  './js/screens/quick.js',
+  './js/screens/recorder.js',
   './js/screens/reference.js',
   './js/screens/render.js',
   './js/screens/settings.js',
   './js/screens/studio.js',
   './js/screens/tapper.js',
+  './js/screens/today.js',
   './js/workers/ai-worker.js',
   './js/vendor/anthropic.js',
   './js/vendor/mediabunny.js',

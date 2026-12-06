@@ -6,6 +6,8 @@ import { h, clearNode, toast } from './ui.js';
 import { activeDna } from './store.js';
 import { state } from './state.js';
 import { renderStudio } from './screens/studio.js';
+import { renderToday } from './screens/today.js';
+import { renderQuick } from './screens/quick.js';
 import { renderProjects } from './screens/projects.js';
 import { renderProject } from './screens/project.js';
 import { renderReference } from './screens/reference.js';
@@ -43,6 +45,8 @@ function pixelBurst(e) {
 }
 
 const ROUTES = {
+  today: { render: renderToday, nav: 'today', title: 'Today' },
+  quick: { render: renderQuick, nav: 'today', title: 'Quick Post' },
   studio: { render: renderStudio, nav: 'studio', title: 'Studio' },
   projects: { render: renderProjects, nav: 'projects', title: 'Projects' },
   project: { render: renderProject, nav: 'projects', title: 'Project' },
@@ -55,6 +59,7 @@ const ROUTES = {
 
 // [route, label, short label for the phone tab bar, what it's for, icon]
 const NAV = [
+  ['today', 'Today', 'Today', 'Your week, ready posts, and one tap to make a video', 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M8 12a4 4 0 108 0 4 4 0 10-8 0'],
   ['studio', 'Studio', 'Studio', 'Home: your crew and the next step', 'M3 10l9-6 9 6-9 6-9-6zm0 4l9 6 9-6'],
   ['projects', 'Projects', 'Projects', 'One project per video', 'M3 6h7l2 2h9v11H3z'],
   ['reference', 'References', 'Learn', 'Learn pacing from a video you like', 'M4 5h16v14H4zM9 9l6 3-6 3z'],
@@ -87,8 +92,8 @@ function buildNav() {
 
 async function route() {
   const ticket = ++rendering;
-  const name = (location.hash || '#studio').slice(1).split(/[/?]/)[0];
-  const r = ROUTES[name] || ROUTES.studio;
+  const name = (location.hash || '#today').slice(1).split(/[/?]/)[0];
+  const r = ROUTES[name] || ROUTES.today;
   document.getElementById('settings-link')?.classList.toggle('active', r.nav === 'settings');
   document.querySelectorAll('.nav-item').forEach((a) => {
     const on = a.dataset.nav === r.nav;
@@ -126,8 +131,8 @@ async function route() {
 }
 
 const currentRoute = () => {
-  const name = (location.hash || '#studio').slice(1).split(/[/?]/)[0];
-  return ROUTES[name] ? name : 'studio';
+  const name = (location.hash || '#today').slice(1).split(/[/?]/)[0];
+  return ROUTES[name] ? name : 'today';
 };
 
 // Keyboard: ? opens help, / jumps to search where there is one.

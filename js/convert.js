@@ -175,3 +175,54 @@ async function convert(blob, { durationSec, name, onProgress }) {
     await ff.deleteDir(dir).catch(() => {});
   }
 }
+
+/**
+ * Re-encodes only the sound of an MP4 to AAC; the picture is copied untouched. Browsers without
+ * an AAC encoder (desktop Chrome) render with Opus sound, which some apps (Instagram uploads,
+ * older Apple apps) refuse. Returns a Blob.
+ */
+export function soundToAac(blob, { onProgress = () => {} } = {}) {
+  const run = queue.then(async () => {
+    onProgress(0.05, 'Loading the converter (first time only)');
+    const ff = await ffmpeg();
+    const name = `render${Date.now()}.mp4`;
+    await ff.writeFile(name, new Uint8Array(await blob.arrayBuffer()));
+    try {
+      onProgress(0.4, 'Making the sound AAC, for Instagram and iPhone');
+      const code = await ff.exec(['-hide_banner', '-nostdin', '-y', '-i', name, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', 'aac.mp4']);
+      if (code !== 0) throw new Error('The sound could not be converted to AAC.');
+      const data = await ff.readFile('aac.mp4');
+      onProgress(1, 'Sound converted');
+      return new Blob([data], { type: 'video/mp4' });
+    } finally {
+      await ff.deleteFile(name).catch(() => {});
+      await ff.deleteFile('aac.mp4').catch(() => {});
+    }
+  });
+  queue = run.catch(() => {});
+  return run;
+}
+
+/**
+ * A recording made in the browser (MediaRecorder) as a file the rest of the app can edit.
+ * WebM recordings have no length or seek index; ffmpeg rewrites the same streams with both
+ * (nothing is re-encoded). MP4 recordings are used as they are.
+ */
+export function finishRecording(blob, name = 'recording') {
+  if (!/webm/i.test(blob.type)) return Promise.resolve(new File([blob], `${name}.mp4`, { type: 'video/mp4' }));
+  const run = queue.then(async () => {
+    const ff = await ffmpeg();
+    const inName = `rec${Date.now()}.webm`;
+    await ff.writeFile(inName, new Uint8Array(await blob.arrayBuffer()));
+    try {
+      const code = await ff.exec(['-hide_banner', '-nostdin', '-y', '-i', inName, '-c', 'copy', 'fixed.webm']);
+      if (code !== 0) return new File([blob], `${name}.webm`, { type: 'video/webm' });
+      return new File([await ff.readFile('fixed.webm')], `${name}.webm`, { type: 'video/webm' });
+    } finally {
+      await ff.deleteFile(inName).catch(() => {});
+      await ff.deleteFile('fixed.webm').catch(() => {});
+    }
+  });
+  queue = run.catch(() => {});
+  return run;
+}

@@ -4,6 +4,27 @@ import { h, dialog } from '../ui.js';
 import { setMeta } from '../store.js';
 
 const HELP = {
+  today: {
+    title: 'Today',
+    what: 'Your posting companion: how the week is going, videos ready to post, and the quickest thing to post when you have no time.',
+    steps: [
+      'Press “Make a post now”: record or pick a video, and one tap edits, captions and renders it.',
+      'Ready posts wait on the shelf. Share sends the video to TikTok, Instagram or YouTube on a phone and copies the caption to paste.',
+      'Mark what you posted, so the weekly goal and streak stay right.',
+      '“No time today?” lists the quickest options first: share something ready, turn an unused recording into a post, or record today\'s prompt.',
+      'Save ideas (with a script for the teleprompter), set your goal and posting days, and add reminders to your phone\'s calendar.',
+    ],
+  },
+  quick: {
+    title: 'Quick Post',
+    what: 'One recording in, one finished post out (or several from a long recording).',
+    steps: [
+      'Record now (your script scrolls on the teleprompter), choose a video, or pick a recording you have.',
+      'Pick a format and a length. “Just tidy it” only cuts pauses, stumbles and retakes.',
+      'Press Make my video. It transcribes, measures, edits, adds captions, renders and writes the caption. Claude directs it when you have a key.',
+      'You can leave the screen while it works; the result goes on your Today shelf. Fine-tune opens the full editor.',
+    ],
+  },
   studio: {
     title: 'The Studio',
     what: 'Your home screen. The crew shows what Creator OS is working on: a bot walks to its desk when a job starts, and its computer wakes up.',
@@ -75,7 +96,7 @@ const HELP = {
 const KEYS = [['?', 'Open this help'], ['Esc', 'Close a dialog or card'], ['C', 'Tap a cut (in the tap screen)']];
 
 export function openHelp(route) {
-  const info = HELP[route] || HELP.studio;
+  const info = HELP[route] || HELP.today;
   const keys = [...(info.keys || []), ...KEYS];
   return dialog({
     title: `Help: ${info.title}`,

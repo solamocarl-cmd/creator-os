@@ -60,6 +60,12 @@ const DIRECT_ANSWER = {
   notes: 'Open on the lights line, drop the greeting, keep the subscribe ask at the end.',
 };
 
+const CAPTION_ANSWER = {
+  title: 'Best skyline view in the city',
+  caption: 'This is the best view of the skyline, and nobody talks about it.\nA night walk through downtown.',
+  hashtags: ['#citywalk', 'skyline', 'night walk'],
+};
+
 async function mockClaude(ctx) {
   await ctx.route('https://api.anthropic.com/**', async (route) => {
     const req = route.request();
@@ -70,7 +76,7 @@ async function mockClaude(ctx) {
     }
     const body = req.postDataJSON();
     claudeRequests.push({ path: url.pathname, query: url.search, headers: await req.allHeaders(), body });
-    const answer = /learn from a reference video/.test(body.system) ? REF_ANSWER : DIRECT_ANSWER;
+    const answer = /learn from a reference video/.test(body.system) ? REF_ANSWER : /write captions for short vertical videos/.test(body.system) ? CAPTION_ANSWER : DIRECT_ANSWER;
     return route.fulfill({
       status: 200,
       headers: { ...CORS, 'content-type': 'application/json' },
@@ -413,6 +419,27 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   const titleA = await appEval(page, async () => (await (await import('./js/db.js')).all('projects'))[0].title);
   assert(titleA === 'Edited on the phone', 'an edit made on device B reaches device A');
   await pageB.screenshot({ path: path.join(SHOTS, 'phone-settings.png'), fullPage: true });
+
+  // ---- Quick Post with Claude: one tap, Claude directs and writes the post caption ------------
+  const before = claudeRequests.length;
+  const qp = await appEval(page, async () => {
+    const { all } = await import('./js/db.js');
+    const { setMeta } = await import('./js/store.js');
+    const { makePost } = await import('./js/autopilot.js');
+    await setMeta('usualTags', '#creator');
+    const src = (await all('assets')).find((a) => a.role === 'source');
+    const steps = [];
+    const post = await makePost(src, { formatId: 'tip', lengthSec: 15, onStep: (id, st) => steps.push(`${id}:${st}`) });
+    return { post, steps };
+  });
+  const qReqs = claudeRequests.slice(before);
+  assert(qReqs.length === 2, `Quick Post asks Claude twice: direct and caption (${qReqs.length})`);
+  assert(/Format: Quick tip/.test(qReqs[0].body.messages[0].content.find((c) => c.type === 'text').text), 'the format is part of the directing request');
+  assert(qReqs[1].body.output_config.effort === 'low' && /Usual hashtags: #creator/.test(qReqs[1].body.messages[0].content[0].text), 'the caption request is quick and includes the usual hashtags');
+  assert(qp.post.captionBy === 'claude' && qp.post.title === 'Best skyline view in the city', `Claude's caption and title are used (${qp.post.title})`);
+  assert(/nobody talks about it/.test(qp.post.caption) && /#citywalk/.test(qp.post.caption) && /#nightwalk/.test(qp.post.caption), 'hashtags are cleaned and added to the caption');
+  assert(qp.post.status === 'ready' && qp.post.verified, 'the post is rendered, checked and ready');
+  log('quick post with Claude:', qp.post.caption.replace(/\n/g, ' / '));
 
   await ctxA.close();
   await ctxB.close();

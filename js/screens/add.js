@@ -36,7 +36,7 @@ export function pickFiles({ accept = 'video/*,audio/*', multiple = true } = {}) 
 
 async function guessRole(media) {
   if (media.every(isAudioFile)) return 'music';
-  const route = (location.hash || '#studio').slice(1).split(/[/?]/)[0];
+  const route = (location.hash || '#today').slice(1).split(/[/?]/)[0];
   if (route === 'reference') return 'reference';
   const assets = await listAssets();
   return assets.some((a) => a.role === 'source') ? 'broll' : 'source';

@@ -266,9 +266,26 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
     for (const src of sources.values()) closeSource(src);
   }
 
-  const blob = new Blob([output.target.buffer], { type: 'video/mp4' });
+  let blob = new Blob([output.target.buffer], { type: 'video/mp4' });
   onProgress(0.98, 'Checking the result');
-  const verify = await verifyOutput(blob, { W, H, totalSec, total, rate, hasAudio: !!audioSource });
+  const want = { W, H, totalSec, total, rate, hasAudio: !!audioSource };
+  let verify = await verifyOutput(blob, want);
+  // No AAC encoder here (desktop Chrome): the sound came out as Opus. Re-encode just the sound
+  // to AAC so every app takes the file; keep the Opus file if anything about it goes wrong.
+  let aacNote = null;
+  if (verify.audioCodec === 'opus' && s.aac !== false) {
+    try {
+      const { soundToAac } = await import('./convert.js');
+      const aac = await soundToAac(blob, { onProgress: (f, m) => onProgress(0.98 + f * 0.015, m) });
+      const v2 = await verifyOutput(aac, want);
+      if (v2.audioCodec === 'aac' && v2.checks.every((c) => c.ok)) {
+        blob = aac;
+        verify = v2;
+      } else aacNote = 'The sound stayed Opus: the AAC version failed its checks.';
+    } catch (e) {
+      aacNote = `The sound stayed Opus (${e.message}). It plays in browsers, Android, YouTube and TikTok; for Instagram, render with the worker.`;
+    }
+  }
   const report = {
     format: 'creator-os-render-report',
     formatVersion: 1,
@@ -280,13 +297,13 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
     timelineVersionId: settings.timelineVersion?.id ?? null,
     timelineVersion: settings.timelineVersion?.version ?? null,
     timelineHash: settings.timelineVersion?.hash ?? null,
-    settings: { loudnessTarget: s.loudnessTarget, truePeak: s.truePeak, videoCodec: support.video, audioCodec: support.audio, quality: 'high' },
+    settings: { loudnessTarget: s.loudnessTarget, truePeak: s.truePeak, videoCodec: support.video, audioCodec: verify.audioCodec || support.audio, quality: 'high' },
     output: { file: settings.filename || 'render.mp4', size: blob.size, durationSec: verify.durationSec, width: verify.width, height: verify.height, rate, videoCodec: verify.videoCodec, audioCodec: verify.audioCodec },
     checks: verify.checks,
     qa: {
       loudness: { integrated: round1(loud.after), truePeak: round1(loud.truePeak) },
       loudnessCorrection: { gainDb: round1(loud.gainDb), limitedDb: round1(loud.limitedDb), before: round1(loud.before) },
-      warnings: qaWarnings(chans, loud, s, issues),
+      warnings: [...qaWarnings(chans, loud, s, issues), ...(aacNote ? [{ severity: 'info', code: 'opus-audio', message: aacNote }] : [])],
     },
     sources: [...sources.values()].map((x) => ({ assetId: x.asset.id, title: x.asset.title, file: x.asset.filename, unchanged: true, variableRate: !!x.asset.variableRate })),
     startedAt: started.toISOString(),

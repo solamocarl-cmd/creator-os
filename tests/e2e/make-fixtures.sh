@@ -24,6 +24,12 @@ if command -v espeak-ng >/dev/null; then
   ffmpeg $q -f lavfi -i "testsrc2=s=1280x720:r=30000/1001" -i speech.wav -af "apad=pad_dur=0.5" -shortest \
     -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 speech.mp4
   rm -f speech.wav
+  # About a minute of talk with three topics, each opening on a strong line, and one restarted
+  # sentence (a retake): for making several shorts from one recording.
+  espeak-ng -m -s 150 -w long.wav '<speak>Why do your videos stop getting views after a week? <break time="600ms"/> The first second decides everything. People scroll past a slow start. Open on the most surprising thing you say. <break time="1500ms"/> Three mistakes beginners make with lighting. <break time="500ms"/> The light is behind them. The light. <break time="400ms"/> The light is too far away from the face. And they mix warm and cold bulbs in one room. <break time="1500ms"/> How I plan a whole week of posts in one hour. <break time="600ms"/> I write five ideas on Sunday. I record them all in one go. Then I post one every other day. <break time="1500ms"/> Thanks for watching, see you tomorrow.</speak>'
+  ffmpeg $q -f lavfi -i "testsrc2=s=720x1280:r=30" -i long.wav -af "apad=pad_dur=0.5" -shortest \
+    -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 talk-long.mp4
+  rm -f long.wav
 else
   echo "espeak-ng not found: skipping speech.mp4 (transcription test)"
 fi
