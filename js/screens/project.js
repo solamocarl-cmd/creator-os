@@ -16,7 +16,7 @@ import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { TimelinePlayer } from '../preview.js';
 import { ASPECTS, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
-import { blackPictureNotice } from './convert-ui.js';
+import { blackPicture, blackPictureNotice, conversionState, whileShown } from './convert-ui.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -473,7 +473,9 @@ async function timelineTab(body, project, { show }) {
   );
 
   const usedIds = new Set(tl.tracks.flatMap((t) => t.clips.map((c) => c.assetId)).filter(Boolean));
-  const blackNote = blackPictureNotice([...usedIds].map((id) => amap.get(id)), () => show('timeline'), { where: ' in this preview' });
+  // Videos this browser shows black convert on their own; the preview shows how far along
+  // they are and swaps the picture in when each is done, with no reload.
+  const blackNote = blackPictureNotice([...usedIds].map((id) => amap.get(id)), null, { where: ' in this preview' });
   if (blackNote) body.prepend(blackNote);
 
   let refreshSplit = () => {};
@@ -485,6 +487,26 @@ async function timelineTab(body, project, { show }) {
     if (ph) ph.style.left = `${(f / Math.max(1, total())) * 100}%`;
   } });
   const total = () => Math.max(1, timelineDuration(tl));
+  player.statusFor = (id) => {
+    const a = amap.get(id);
+    if (!blackPicture(a)) return null;
+    const st = conversionState(id);
+    if (st?.status === 'running') return { title: 'Converting so the picture plays', detail: `${Math.round(st.p)}% · it appears here by itself`, p: st.p };
+    if (st) return { title: 'Converting so the picture plays', detail: 'Waiting for another video to finish', p: 0 };
+    return { title: 'This browser shows this video black', detail: a.convertError ? 'Converting it failed: see the note above.' : 'Convert it (above) to see the picture.' };
+  };
+  whileShown(canvas, {
+    progress: () => player.redraw(),
+    error: ({ asset }) => {
+      amap.set(asset.id, asset);
+      player.redraw();
+    },
+    done: async ({ asset }) => {
+      amap.set(asset.id, asset);
+      if (player.els.has(asset.id)) await player.replaceAsset(asset);
+      paintTracks();
+    },
+  });
   await player.load();
   player.onEnd = () => (playBtn.textContent = 'Play');
   playBtn.addEventListener('click', async () => {

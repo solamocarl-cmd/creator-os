@@ -1,6 +1,6 @@
 // App shell: routing, navigation, service worker, startup.
 
-import { openDb } from './db.js';
+import { openDb, all } from './db.js';
 import { recoverInterruptedJobs, onJobs } from './jobs.js';
 import { h, clearNode, toast } from './ui.js';
 import { activeDna } from './store.js';
@@ -256,9 +256,23 @@ async function start() {
   if (linked) toast('Signed in');
   await route();
   syncOnOpen();
+  convertOnOpen();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
   }
+}
+
+// Videos saved before the app could convert them (or that showed black later) start
+// converting in the background, so their pictures play wherever you open them.
+function convertOnOpen() {
+  setTimeout(async () => {
+    try {
+      const { convertLibrary } = await import('./screens/convert-ui.js');
+      await convertLibrary(await all('assets'));
+    } catch (e) {
+      console.warn('Background conversion not started', e);
+    }
+  }, 2500);
 }
 
 // Quiet background sync at startup, if you're signed in and chose it.

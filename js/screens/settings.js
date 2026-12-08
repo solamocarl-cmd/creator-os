@@ -110,12 +110,29 @@ async function localAiPanel() {
     h('div', { class: 'form' },
       h('div', { class: 'row-2' }, field('Transcription model', asr), field('Spoken language', lang, 'Setting it avoids wrong guesses on short clips.')),
       cacheInfo,
+      autoConvertField(),
       h('div', { class: 'actions' },
         h('button', { class: 'btn', onclick: async () => {
           await caches.delete('transformers-cache');
           toast('Downloaded models removed. They download again when needed.');
           showCache().catch(() => {});
         } }, 'Remove downloaded models'))));
+}
+
+// Videos with sound but a black picture (HEVC in most browsers) convert in the background.
+function autoConvertField() {
+  const box = h('input', { type: 'checkbox', id: 'auto-convert' });
+  getMeta('autoConvert', true).then((v) => (box.checked = v !== false));
+  box.onchange = async () => {
+    await setMeta('autoConvert', box.checked);
+    toast(box.checked ? 'Videos that show a black picture convert on their own' : 'Videos convert only when you press “Convert”');
+  };
+  const speed = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated
+    ? 'This browser converts with every processor core.'
+    : 'This browser converts with one processor core, so it takes about as long as the video.';
+  return h('div', null,
+    h('label', { class: 'check' }, box, ' Convert videos that show a black picture automatically'),
+    h('p', { class: 'muted small' }, `Phone videos in HEVC play their sound but show a black picture in many browsers. They are converted to H.264 on this device, in the background. ${speed}`));
 }
 
 async function cloudPanel(rerender) {

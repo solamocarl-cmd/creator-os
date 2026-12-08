@@ -26,12 +26,14 @@ for (const [name, contents] of Object.entries(entries)) {
   });
 }
 copyFileSync(`${root}node_modules/mediabunny/dist/bundles/mediabunny.min.mjs`, `${out}mediabunny.js`);
-// ffmpeg.wasm converts videos the browser can't show (HEVC from phones) to H.264. The
-// single-thread core: the multi-thread one needs cross-origin isolation, which static hosts
-// like GitHub Pages don't give. Loaded only when a conversion is needed (the engine is ~31 MB).
-mkdirSync(`${out}ffmpeg`, { recursive: true });
+// ffmpeg.wasm converts videos the browser can't show (HEVC from phones) to H.264. Two cores:
+// multi-thread (about 3x faster) where the page is cross-origin isolated (sw.js sends the
+// headers in Chromium browsers), single-thread everywhere else. Loaded only when a conversion
+// is needed (each engine is ~31 MB, fetched once and then cached).
+mkdirSync(`${out}ffmpeg/mt`, { recursive: true });
 for (const f of ['classes.js', 'const.js', 'errors.js', 'index.js', 'types.js', 'utils.js', 'worker.js']) copyFileSync(`${root}node_modules/@ffmpeg/ffmpeg/dist/esm/${f}`, `${out}ffmpeg/${f}`);
 for (const f of ['ffmpeg-core.js', 'ffmpeg-core.wasm']) copyFileSync(`${root}node_modules/@ffmpeg/core/dist/esm/${f}`, `${out}ffmpeg/${f}`);
+for (const f of ['ffmpeg-core.js', 'ffmpeg-core.wasm', 'ffmpeg-core.worker.js']) copyFileSync(`${root}node_modules/@ffmpeg/core-mt/dist/esm/${f}`, `${out}ffmpeg/mt/${f}`);
 const ortDir = `${root}node_modules/onnxruntime-web/dist/`;
 // The app runs models on the WASM backend, which loads the asyncify build.
 for (const f of ['ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']) copyFileSync(ortDir + f, `${out}ort/${f}`);
@@ -53,7 +55,7 @@ for (const f of ['transformers.js', 'anthropic.js', 'supabase.js', 'mediabunny.j
 }
 
 const versions = {};
-for (const p of ['mediabunny', '@huggingface/transformers', '@anthropic-ai/sdk', '@supabase/supabase-js', 'onnxruntime-web', '@ffmpeg/ffmpeg', '@ffmpeg/core']) {
+for (const p of ['mediabunny', '@huggingface/transformers', '@anthropic-ai/sdk', '@supabase/supabase-js', 'onnxruntime-web', '@ffmpeg/ffmpeg', '@ffmpeg/core', '@ffmpeg/core-mt']) {
   versions[p] = JSON.parse(readFileSync(`${root}node_modules/${p}/package.json`, 'utf8')).version;
 }
 writeFileSync(`${out}VERSIONS.json`, JSON.stringify(versions, null, 2) + '\n');

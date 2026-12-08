@@ -8,6 +8,10 @@ const fs = require('fs');
 // 2. A video saved by an older version (sound only, black thumbnail) is spotted, and the
 //    Footage Library, the preview, the timeline and the Render Queue offer to convert it.
 // 3. After converting, the timeline preview shows the picture and "Render MP4 here" works.
+// 4. With automatic conversion on (the default), an old black-picture video converts on its
+//    own when the app opens: the timeline preview shows the progress, then the picture,
+//    with nothing clicked. Once the service worker runs, the page is cross-origin isolated
+//    and the multi-thread converter does it.
 // Needs the fixtures (npm run fixtures) and the app served (npm run serve).
 const S = path.join(__dirname, 'out', 'shots');
 fs.mkdirSync(S, { recursive: true });
@@ -111,7 +115,18 @@ const dist = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / 3;
   }, { id: id1 });
   check(cuts.length === 1 && Math.abs(cuts[0] - 3.0) < 0.001, `the cut detector finds the cut at 3.000 s (${cuts.join(', ')})`);
 
-  // 2. A video saved by v2.8 and before: sound only, no size, no thumbnail.
+  // 2. A video saved by v2.8 and before: sound only, no size, no thumbnail. Automatic
+  // conversion is switched off here, to check the notices and the button.
+  const oldVideo = (title, file = 'phone-hevc.mov', durationSec = 6) => page.evaluate(async ({ title, file, durationSec }) => {
+    const db = await import('./js/db.js');
+    const blob = await (await fetch(`tests/e2e/fixtures/${file}`)).blob();
+    const blobId = db.uid('blob');
+    await db.put('blobs', { id: blobId, blob });
+    const a = { id: db.uid('asset'), title, filename: `${title}.mov`, mime: 'video/quicktime', kind: 'video', size: blob.size, role: 'source', tags: [], description: '', blobId, createdAt: db.now(), updatedAt: db.now(), status: 'indexed', durationSec, width: 0, height: 0, rate: { num: 30, den: 1 }, rateEstimated: true, rateUnknown: true, codec: 'hevc', hasAudio: true };
+    await db.put('assets', a);
+    return a.id;
+  }, { title, file, durationSec });
+  await page.evaluate(() => import('./js/store.js').then((s) => s.setMeta('autoConvert', false)));
   const id2 = await page.evaluate(async () => {
     const db = await import('./js/db.js');
     const blob = await (await fetch('tests/e2e/fixtures/phone-hevc.mov')).blob();
@@ -123,6 +138,15 @@ const dist = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / 3;
     return a.id;
   });
   // A project that uses it.
+  const projectFor = (id, title) => page.evaluate(async ({ id, title }) => {
+    const store = await import('./js/store.js');
+    const a = await store.get('assets', id);
+    const p = await store.createProject({ title, aspect: '9:16', rate: a.rate });
+    const tl = await store.getTimeline(p.id);
+    tl.tracks.find((t) => t.id === 'main').clips.push({ id: 'clip_1', title: 'Intro', assetId: id, srcIn: 30, srcOut: 120, start: 0, duration: 90, zoom: 1, volume: 1 });
+    await store.saveTimeline(tl);
+    return p.id;
+  }, { id, title });
   const projectId = await page.evaluate(async ({ id }) => {
     const store = await import('./js/store.js');
     const a = await store.get('assets', id);
@@ -206,6 +230,59 @@ const dist = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / 3;
     return { verified: out.report.verified, mean: s / (d.length / 4) / 3 };
   }, { projectId });
   check(rendered.verified && rendered.mean > 40, `"Render MP4 here" makes a verified MP4 with a picture (mean ${rendered.mean.toFixed(1)})`);
+
+  // 4. Automatic: nothing clicked.
+  await page.evaluate(() => import('./js/store.js').then((s) => s.setMeta('autoConvert', true)));
+  const id3 = await oldVideo('hard day take', 'phone-hevc-tall.mp4', 15);
+  const project3 = await projectFor(id3, 'Hard day');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.goto(URL + '#today');
+  await page.reload(); // a new page load, now through the service worker
+  await page.waitForSelector('#today-week');
+  const iso = await page.evaluate(() => ({ iso: crossOriginIsolated, sab: typeof SharedArrayBuffer !== 'undefined', controlled: !!navigator.serviceWorker.controller }));
+  check(iso.controlled && iso.iso && iso.sab, `the service worker makes the page cross-origin isolated, for the fast converter (${JSON.stringify(iso)})`);
+  // Open the timeline while it converts in the background.
+  await page.evaluate((id) => import('./js/state.js').then(({ state }) => state.openProject(id, 'timeline')), project3);
+  await page.waitForSelector('.preview-canvas');
+  const t4 = Date.now();
+  await page.waitForSelector('.black-picture:has-text("being converted")', { timeout: 15000 });
+  check(true, 'the timeline says the video is being converted and the picture will appear by itself');
+  const canvasLight = () => page.$eval('.preview-canvas', (c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let s = 0;
+    let lit = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = d[i] + d[i + 1] + d[i + 2];
+      s += v;
+      if (v > 300) lit++;
+    }
+    return { mean: s / (d.length / 4) / 3, lit: lit / (d.length / 4) };
+  });
+  const during = await canvasLight();
+  check(during.lit > 0.002 && during.mean < 40, `while converting, the preview shows the progress instead of plain black (${(during.lit * 100).toFixed(2)}% lit)`);
+  await page.waitForFunction(() => /\d+%/.test(document.querySelector('.black-picture .convert-status')?.textContent || ''), null, { timeout: 30000 });
+  log('notice shows:', await page.textContent('.black-picture .convert-status'));
+  await page.screenshot({ path: path.join(S, 'convert-auto-progress.png') });
+  await page.waitForFunction(() => {
+    const c = document.querySelector('.preview-canvas');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let s = 0;
+    for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+    return s / (d.length / 4) / 3 > 40;
+  }, null, { timeout: 120000, polling: 250 });
+  const autoMs = Date.now() - t4;
+  const after4 = await canvasLight();
+  check(after4.mean > 40, `then the picture appears in the preview by itself, no reload, no click (mean ${after4.mean.toFixed(1)}, ${(autoMs / 1000).toFixed(1)} s)`);
+  await page.waitForSelector('.black-picture.is-done', { timeout: 5000 });
+  check(true, 'the notice says it is converted');
+  await page.screenshot({ path: path.join(S, 'convert-auto-done.png') });
+  const a3 = await page.evaluate((id) => import('./js/store.js').then((s) => s.get('assets', id)), id3);
+  check(a3.codec === 'avc' && a3.width === 1080 && a3.height === 1920 && a3.convertedFrom?.codec === 'hevc', `stored as H.264, upright (${a3.codec} ${a3.width}×${a3.height})`);
+  // Playing works with the new file.
+  await page.click('.transport .btn');
+  await page.waitForTimeout(1200);
+  await page.click('.transport .btn');
+  check((await canvasLight()).mean > 40, 'it plays with the picture');
 
   await browser.close();
   console.log(errors.length ? `ERRORS:\n${errors.join('\n')}` : `No page errors. All conversion checks passed (import with conversion: ${(importMs / 1000).toFixed(1)} s).`);

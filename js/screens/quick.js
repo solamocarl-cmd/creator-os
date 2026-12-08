@@ -12,7 +12,7 @@ import { importFiles } from './footage.js';
 import { pickFiles } from './add.js';
 import { openRecorder, recordingSupported } from './recorder.js';
 import { postCard } from './post-ui.js';
-import { blackPicture } from './convert-ui.js';
+import { blackPicture, blackPictureNotice } from './convert-ui.js';
 import { hasClaudeKey } from '../ai-claude.js';
 import { formatSeconds } from '../time.js';
 
@@ -129,7 +129,12 @@ export async function renderQuick(view) {
     picked.append(h('div', { class: 'quick-chosen' },
       h('strong', null, chosen.title),
       h('span', { class: 'muted small mono' }, ` ${formatSeconds(chosen.durationSec)}${transcribed ? ' · transcribed' : ''}`)));
-    if (blackPicture(chosen)) picked.append(h('p', { class: 'error-text small' }, 'This video shows a black picture in this browser. Convert it in Footage first.'));
+    // Converts on its own; the button unlocks when the picture plays.
+    if (blackPicture(chosen)) picked.append(blackPictureNotice([chosen], async (next) => {
+      if (chosen?.id !== next.id) return;
+      chosen = next;
+      paintPicked();
+    }, { where: ' in this browser' }));
     const can = shortsAvailable(chosen, lengthSec);
     shortsRow.hidden = can < 2;
     if (can < 2) shortsSel.value = '1';

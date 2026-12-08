@@ -9,7 +9,7 @@ import { frameUrl, blobUrl, get, now, storageEstimate, requestPersistence } from
 import { formatSeconds, rateLabel } from '../time.js';
 import { state } from '../state.js';
 import { PLATFORMS } from '../links.js';
-import { blackPicture, blackPictureNotice, convertVideos } from './convert-ui.js';
+import { blackPicture, blackPictureNotice, convertVideos, conversionState } from './convert-ui.js';
 import { codecName } from '../convert.js';
 
 export const ROLES = [['source', 'Original recording'], ['broll', 'B-roll'], ['reference', 'Reference'], ['music', 'Music']];
@@ -271,12 +271,12 @@ export async function renderFootage(view) {
         hit.said?.length ? h('p', { class: 'small said' }, '“', hit.said[0].text, '” at ', formatSeconds(hit.said[0].start)) : null,
         blackPicture(a) ? h('p', { class: 'error-text small' }, 'Sound only here: this browser shows a black picture for this video until it is converted.') : null,
         h('div', { class: 'card-actions' },
-          blackPicture(a) ? h('button', { class: 'btn btn-small btn-primary', onclick: async (e) => {
+          blackPicture(a) ? h('button', { class: 'btn btn-small btn-primary', disabled: !!conversionState(a.id), onclick: async (e) => {
             e.currentTarget.disabled = true;
             e.currentTarget.textContent = 'Converting…';
             await convertVideos([a]);
             paint();
-          } }, 'Convert so it plays') : null,
+          } }, conversionState(a.id) ? 'Converting…' : 'Convert so it plays') : null,
           h('button', { class: 'btn btn-small', onclick: () => previewDialog(a), disabled: !a.blobId }, 'Preview'),
           h('button', { class: 'btn btn-small', onclick: () => editDialog(a) }, 'Edit'),
           h('button', { class: 'btn btn-small', disabled: !a.blobId, onclick: async () => {

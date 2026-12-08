@@ -4,7 +4,25 @@
 // the first time you transcribe or index footage, then kept (WASM here, models in the
 // transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v3.0.0';
+const VERSION = 'creator-os-v3.1.0';
+
+// Cross-origin isolation, so the video converter can use every CPU core (about 3x faster).
+// GitHub Pages can't send these headers, so the worker adds them to the app's own responses.
+// Only in Chromium 110+, which can still show the TikTok embed (iframe "credentialless");
+// other browsers keep the one-thread converter and every embed. "credentialless" (not
+// "require-corp") lets cross-site images and API calls load as they do now.
+const ISOLATE = (() => {
+  const ua = self.navigator?.userAgent || '';
+  const m = /Chrom(?:e|ium)\/(\d+)/.exec(ua);
+  return !!m && Number(m[1]) >= 110 && !/Firefox\//.test(ua);
+})();
+function isolated(res) {
+  if (!ISOLATE || !res || res.type === 'opaque' || res.type === 'opaqueredirect' || res.status < 200) return res;
+  const headers = new Headers(res.headers);
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'credentialless');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
 const SHELL = [
   './',
   './index.html',
@@ -67,6 +85,8 @@ const SHELL = [
   './js/vendor/supabase.js',
   './js/vendor/transformers.js',
 ];
+// The converter engines (vendor/ffmpeg, ~31 MB each) are not precached: they are fetched the
+// first time a video needs converting, then kept by the fetch handler below.
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -95,6 +115,7 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error()))),
+      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error())))
+      .then(isolated),
   );
 });

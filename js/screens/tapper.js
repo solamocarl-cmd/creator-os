@@ -80,6 +80,9 @@ export function openTapper(asset) {
       src: asset.embedUrl,
       title: `${platform} video: ${asset.title}`,
       allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture',
+      // The app page may be cross-origin isolated (for the fast video converter); a
+      // credentialless frame can still show the embed there.
+      credentialless: true,
       class: 'tapper-frame',
     });
     const status = h('p', { class: 'tapper-status small', id: 'tap-status', 'aria-live': 'polite' });

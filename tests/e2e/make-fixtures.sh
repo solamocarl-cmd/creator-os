@@ -51,4 +51,7 @@ ffmpeg $q -f lavfi -i "testsrc2=s=960x540:r=30:d=3" -f lavfi -i "smptebars=s=960
   -c:v libx265 -x265-params log-level=error -tag:v hvc1 -c:a aac -shortest phone-tmp.mov
 ffmpeg $q -display_rotation 90 -i phone-tmp.mov -c copy -tag:v hvc1 phone-hevc.mov
 rm -f phone-tmp.mov
+# A longer, full-size phone clip (HEVC 1080×1920, 15 s), long enough to watch it convert.
+ffmpeg $q -f lavfi -i "testsrc2=s=1080x1920:r=30:d=15" -f lavfi -i "sine=f=330:d=15" \
+  -c:v libx265 -x265-params log-level=error -preset ultrafast -tag:v hvc1 -pix_fmt yuv420p -c:a aac -shortest phone-hevc-tall.mp4
 echo "Fixtures written to $(pwd)"

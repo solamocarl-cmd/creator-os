@@ -61,6 +61,9 @@ export class TimelinePlayer {
     this.timeline = timeline;
     this.assets = assets;
     this.onTime = onTime || (() => {});
+    // statusFor(assetId) -> { title, detail, p } shown over a clip whose picture isn't there
+    // (a video being converted so this browser can show it), or null.
+    this.statusFor = () => null;
     this.frame = 0;
     this.playing = false;
     this.els = new Map();
@@ -157,7 +160,79 @@ export class TimelinePlayer {
 
   draw(top, captions) {
     const v = top ? this.els.get(top.assetId)?.el : null;
-    drawComposite(this.ctx, this.canvas.width, this.canvas.height, v && v.videoWidth ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, top?.zoom, captions);
+    const shows = !!(v && v.videoWidth);
+    drawComposite(this.ctx, this.canvas.width, this.canvas.height, shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, top?.zoom, captions);
+    const msg = top && !shows ? this.statusFor(top.assetId) : null;
+    if (msg) this.drawMessage(msg);
+  }
+
+  // A note in the middle of the frame, with a progress bar when p is given.
+  drawMessage({ title, detail = '', p = null }) {
+    const { ctx } = this;
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    const size = Math.max(11, Math.round(Math.min(W, H) * 0.05));
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    const lines = wrapCaption(ctx, title, W * 0.8);
+    let y = H * 0.42 - ((lines.length - 1) * size * 1.25) / 2;
+    ctx.fillStyle = '#fff';
+    for (const l of lines) {
+      ctx.fillText(l, W / 2, y);
+      y += size * 1.25;
+    }
+    if (p !== null) {
+      const bw = W * 0.6;
+      const bh = Math.max(4, Math.round(size * 0.35));
+      const bx = (W - bw) / 2;
+      const by = y + size * 0.2;
+      ctx.fillStyle = 'rgba(255,255,255,0.2)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = '#ffd34d';
+      ctx.fillRect(bx, by, (bw * Math.max(0, Math.min(100, p))) / 100, bh);
+      y = by + bh + size;
+    }
+    if (detail) {
+      ctx.font = `400 ${Math.round(size * 0.8)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      for (const l of wrapCaption(ctx, detail, W * 0.84)) {
+        ctx.fillText(l, W / 2, y);
+        y += size;
+      }
+    }
+    ctx.restore();
+  }
+
+  // Draws the current frame again (e.g. when a conversion's progress changes) while paused.
+  redraw() {
+    if (this.playing) return;
+    const { top, captions } = this.plan(this.frame);
+    this.draw(top, captions);
+  }
+
+  // A video's file was replaced (converted so it plays): load the new one in place.
+  async replaceAsset(asset) {
+    this.assets.set(asset.id, asset);
+    const rec = this.els.get(asset.id);
+    if (rec) {
+      rec.el.pause();
+      rec.el.removeAttribute('src');
+      rec.el.load();
+      rec.gain?.disconnect();
+      this.els.delete(asset.id);
+    }
+    await this.syncAssets();
+    const el = this.els.get(asset.id)?.el;
+    if (el && el.readyState < 1) {
+      await new Promise((res) => {
+        el.addEventListener('loadedmetadata', res, { once: true });
+        el.addEventListener('error', res, { once: true });
+        setTimeout(res, 3000);
+      });
+    }
+    if (!this.playing) await this.seek(this.frame);
   }
 
   async seek(frame) {

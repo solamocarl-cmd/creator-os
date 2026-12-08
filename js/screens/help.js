@@ -68,7 +68,7 @@ const HELP = {
       'Transcribe a recording so cuts land between words and captions write themselves.',
       'Index B-roll for search, so it can be matched to what you say.',
       'Search finds titles, tags, words that were said, and things that are shown.',
-      'Sound but a black picture? Phone videos in HEVC are converted on import; for older ones press “Convert so it plays”.',
+      'Sound but a black picture? Phone videos in HEVC convert to H.264 on their own (on import, and older ones in the background); the preview shows the progress and the picture appears when it’s done.',
     ],
     keys: [['/', 'Search']],
   },

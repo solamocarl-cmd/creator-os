@@ -74,14 +74,35 @@ export function codecName(codec) {
   return codec.toUpperCase();
 }
 
+// The multi-thread converter (about three times faster) needs a cross-origin isolated page:
+// the service worker sends those headers in Chromium browsers. Elsewhere, one thread.
+export function fastConverter() {
+  return typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
+}
+const threads = () => String(Math.max(2, Math.min(8, navigator.hardwareConcurrency || 4)));
+let multi = false;
+let noMulti = false; // set after the multi-thread engine ran out of memory once
+
 // One ffmpeg per page, loaded on first use (the engine is about 31 MB, then cached).
 let ffPromise = null;
 async function ffmpeg() {
   ffPromise ||= (async () => {
     const { FFmpeg } = await import('./vendor/ffmpeg/index.js');
-    const ff = new FFmpeg();
     const base = new URL('./vendor/ffmpeg/', import.meta.url).href;
+    if (fastConverter() && !noMulti) {
+      const ff = new FFmpeg();
+      try {
+        await ff.load({ coreURL: `${base}mt/ffmpeg-core.js`, wasmURL: `${base}mt/ffmpeg-core.wasm`, workerURL: `${base}mt/ffmpeg-core.worker.js` });
+        multi = true;
+        return ff;
+      } catch (e) {
+        console.warn('Multi-thread converter unavailable, using one thread', e);
+        ff.terminate();
+      }
+    }
+    const ff = new FFmpeg();
     await ff.load({ coreURL: `${base}ffmpeg-core.js`, wasmURL: `${base}ffmpeg-core.wasm` });
+    multi = false;
     return ff;
   })();
   try {
@@ -143,6 +164,7 @@ async function convert(blob, { durationSec, name, onProgress }) {
       '-map', '0:v:0', '-map', '0:a:0?',
       '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2",
       '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '21', '-pix_fmt', 'yuv420p',
+      ...(multi ? ['-threads', threads()] : []),
       '-fps_mode', 'passthrough',
       ...audio,
       '-movflags', '+faststart',
@@ -165,6 +187,12 @@ async function convert(blob, { durationSec, name, onProgress }) {
   } catch (e) {
     if (/memory|OOM|abort/i.test(e.message || '')) {
       ffPromise = null; // the engine may be broken now; load a fresh one next time
+      try { ff.terminate(); } catch { /* already gone */ }
+      if (multi) {
+        // Threads each need memory: try again with the one-thread engine.
+        noMulti = true;
+        return convert(blob, { durationSec, name, onProgress });
+      }
       throw new Error(`“${name}” is too big to convert in this browser. Export it from your phone or editor as H.264 (on iPhone: Settings › Camera › Formats › Most Compatible), then import that.`);
     }
     throw e;
