@@ -8,6 +8,7 @@ import { DIRECTIONS, PACING_SHOT_SEC, targetShotLength } from '../blueprint.js';
 import { importFiles, assetMetaLine, previewDialog } from './footage.js';
 import { state } from '../state.js';
 import { referenceClaudePanel, settingsLink } from './claude-ui.js';
+import { goalFields } from './goal-ui.js';
 import { hasClaudeKey, directEdit, directorFrameTimes } from '../ai-claude.js';
 import { findRetakes } from '../words.js';
 import { addLinkReference, PLATFORMS } from '../links.js';
@@ -324,6 +325,7 @@ export async function renderReference(view) {
     const newTitleField = field('New project title', newTitle);
     projSel.addEventListener('change', () => (newTitleField.hidden = projSel.value !== '__new'));
     newTitleField.hidden = projSel.value !== '__new';
+    const goal = goalFields(projects.find((p) => p.id === projSel.value)?.goal || null, { idPrefix: 'bp-goal' });
 
     // Claude as director: needs a key and a transcript of the recording.
     const hasKey = await hasClaudeKey();
@@ -339,6 +341,7 @@ export async function renderReference(view) {
       h('h2', { class: 'panel-title' }, 'Create a blueprint'),
       h('div', { class: 'form' },
         h('fieldset', { class: 'fieldset' }, h('legend', null, 'Creative direction'), dirSel, preview),
+        goal.el,
         field('Brief', brief, 'B-roll is placed where what you say matches what a clip shows (index B-roll in the Footage Library), then by tags and these words.'),
         directRow,
         h('div', { class: 'row-2' }, field('Project', projSel), newTitleField),
@@ -356,10 +359,10 @@ export async function renderReference(view) {
                 u(10, 'Picking frames for Claude');
                 const frames = await grabFramesAt(src, directorFrameTimes(srcWords, src.durationSec, 16), 384).catch(() => []);
                 u(20, `Claude is watching ${frames.length} frames and reading the transcript`);
-                ai = await directEdit({ project, source: src, words: srcWords, brief: brief.value, dna: dna.prefs, refNotes, frames, measures: srcA, hints: findRetakes(srcWords) });
+                ai = await directEdit({ project, source: src, words: srcWords, brief: brief.value, goal: goal.value(), dna: dna.prefs, refNotes, frames, measures: srcA, hints: findRetakes(srcWords) });
               }
               u(60, 'Building shots');
-              const bp = await createBlueprint(project, { source: src, reference: ref || null, direction: dir, brief: brief.value, ai });
+              const bp = await createBlueprint(project, { source: src, reference: ref || null, direction: dir, brief: brief.value, ai, goal: goal.value() });
               return { summary: `Blueprint v${bp.version} ready for review` };
             });
             toast('Blueprint ready. Review each suggestion.');

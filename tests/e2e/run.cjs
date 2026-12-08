@@ -58,8 +58,15 @@ const log = (...a) => console.log('•', ...a);
   await page.screenshot({ path: path.join(SHOTS, 'reference.png'), fullPage: true });
 
   await page.fill('#brief', 'City lights tonight\nnight lights and city');
+  // What the video is for: the call to action becomes the end card.
+  await page.selectOption('#bp-goal-id', 'teach');
+  if (!(await page.isVisible('#bp-goal-action'))) throw new Error('the call-to-action box should show for a goal');
+  await page.fill('#bp-goal-action', 'Follow for more city walks');
   await page.click('#create-bp');
   await page.waitForSelector('.suggestions .sugg', { timeout: 30000 });
+  const ctaText = await page.locator('.sugg', { has: page.locator('.sugg-title:text-is("Call to action")') }).locator('textarea').inputValue();
+  if (!/Follow for more city walks/.test(ctaText)) throw new Error(`end card should carry the goal's call to action: ${ctaText}`);
+  log('goal: call to action card from the goal');
   const nSugg = await page.locator('.sugg').count();
   log('suggestions:', nSugg);
   await page.screenshot({ path: path.join(SHOTS, 'blueprint.png'), fullPage: true });

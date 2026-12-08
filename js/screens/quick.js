@@ -48,13 +48,13 @@ async function start(asset, opts) {
   };
   try {
     if (opts.shorts > 1) {
-      run.posts = await makeShorts(asset, { count: opts.shorts, formatId: opts.formatId, lengthSec: opts.lengthSec, useClaude: opts.useClaude, onStep, onPart: (i, n, seg) => {
+      run.posts = await makeShorts(asset, { count: opts.shorts, formatId: opts.formatId, lengthSec: opts.lengthSec, action: opts.action, useClaude: opts.useClaude, onStep, onPart: (i, n, seg) => {
         run.part = { i, n, title: seg.title };
         for (const id of ['edit', 'assemble', 'render', 'caption']) run.steps.set(id, { state: 'waiting', message: '' });
         emit();
       } });
     } else {
-      run.posts = [await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief, title: opts.brief.split('\n')[0], useClaude: opts.useClaude, onStep })];
+      run.posts = [await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief, action: opts.action, title: opts.brief.split('\n')[0], useClaude: opts.useClaude, onStep })];
     }
     if (opts.ideaId) {
       const idea = await get('ideas', opts.ideaId);
@@ -91,6 +91,9 @@ export async function renderQuick(view) {
   const lengths = h('div', { class: 'choice-row', role: 'radiogroup', 'aria-label': 'Length' });
   const formatHint = h('p', { class: 'muted small' });
   const brief = h('input', { type: 'text', id: 'quick-brief', placeholder: 'Optional: a title for the opening card, e.g. “3 lighting mistakes”', value: idea?.text?.split('\n')[0] || '' });
+  const action = h('input', { type: 'text', id: 'quick-action', placeholder: 'Optional, e.g. Follow for part 2 · Link in bio', value: await getMeta('quickAction', '') });
+  action.addEventListener('change', () => setMeta('quickAction', action.value.trim()));
+  const actionRow = h('div', { class: 'quick-action' }, h('label', { class: 'small quick-label', for: 'quick-action' }, 'End with'), action);
   const useClaude = h('input', { type: 'checkbox', id: 'quick-claude', checked: hasKey, disabled: !hasKey });
   const shortsSel = select([['1', 'One post'], ['2', '2 posts'], ['3', '3 posts'], ['4', '4 posts'], ['5', '5 posts']], p.shorts ? '3' : '1', { id: 'quick-shorts', 'aria-label': 'How many posts from this recording' });
   const shortsRow = h('div', { class: 'quick-shorts' }, h('label', { for: 'quick-shorts' }, 'From this recording, make '), shortsSel, h('span', { class: 'muted small' }, ' (the strongest parts, each its own post)'));
@@ -113,6 +116,7 @@ export async function renderQuick(view) {
       paintChoices();
     } }, `${n}s`)));
     formatHint.textContent = formatById(formatId).hint;
+    actionRow.hidden = formatById(formatId).goal === 'tidy';
     paintPicked();
   }
 
@@ -173,7 +177,7 @@ export async function renderQuick(view) {
   goBtn.addEventListener('click', () => {
     if (!chosen || run.active) return;
     results.replaceChildren();
-    start(chosen, { formatId, lengthSec, brief: brief.value.trim(), useClaude: useClaude.checked, shorts: Number(shortsSel.value), ideaId: idea?.id || null });
+    start(chosen, { formatId, lengthSec, brief: brief.value.trim(), action: actionRow.hidden ? '' : action.value.trim(), useClaude: useClaude.checked, shorts: Number(shortsSel.value), ideaId: idea?.id || null });
   });
 
   async function paintRun() {
@@ -228,13 +232,14 @@ export async function renderQuick(view) {
     h('section', { class: 'panel quick-card' },
       h('h2', { class: 'panel-title' }, '2. What kind of post'),
       formats, formatHint,
+      actionRow,
       h('p', { class: 'small quick-label' }, 'Length'), lengths,
       shortsRow,
       h('details', { class: 'quick-more' }, h('summary', null, 'More options'),
         h('div', { class: 'form' },
           h('label', { class: 'small', for: 'quick-brief' }, 'Opening title card'), brief,
           h('label', { class: 'check' }, useClaude, hasKey ? ' Let Claude direct the edit and write the caption' : ' Let Claude direct (add your key in Settings to use this)'),
-          h('p', { class: 'muted small' }, 'Without Claude, the app picks the hook, cuts pauses and retakes, and writes the caption from what you said.')))),
+          h('p', { class: 'muted small' }, 'Without Claude, the app edits toward the kind of post you picked: it opens on the strongest line, keeps whole sentences, cuts greetings, asides, pauses and retakes, ends on your call to action, and writes the caption from what you said.')))),
     h('section', { class: 'panel quick-card quick-go' }, goBtn, eta),
     progress,
     results,

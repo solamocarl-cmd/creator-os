@@ -73,7 +73,8 @@ test('blueprint with a transcript: sentence hook, word cuts, captions', () => {
   const caps = tl.tracks.find((t) => t.id === 'captions').clips;
   assert.ok(caps.length >= 8, `captions ${caps.length}`);
   assert.equal(caps[0].text, 'The lights downtown are');
-  assert.ok(caps[0].start <= 3, `first caption at frame ${caps[0].start}`);
+  // A little air (about 0.12 s) is kept before the first word so it is not clipped.
+  assert.ok(caps[0].start <= 6, `first caption at frame ${caps[0].start}`);
   // Captions never overlap each other.
   for (let i = 1; i < caps.length; i++) assert.ok(caps[i].start >= caps[i - 1].start + caps[i - 1].duration);
   // No main cut lands inside a word.

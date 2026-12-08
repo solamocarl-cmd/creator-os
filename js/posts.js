@@ -6,10 +6,11 @@ import { sentences } from './words.js';
 
 // One-tap formats. dna: Editing DNA settings for that post only.
 export const FORMATS = [
-  { id: 'tip', label: 'Quick tip', hint: 'One useful thing, fast. Pauses and retakes cut, captions on.', lengthSec: 30, dna: { pacing: 'fast', hookStrategy: 'loudest', removeRetakes: true, trimSilence: true, minSilenceSec: 0.4, punchIns: true, titleCard: true } },
-  { id: 'story', label: 'Story', hint: 'Something that happened. A calmer pace, more of it kept.', lengthSec: 60, dna: { pacing: 'balanced', hookStrategy: 'loudest', removeRetakes: true, trimSilence: true, minSilenceSec: 0.7, punchIns: true, titleCard: true } },
-  { id: 'list', label: 'List', hint: '“3 things…” Quick cuts between points.', lengthSec: 45, dna: { pacing: 'fast', hookStrategy: 'start', removeRetakes: true, trimSilence: true, minSilenceSec: 0.4, punchIns: true, titleCard: true } },
-  { id: 'tidy', label: 'Just tidy it', hint: 'Keeps it in order. Only pauses, stumbles and retakes go.', lengthSec: 90, dna: { pacing: 'slow', hookStrategy: 'start', removeRetakes: true, trimSilence: true, minSilenceSec: 0.6, punchIns: false, titleCard: false } },
+  { id: 'tip', goal: 'teach', label: 'Quick tip', hint: 'One useful thing, fast. Pauses and retakes cut, captions on.', lengthSec: 30, dna: { pacing: 'fast', hookStrategy: 'loudest', removeRetakes: true, trimSilence: true, minSilenceSec: 0.4, punchIns: true, titleCard: true } },
+  { id: 'story', goal: 'story', label: 'Story', hint: 'Something that happened. A calmer pace, more of it kept.', lengthSec: 60, dna: { pacing: 'balanced', hookStrategy: 'loudest', removeRetakes: true, trimSilence: true, minSilenceSec: 0.7, punchIns: true, titleCard: true } },
+  { id: 'list', goal: 'teach', label: 'List', hint: '“3 things…” Quick cuts between points.', lengthSec: 45, dna: { pacing: 'fast', hookStrategy: 'start', removeRetakes: true, trimSilence: true, minSilenceSec: 0.4, punchIns: true, titleCard: true } },
+  { id: 'promo', goal: 'sell', label: 'Promote', hint: 'A product, an offer or an event. Opens on the problem or the result, ends on what to do.', lengthSec: 30, dna: { pacing: 'fast', hookStrategy: 'loudest', removeRetakes: true, trimSilence: true, minSilenceSec: 0.4, punchIns: true, titleCard: true } },
+  { id: 'tidy', goal: 'tidy', label: 'Just tidy it', hint: 'Keeps it in order. Only pauses, stumbles and retakes go.', lengthSec: 90, dna: { pacing: 'slow', hookStrategy: 'start', removeRetakes: true, trimSilence: true, minSilenceSec: 0.6, punchIns: false, titleCard: false } },
 ];
 
 export const LENGTHS = [15, 30, 45, 60, 90];

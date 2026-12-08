@@ -79,13 +79,16 @@ function autoApprove(s) {
 
 /**
  * Makes one post from a recording. Returns the post record (status 'ready').
- * opts: { formatId, lengthSec, range: {start,end}|null, title, brief, useClaude, onStep, prepared }
+ * opts: { formatId, lengthSec, range: {start,end}|null, title, brief, action, useClaude, onStep, prepared }
+ * action: what viewers should do at the end (the end card), optional.
  * onStep(stepId, 'running'|'done'|'skipped', message, fraction).
  */
-export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', useClaude = true, onStep = () => {}, prepared = null } = {}) {
+export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null } = {}) {
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
   const format = formatById(formatId);
+  // The format says what the video is for; the edit is cut toward that goal.
+  const goal = format.goal ? { id: format.goal, action: format.goal === 'tidy' ? '' : String(action || '').trim(), audience: '' } : null;
   const step = (id, st, msg, f) => onStep(id, st, msg, f);
   const { words, notes } = prepared || await prepare(asset, step);
   const notesOut = [...notes];
@@ -94,23 +97,24 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   // Edit.
   step('edit', 'running', 'Choosing the hook and cuts');
   const project = await createProject({ title: title || shortTitle(inRange?.length ? joinWords(cleanWords(inRange).slice(0, 12)) : asset.title) || asset.title, rate: asset.rate });
-  await put('projects', { ...project, quick: { formatId, lengthSec, range, createdAt: now() } });
+  await put('projects', { ...project, goal, quick: { formatId, lengthSec, range, createdAt: now() } });
   let ai = null;
   const dnaOverrides = formatDna(formatId, lengthSec);
   if (useClaude && inRange?.length >= 6 && (await hasClaudeKey())) {
     try {
       step('edit', 'running', 'Claude is watching and reading the recording');
       const frames = await grabFramesAt(asset, directorFrameTimes(inRange, asset.durationSec, 12).filter((t) => !range || (t >= range.start && t <= range.end)), 384).catch(() => []);
-      ai = await directEdit({ project, source: asset, words: inRange, brief, dna: { ...dnaOverrides }, refNotes: `Format: ${format.label}. ${format.hint}`, frames, measures: await get('analyses', asset.id), hints: findRetakes(inRange) });
+      ai = await directEdit({ project, source: asset, words: inRange, brief, goal, dna: { ...dnaOverrides }, refNotes: `Format: ${format.label}. ${format.hint}`, frames, measures: await get('analyses', asset.id), hints: findRetakes(inRange) });
     } catch (e) {
       notesOut.push(`Claude didn't direct this one (${e.message}); the app's own rules edited it.`);
     }
   }
   const bp = await runJob({ station: 'director', type: 'blueprint', label: `Blueprint for ${project.title}`, projectId: project.id }, async () => {
-    const b = await createBlueprint(project, { source: asset, direction: 'dna', brief, ai, range, dnaOverrides });
+    const b = await createBlueprint({ ...project, goal }, { source: asset, direction: 'dna', brief, ai, range, dnaOverrides, goal });
     return { ...b, summary: `Blueprint v${b.version}` };
   });
-  step('edit', 'done', `${bp.summary.retakes ? `${bp.summary.retakes} retake${bp.summary.retakes === 1 ? '' : 's'} removed. ` : ''}${bp.summary.hook ? 'Hook picked.' : 'Kept in order.'}`);
+  const left = bp.summary.dropped?.length || 0;
+  step('edit', 'done', `${bp.summary.kept != null ? `${bp.summary.kept} line${bp.summary.kept === 1 ? '' : 's'} kept${left ? `, ${left} left out` : ''}. ` : ''}${bp.summary.retakes ? `${bp.summary.retakes} retake${bp.summary.retakes === 1 ? '' : 's'} removed. ` : ''}${bp.summary.hook ? 'Opens on the strongest line.' : 'Kept in order.'}`);
 
   // Approve and assemble.
   step('assemble', 'running', 'Putting it together');
@@ -151,7 +155,12 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
 
   // Caption.
   step('caption', 'running', 'Writing');
-  const spoken = inRange?.length ? joinWords(cleanWords(inRange)) : '';
+  // What is actually said in the finished edit, in the order it plays (not the lines cut out).
+  const toSec = (f) => (f * asset.rate.den) / asset.rate.num;
+  const played = words?.length ? (timeline.tracks.find((t) => t.id === 'main')?.clips || [])
+    .filter((c) => c.assetId === asset.id)
+    .flatMap((c) => cleanWords(words).filter((w) => w.s >= toSec(c.srcIn) - 0.05 && w.e <= toSec(c.srcOut) + 0.05)) : [];
+  const spoken = played.length ? joinWords(played) : inRange?.length ? joinWords(cleanWords(inRange)) : '';
   const tags = await usualTags();
   // The title: yours if you gave one, otherwise the strongest line said (not just the first).
   let cap = localCaption({ text: spoken || proj.title, title: title || (spoken ? '' : proj.title), usualTags: tags });
@@ -202,7 +211,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
  * Several posts from one long recording: the strongest parts (whole sentences, no retakes),
  * each edited, captioned and rendered onto the shelf. onPart(i, n, seg) before each one.
  */
-export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec = 40, useClaude = true, onStep = () => {}, onPart = () => {} } = {}) {
+export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec = 40, action = '', useClaude = true, onStep = () => {}, onPart = () => {} } = {}) {
   const prepared = await prepare(asset, onStep);
   if (!prepared.words?.length) throw new Error(`Making several shorts needs a transcript of “${asset.title}”, to find where each part starts and ends. ${prepared.notes[0] || ''}`.trim());
   const used = (await all('posts')).filter((p) => p.sourceAssetId === asset.id && p.range).map((p) => p.range);
@@ -212,7 +221,7 @@ export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec
   const posts = [];
   for (const [i, seg] of segs.entries()) {
     onPart(i, segs.length, seg);
-    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, useClaude, onStep, prepared }));
+    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, action, useClaude, onStep, prepared }));
   }
   return posts;
 }

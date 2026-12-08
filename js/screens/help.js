@@ -56,6 +56,7 @@ const HELP = {
     steps: [
       'Choose or upload a reference video, or paste a TikTok, Instagram or Facebook link and tap the cuts while it plays.',
       'Choose or upload your recording, then press Measure both.',
+      'Say what the video is for (teach, story, promote…) and what viewers should do at the end. The edit opens on the best line for that goal, keeps whole sentences, and cuts greetings, asides and the weakest lines to fit your length.',
       'Pick a creative direction (match, punchier or calmer) and press Create blueprint.',
       'No reference? That works too: the blueprint follows your Editing DNA.',
     ],

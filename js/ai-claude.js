@@ -8,6 +8,7 @@ import { get, put, del, now } from './db.js';
 import { getMeta } from './store.js';
 import { formatSeconds } from './time.js';
 import { sentences } from './words.js';
+import { goalById } from './goals.js';
 
 export const CLAUDE_MODELS = [
   ['claude-opus-5-5', 'Claude Opus 5.5 (best results)'],
@@ -181,7 +182,7 @@ export function parseDnaSuggestion({ setting, value }) {
 const DIRECT_SCHEMA = obj({
   hook: obj({ sentence: { type: 'integer' }, why: str }),
   titleCard: str,
-  cut: arr(obj({ sentence: { type: 'integer' }, reason: { type: 'string', enum: ['retake', 'repeat', 'filler', 'stall', 'off-topic', 'mistake'] }, why: str })),
+  cut: arr(obj({ sentence: { type: 'integer' }, reason: { type: 'string', enum: ['retake', 'repeat', 'filler', 'stall', 'off-topic', 'mistake', 'intro', 'outro', 'length'] }, why: str })),
   trim: arr(obj({ sentence: { type: 'integer' }, words: str, why: str })),
   emphasis: arr(obj({ sentence: { type: 'integer' }, why: str })),
   visualNotes: arr(obj({ atSec: { type: 'number' }, note: str })),
@@ -189,16 +190,27 @@ const DIRECT_SCHEMA = obj({
 });
 
 const DIRECT_SYSTEM = `You are an experienced short-form video editor cutting the creator's own recording into a tight vertical video.
-You get: the transcript as numbered sentences, each with its time, speaking speed, loudness and the pause before it; frames sampled from the video with their times; the creator's brief and Editing DNA; likely retakes the app found by comparing sentences; and sometimes notes on a reference video.
-Edit the way a careful human editor would:
-- hook: the one sentence that makes the strongest opening when moved to the start. It must make sense on its own, without what comes before. Use -1 if the recording already opens well.
-- titleCard: on-screen text for the opening, at most 6 words, in the creator's voice. Empty string for none.
+You get: the transcript as numbered sentences, each with its time, speaking speed, loudness and the pause before it; frames sampled from the video with their times; what the video is for (its goal, who it is for and what viewers should do at the end), the creator's brief and Editing DNA with a target length; likely retakes the app found by comparing sentences; and sometimes notes on a reference video.
+Edit the way a careful professional editor would, toward the goal:
+- Teach: open on the problem or the promise, keep every step in order, cut warm-up and asides. Tell a story: open on the moment of tension without giving the ending away, keep time order. Sell or promote: open on the problem or the result, keep the benefits and the offer, end on what to do. Opinion: open on the boldest line, keep the reasons. News: open on the news itself. Entertain: keep the punchline last. Just tidy: keep everything in order, cut only retakes and stumbles.
+- Work in whole sentences: never leave a sentence half said, and never keep a sentence whose meaning depends on one you cut.
+- Fit the target length: if the kept sentences run clearly longer, cut the ones that add least to the goal (reason "length"), until it fits. Never cut the hook or the call to action for length.
+- Cut greetings and channel housekeeping before the point (reason "intro") and sign-offs after it (reason "outro"); the video starts on substance and ends on its last point or the call to action.
+- hook: the one sentence that makes the strongest opening for this goal when moved to the start. It must make sense on its own, without what comes before. Use -1 if the recording already opens well.
+- titleCard: on-screen text for the opening, at most 6 words, in the creator's voice, that states the promise of the video for this audience. Empty string for none.
 - cut: whole sentences to remove. A retake (a line restarted or said again: keep the LAST complete take, cut the earlier ones), a repeat of a point already made, filler, a stall, an off-topic aside, or a mistake the speaker corrects. Keep the meaning and the order of the argument intact. Never cut the hook. When unsure, keep it.
 - trim: words to remove inside a sentence that is otherwise kept: a stumble, a false start at its beginning ("So, um, basically"), a trailing "you know". Copy the words exactly as they appear in the transcript, consecutive, and only remove what a viewer won't miss. Leave it empty when nothing needs trimming.
 - emphasis: up to one sentence in five where a punch-in (a slight zoom) would land the key point or the punchline.
 - visualNotes: anything in the frames that matters to the edit: blur, bad framing, a frame where the speaker looks away or is cut off, something on screen to cover with B-roll. Use the frame's time. Leave it empty if the frames look fine. Only describe what the frames show.
 - notes: one or two sentences for the creator about the edit.
 Explain each choice in "why" by pointing at the transcript text, the measured numbers or a frame time.`;
+
+// What the video is for, as Claude reads it.
+function goalText(goal) {
+  const g = goal?.id ? goalById(goal.id) : null;
+  if (!g) return 'Goal: not set. Tidy and tighten without changing the order unless the opening is weak.';
+  return [`Goal: ${g.label}. ${g.hint}`, goal.audience ? `For: ${goal.audience}.` : '', goal.action ? `At the end viewers should: ${goal.action}. If the creator says this (or something close), that line goes last.` : ''].filter(Boolean).join('\n');
+}
 
 // Per-sentence facts from the measurements: speed, loudness, the pause before it.
 function sentenceFacts(list, measures) {
@@ -236,13 +248,14 @@ export function locateWords(sentenceWords, quoted) {
  * Claude directs the edit. frames: [{ sec, blob }] sampled from the recording (optional);
  * measures: the recording's analysis (levels, silences), optional; hints: likely retakes.
  */
-export async function directEdit({ project, source, words, brief, dna, refNotes, frames = [], measures = null, hints = [] }) {
+export async function directEdit({ project, source, words, brief, goal = null, dna, refNotes, frames = [], measures = null, hints = [] }) {
   const list = sentences(words);
   if (list.length < 2) throw new Error('The transcript is too short for Claude to direct. Transcribe the recording first.');
   const facts = sentenceFacts(list, measures);
   const numbered = list.map((x, i) => `${i}. [${formatSeconds(x.start)}–${formatSeconds(x.end)}; ${facts[i]}] ${x.text}`).join('\n');
   const content = [{ type: 'text', text: [
     `Project: ${project.title}. Recording: “${source.title}”, ${formatSeconds(source.durationSec)} long. Target length: ${dna.targetLengthSec} s. Pacing: ${dna.pacing}.`,
+    goalText(goal),
     brief ? `Brief:\n${brief}` : 'No brief.',
     refNotes ? `Reference notes:\n${refNotes}` : '',
     hints.length ? `Likely retakes found by comparing sentences (check them):\n${hints.map((x) => `- [${formatSeconds(x.start)}] “${x.text}”: ${x.why}`).join('\n')}` : '',

@@ -272,7 +272,9 @@ async function planBroll(transcript, broll, dna) {
 
 // range: { start, end } seconds to edit only part of the recording. dnaOverrides: settings for
 // this blueprint only (a Quick Post format), on top of the active Editing DNA.
-export async function createBlueprint(project, { source, reference = null, direction, brief = '', ai = null, range = null, dnaOverrides = null }) {
+export async function createBlueprint(project, { source, reference = null, direction, brief = '', ai = null, range = null, dnaOverrides = null, goal = undefined }) {
+  // The goal of the video: given for this blueprint, else the project's.
+  const g = goal === undefined ? project.goal || null : goal;
   if (!source) throw new Error('Pick the original recording to edit first.');
   if (!source.durationSec) throw new Error(`“${source.title}” has no duration. Re-import it.`);
   const active = await activeDna();
@@ -300,6 +302,7 @@ export async function createBlueprint(project, { source, reference = null, direc
     dna: dna.prefs,
     direction: refAnalysis?.avgShotSec ? direction : 'dna',
     brief,
+    goal: g,
     broll,
     music,
     range,
@@ -312,6 +315,7 @@ export async function createBlueprint(project, { source, reference = null, direc
     status: 'review',
     direction,
     brief,
+    goal: g,
     sourceAssetId: source.id,
     referenceAssetId: reference?.id || null,
     dnaVersionId: dna.id,
@@ -327,7 +331,7 @@ export async function createBlueprint(project, { source, reference = null, direc
     for (const b of prev) if (b.status !== 'superseded') st.blueprints.put({ ...b, status: 'superseded' });
     st.blueprints.put(bp);
     for (const r of rows) st.suggestions.put(r);
-    st.projects.put({ ...project, sourceAssetId: source.id, referenceAssetId: reference?.id || project.referenceAssetId || null, updatedAt: now() });
+    st.projects.put({ ...project, goal: g, sourceAssetId: source.id, referenceAssetId: reference?.id || project.referenceAssetId || null, updatedAt: now() });
   });
   return bp;
 }

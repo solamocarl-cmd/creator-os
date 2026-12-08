@@ -19,6 +19,8 @@ import { TimelinePlayer } from '../preview.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
 import { blackPicture, blackPictureNotice, conversionState, whileShown } from './convert-ui.js';
+import { goalFields } from './goal-ui.js';
+import { goalById } from '../goals.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -104,6 +106,7 @@ async function overviewTab(body, project, { rerender }) {
   const videos = assets.filter((a) => a.kind === 'video');
   const title = h('input', { type: 'text', value: project.title, id: 'ov-title' });
   const notes = h('textarea', { rows: 3, id: 'ov-notes' }, project.notes || '');
+  const goal = goalFields(project.goal, { idPrefix: 'ov-goal' });
   const aspect = aspectPicker(project.aspect, { id: 'ov-aspect', video: assets.find((a) => a.id === project.sourceAssetId) });
   const fit = select(FIT_MODES, project.fit || 'fill', { id: 'ov-fit' });
   const rate = select(RATE_OPTIONS.some(([k]) => k === rateKey(project.rate)) ? RATE_OPTIONS : [[rateKey(project.rate), rateLabel(project.rate)], ...RATE_OPTIONS], rateKey(project.rate), { id: 'ov-rate' });
@@ -124,7 +127,8 @@ async function overviewTab(body, project, { rerender }) {
     h('section', { class: 'panel' },
       h('div', { class: 'form' },
         field('Title', title),
-        field('Notes', notes),
+        field('Notes', notes, 'The first line becomes the title card. Words here also pick matching B-roll.'),
+        goal.el,
         h('div', { class: 'row-2' }, field('Format', aspect, 'Any ratio. You can also change it next to the preview on the Timeline.'), field('Frame rate', rate, 'Changing it converts every timeline position to the new rate.')),
         field('Pictures that don’t match the format', fit),
         h('div', { class: 'row-2' }, field('Original recording', source), field('Reference', reference, 'Used for measurement only.'))),
@@ -162,7 +166,7 @@ async function overviewTab(body, project, { rerender }) {
       }
       project.rate = newRate;
     }
-    Object.assign(project, { title: title.value.trim() || project.title, notes: notes.value, aspect: aspect.value || project.aspect, fit: fit.value, sourceAssetId: source.value || null, referenceAssetId: reference.value || null });
+    Object.assign(project, { title: title.value.trim() || project.title, notes: notes.value, goal: goal.value(), aspect: aspect.value || project.aspect, fit: fit.value, sourceAssetId: source.value || null, referenceAssetId: reference.value || null });
     await saveProject(project);
     toast('Saved');
     rerender();
@@ -234,7 +238,8 @@ async function blueprintTab(body, project, { show }) {
         current.summary.silenceNote ? ` ${current.summary.silenceNote}.` : '',
         current.sourceMeasured ? '' : ' The recording wasn’t measured, so pauses and the hook weren’t detected. Measure it in the Reference Lab for a tighter plan.',
       ].join('')),
-      current.summary.hook?.text ? h('p', { class: 'small' }, h('strong', null, current.summary.hook.ai ? 'Opening line (chosen by Claude): ' : 'Opening line: '), `“${current.summary.hook.text}”`) : null,
+      current.summary.goal ? h('p', { class: 'small' }, h('strong', null, 'Cut toward: '), `${goalById(current.summary.goal)?.label || current.summary.goal}${current.goal?.action ? `, ending on “${current.goal.action}”` : ''}. ${current.summary.kept != null ? `${current.summary.kept} line${current.summary.kept === 1 ? '' : 's'} kept${current.summary.dropped?.length ? `, ${current.summary.dropped.length} left out (see the Edit note below)` : ''}.` : ''}`) : null,
+      current.summary.hook?.text ? h('p', { class: 'small' }, h('strong', null, current.summary.hook.ai ? 'Opening line (chosen by Claude): ' : 'Opening line: '), `“${current.summary.hook.text}”`, current.summary.hook.why && !current.summary.hook.ai ? h('span', { class: 'muted' }, ` ${current.summary.hook.why}`) : null) : null,
       current.summary.aiNotes ? h('div', { class: 'callout-soft panel-inner' }, h('p', { class: 'small' }, h('strong', null, 'Claude’s notes: '), current.summary.aiNotes), h('p', { class: 'muted small' }, `${claudeCounts(current.summary)}Written by ${current.summary.aiModel}. Each choice below is a suggestion you can reject.`)) : null,
       current.summary.retakes ? h('p', { class: 'small' }, `${current.summary.retakes} retake${current.summary.retakes === 1 ? '' : 's'} or filler line${current.summary.retakes === 1 ? '' : 's'} left out (found in the transcript; see the note below).`) : null,
       !current.summary.transcribed && current.sourceMeasured ? h('p', { class: 'muted small' }, 'Tip: transcribe the recording in the Footage Library for cuts between words, an opening line, and automatic captions.') : null,

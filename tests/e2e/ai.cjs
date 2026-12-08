@@ -326,9 +326,13 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   // Blueprint directed by Claude
   assert(await page.isChecked('#bp-claude'), 'Let Claude direct is on when a key and transcript exist');
   await page.fill('#brief', 'A walk downtown\ncity, night, lights');
+  await page.selectOption('#bp-goal-id', 'story');
+  await page.fill('#bp-goal-action', 'Subscribe for more city walks');
   await page.click('#create-bp');
   await page.waitForSelector('.suggestions .sugg', { timeout: 60000 });
   const dirReq = claudeRequests[1];
+  assert(/Goal: Tell a story/.test(dirReq.body.messages[0].content[0].text) && /viewers should: Subscribe for more city walks/.test(dirReq.body.messages[0].content[0].text), 'Claude is told what the video is for and the call to action');
+  assert(/whole sentences/.test(dirReq.body.system) && dirReq.body.output_config.format.schema.properties.cut.items.properties.reason.enum.includes('length'), 'Claude is asked to fit the length in whole sentences');
   assert(/0\. \[.*\] Hi, welcome back/i.test(dirReq.body.messages[0].content[0].text), 'transcript sent as numbered sentences');
   const dirImages = dirReq.body.messages[0].content.filter((c) => c.type === 'image');
   assert(dirImages.length >= 4 && dirImages.every((i) => i.source.media_type === 'image/jpeg' && i.source.data.length > 1000), `Claude is shown ${dirImages.length} frames from the recording`);
@@ -346,6 +350,10 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   assert(/1 sentence cut, 1 stumble trimmed, 1 line marked for a punch-in\./.test(head), 'the summary counts every kind of choice Claude made');
   const sugg = await page.$$eval('.sugg', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
   assert(sugg.some((s) => /Title written by Claude/.test(s)), 'Claude title card is a suggestion');
+  assert(sugg.some((s) => /^Edit: \d+ of \d+ lines? kept/.test(s.trim()) || /Edit: \d+ of \d+ line/.test(s)), 'an edit report lists what was kept and left out');
+  // The recording says the call to action, so it plays last with its captions, and no card hides them.
+  assert(sugg.some((s) => /Ends on your call to action: “If you like this video, subscribe for more city walks\.”/.test(s)), 'the spoken call to action plays last');
+  assert(!sugg.some((s) => /^\s*Call to action/.test(s)), 'no end card over a call to action that is said');
   assert(sugg.some((s) => /Claude cut 1 sentence/.test(s)), 'Claude cut is a suggestion, out-of-range sentence ignored');
   assert(sugg.some((s) => /Claude looked at the footage: 1 note/.test(s) && /test pattern fills the frame/.test(s)), 'what Claude saw in the frames is a note');
   assert(sugg.some((s) => /for emphasis\. Claude: The skyline line is the payoff/.test(s)), 'the emphasised line gets a punch-in, with Claude\'s reason');
@@ -360,10 +368,11 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   const tl = await appEval(page, async () => {
     const { all } = await import('./js/db.js');
     const t = (await all('timelines'))[0];
-    return { caps: t.tracks.find((x) => x.id === 'captions').clips, main: t.tracks.find((x) => x.id === 'main').clips.length };
+    return { caps: t.tracks.find((x) => x.id === 'captions').clips, main: t.tracks.find((x) => x.id === 'main').clips.length, shots: t.tracks.find((x) => x.id === 'main').clips.map((c) => `${c.start}+${c.duration} [${c.srcIn}-${c.srcOut}]`) };
   });
   const auto = tl.caps.filter((c) => c.auto);
   log('captions:', auto.slice(0, 6).map((c) => c.text).join(' | '));
+  log('shots:', tl.shots.join(' '), '| cards:', tl.caps.filter((c) => !c.auto).map((c) => `${c.start}+${c.duration} ${c.text}`).join(' / '));
   assert(auto.length >= 5, `${auto.length} captions made from the transcript`);
   assert(!auto.some((c) => /if you like/i.test(c.text)), 'words Claude trimmed have no captions');
   assert(auto.every((c) => c.text.split(' ').length <= 4), 'captions are short phrases');

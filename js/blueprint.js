@@ -4,7 +4,9 @@
 
 import { secondsToFrames, framesToSeconds, formatSeconds } from './time.js';
 import { sourceDuration, newTimeline, rippleMain, getTrack, sortTrack } from './timeline.js';
-import { cleanWords, pausesFromWords, sentenceAt, nearestGap, applyAutoCaptions, findRetakes } from './words.js';
+import { cleanWords, pausesFromWords, nearestGap, applyAutoCaptions, findRetakes } from './words.js';
+import { planCut } from './editplan.js';
+import { goalById } from './goals.js';
 
 export const DEFAULT_DNA = {
   targetLengthSec: 45,
@@ -207,109 +209,206 @@ export function generateSuggestions(input) {
   for (const t of aiTrims) regions = subtract(regions, { start: Math.max(0, t.start - 0.02), end: Math.min(D, t.end + 0.02) });
   const aiEmphasis = (input.aiEmphasis || []).filter((e) => e.end > e.start);
 
-  // 2. Hook
+  // 2–4. What plays, in which order, cut into shots.
+  // With a transcript the edit is planned in whole sentences toward the video's goal
+  // (editplan.js); without one, from the measured audio.
+  const shot = targetShotLength(direction, dna, refMeasures);
   const hookSec = Math.min(dna.hookSeconds, D);
-  let hook = null;
+  const span = range ? range.end - range.start : D;
+  const target = Math.min(dna.targetLengthSec || span, span);
+  const goal = input.goal?.id ? goalById(input.goal.id) : null;
+  const action = String(input.goal?.action || '').trim();
   const aiHook = input.aiHook && input.aiHook.end > input.aiHook.start ? input.aiHook : null;
-  if (aiHook && aiHook.start > (range ? range.start + 0.5 : 0.5) && inRange(aiHook)) {
-    hook = { start: Math.max(0, aiHook.start - 0.05), end: Math.min(D, aiHook.end + 0.1), text: aiHook.text, why: aiHook.why, ai: true };
-  } else if (dna.hookStrategy === 'loudest' && !range && sourceMeasures?.loudest && sourceMeasures.loudest.start > hookSec) {
-    const s = sourceMeasures.loudest.start;
-    const line = words ? sentenceAt(words, s + 0.5) : null;
-    if (line && line.start > 0.5 && line.end - line.start <= Math.max(hookSec * 2, 6)) {
-      hook = { start: Math.max(0, line.start - 0.05), end: Math.min(D, line.end + 0.1), text: line.text };
-    } else {
-      // No transcript: start where a pause ends and stop where one starts, so the hook
-      // doesn't begin or end mid-word. Failing that, at the quietest moment nearby.
+  let hook = null;
+  let edit = null; // the sentence plan, with a transcript
+  const shots = []; // { a, b, isHook, why: [], emph, words? }
+  const Z = Math.round((dna.punchInZoom - 1) * 100);
+  const trimNote = (a) => aiTrims.filter((x) => Math.abs(x.end + 0.02 - a) < 0.05 || (x.end <= a + 0.05 && x.end > a - 0.4)).map((t) => `Starts right after “${t.text}”, which Claude trimmed: ${t.why}`);
+
+  if (words) {
+    edit = planCut(words, {
+      goal,
+      brief,
+      action,
+      targetSec: target,
+      minSilenceSec: dna.trimSilence ? dna.minSilenceSec : 0,
+      hookStrategy: dna.hookStrategy,
+      range,
+      durationSec: D,
+      measures: sourceMeasures,
+      remove: [
+        ...aiCuts.map((c) => ({ start: c.start, end: c.end, reason: c.reason || 'claude', why: `Claude: ${c.why || 'cut'}` })),
+        ...retakes.map((r) => ({ start: r.start, end: r.end, reason: r.kind || 'retake', why: r.why })),
+      ],
+      trims: aiTrims,
+      aiHook: aiHook && inRange(aiHook) ? aiHook : null,
+      loudest: !range ? sourceMeasures?.loudest || null : null,
+    });
+    // Nothing usable in the transcript (e.g. words timed past the end): cut from the sound.
+    if (!edit.segments.length) edit = null;
+  }
+  if (edit) {
+    if (edit.hook) hook = { start: edit.segments.find((s) => s.isHook)?.start ?? edit.hook.start, end: edit.segments.find((s) => s.isHook)?.end ?? edit.hook.end, text: edit.hook.text, why: edit.hook.why, ai: edit.hook.ai };
+    const droppedBetween = (x, y) => edit.dropped.filter((d) => d.start >= x - 0.05 && d.end <= y + 0.05);
+    let prevEnd = null;
+    for (const seg of edit.segments) {
+      const ws = seg.words;
+      // Shot boundaries inside a segment: sentence ends first, then commas, then any gap,
+      // only when the segment is clearly longer than the pacing asks for.
+      const bounds = [seg.start];
+      if (!seg.isHook) {
+        let a = seg.start;
+        while (seg.end - a > shot.sec * 1.7) {
+          let best = null;
+          for (let k = 1; k < ws.length; k++) {
+            const t = (ws[k - 1].e + ws[k].s) / 2;
+            if (t < a + shot.sec * 0.6 || t > Math.min(seg.end - 1, a + shot.sec * 1.6)) continue;
+            const strong = /[.!?]["”']?$/.test(ws[k - 1].w) ? 2 : /[,;:—–-]["”']?$/.test(ws[k - 1].w) ? 1 : 0;
+            if (!strong && seg.end - a < shot.sec * 2.5) continue;
+            const cost = -strong * 10 + Math.abs(t - (a + shot.sec)) + (ws[k].s - ws[k - 1].e < 0.04 ? 1 : 0);
+            if (!best || cost < best.cost) best = { cost, t: cutBetweenWords(words, t, ws[k - 1].e - 0.02, ws[k].s + 0.02, sourceMeasures), strong };
+          }
+          if (!best) break;
+          bounds.push(best.t);
+          a = best.t;
+        }
+      }
+      bounds.push(seg.end);
+      for (let i = 0; i + 1 < bounds.length; i++) {
+        const a = bounds[i];
+        const b = bounds[i + 1];
+        const inShot = ws.filter((w) => w.s >= a - 0.05 && w.e <= b + 0.05);
+        const text = inShot.map((w) => w.w).join(' ');
+        const why = [];
+        if (seg.isHook && hook?.ai) why.push(`Claude picked this line as the hook: “${hook.text}” (${formatSeconds(a)}–${formatSeconds(b)}). ${hook.why || ''}`.trim());
+        else if (seg.isHook) why.push(`Opens on “${hook.text}” (${formatSeconds(a)}–${formatSeconds(b)}). ${hook.why}${/loudest/.test(hook.why) ? ' It is the loudest sentence.' : ''}`);
+        else {
+          why.push(`“${text.length > 90 ? `${text.slice(0, 87)}…` : text}”`);
+          if (i > 0) why.push(`Cut ${/[.!?]["”']?$/.test(inShot[0] ? ws[ws.indexOf(inShot[0]) - 1]?.w || '' : '') ? 'on a sentence end' : 'between words'} to follow ${shot.why}.`);
+          else if (prevEnd !== null) {
+            const skipped = a > prevEnd ? droppedBetween(prevEnd, a) : [];
+            const movedHook = hook && hook.start >= prevEnd - 0.3 && hook.end <= a + 0.3;
+            if (skipped.length) why.push(`Jumps past ${skipped.map((d) => `“${d.text.length > 50 ? `${d.text.slice(0, 47)}…` : d.text}” (${d.reason})`).join(', ')}.`);
+            if (movedHook) why.push('Picks up after the opening line, which plays first.');
+            else if (!skipped.length && a - prevEnd > 0.3) why.push(`A ${(a - prevEnd).toFixed(1)} s pause before it is cut.`);
+          } else if (a > (range ? range.start : 0) + 0.5) {
+            const skipped = droppedBetween(range ? range.start : 0, a);
+            if (skipped.length) why.push(`Starts after ${skipped.map((d) => `“${d.text.length > 50 ? `${d.text.slice(0, 47)}…` : d.text}” (${d.reason})`).join(', ')}.`);
+          }
+          why.push(...trimNote(a));
+        }
+        shots.push({ a, b, isHook: !!seg.isHook, why, words: inShot });
+      }
+      if (!seg.isHook) prevEnd = seg.end;
+    }
+  } else {
+    // 2. Hook from the loudest stretch, starting and ending on pauses.
+    const aiOk = aiHook && aiHook.start > (range ? range.start + 0.5 : 0.5) && inRange(aiHook);
+    if (aiOk) {
+      hook = { start: Math.max(0, aiHook.start - 0.05), end: Math.min(D, aiHook.end + 0.1), text: aiHook.text, why: aiHook.why, ai: true };
+    } else if (dna.hookStrategy === 'loudest' && !range && sourceMeasures?.loudest && sourceMeasures.loudest.start > hookSec) {
+      const s = sourceMeasures.loudest.start;
       const m = sourceMeasures;
       const from = pauseEdge(m.silences, s, -1, 1.5) ?? quietestPoint(m.levels, m.levelStepSec, s, 0, D);
       const want = from + hookSec;
       const to = pauseEdge(m.silences, want, 1, 1.5) ?? quietestPoint(m.levels, m.levelStepSec, want, from + 1, D);
       hook = { start: Math.max(0, from), end: Math.min(D, Math.max(from + 1, to)), snapped: true };
     }
-  }
+    if (hook) regions = subtract(regions, hook);
 
-  if (hook) regions = subtract(regions, hook);
-
-  // 3. Fit to target length
-  const span = range ? range.end - range.start : D;
-  const target = Math.min(dna.targetLengthSec || span, span);
-  const chosen = [];
-  let total = 0;
-  if (hook) {
-    chosen.push({ ...hook, isHook: true });
-    total += hook.end - hook.start;
-  }
-  for (const r of regions) {
-    if (total >= target - 0.05) break;
-    const len = r.end - r.start;
-    const take = Math.min(len, target - total);
-    if (take < 0.3) break;
-    chosen.push({ ...r, end: r.start + take, trimmed: take < len - 0.01 });
-    total += take;
-  }
-
-  // 4. Split into shots
-  const shot = targetShotLength(direction, dna, refMeasures);
-  let cursor = 0;
-  let order = 0;
-  const placed = []; // { a, b, start } source seconds -> timeline frame, for B-roll timing
-  for (const seg of chosen) {
-    const len = seg.end - seg.start;
-    const pieces = seg.isHook || len < shot.sec * 1.5 ? 1 : Math.max(1, Math.round(len / shot.sec));
-    // Cut points sit in the gap between words when there is a transcript.
-    const bounds = [seg.start];
-    for (let i = 1; i < pieces; i++) {
-      const raw = seg.start + (len * i) / pieces;
-      const lo = bounds[i - 1] + 0.5;
-      const hi = seg.end - 0.5;
-      // Between words when there's a transcript; otherwise at the quietest moment nearby.
-      bounds.push(words ? cutBetweenWords(words, raw, lo, hi, sourceMeasures) : quietestPoint(sourceMeasures?.levels, sourceMeasures?.levelStepSec, raw, lo, hi));
+    // 3. Fit to the target length. When a part must be shortened, it ends where a pause
+    // starts or at the quietest moment before the limit, not in the middle of a word.
+    const chosen = [];
+    let total = 0;
+    if (hook) {
+      chosen.push({ ...hook, isHook: true });
+      total += hook.end - hook.start;
     }
-    bounds.push(seg.end);
-    for (let i = 0; i < pieces; i++) {
-      const a = bounds[i];
-      const b = bounds[i + 1];
-      const srcIn = secondsToFrames(a, aRate);
-      const srcOut = Math.max(srcIn + 1, secondsToFrames(b, aRate));
-      const duration = sourceDuration(srcIn, srcOut, aRate, pRate);
-      // Punch in where Claude marked a key line; otherwise on alternate shots to hide jump cuts.
-      const emph = dna.punchIns ? aiEmphasis.find((e) => a < e.end - 0.1 && b > e.start + 0.1) : null;
-      const punch = emph ? !seg.isHook : !aiEmphasis.length && dna.punchIns && pieces > 1 && i % 2 === 1;
-      const why = [];
-      if (seg.isHook && seg.ai) {
-        why.push(`Claude picked this line as the hook: “${seg.text}” (${formatSeconds(a)}–${formatSeconds(b)}). ${seg.why || ''}`.trim());
-      } else if (seg.isHook && seg.text) {
-        why.push(`Opens on the loudest sentence: “${seg.text}” (${formatSeconds(a)}–${formatSeconds(b)}). Check that it makes sense out of context.`);
-      } else if (seg.isHook) {
-        why.push(`Opens on the loudest stretch of the recording (${formatSeconds(a)}–${formatSeconds(b)}), which often carries the strongest line${seg.snapped ? ', starting and ending on pauses' : ''}. Check that it makes sense out of context.`);
-      } else {
-        if (pieces > 1) why.push(`Split into ${pieces} shots of about ${(len / pieces).toFixed(1)}s to follow ${shot.why}${words ? ', cutting between words' : sourceMeasures?.levels?.length ? ', cutting at the quietest moment nearby' : ''}.`);
-        if (punch && emph) why.push(`Punch-in of ${Math.round((dna.punchInZoom - 1) * 100)}% for emphasis. Claude: ${emph.why}`);
-        else if (punch) why.push(`Punch-in of ${Math.round((dna.punchInZoom - 1) * 100)}% hides the jump cut.`);
-        for (const t of aiTrims.filter((x) => Math.abs(x.end + 0.02 - a) < 0.05)) why.push(`Starts right after “${t.text}”, which Claude trimmed: ${t.why}`);
-        if (i === pieces - 1 && seg.after) why.push(`Ends before a pause at ${formatSeconds(seg.after[0])}–${formatSeconds(seg.after[1])}.`);
-        if (seg.trimmed && i === pieces - 1) why.push(`Trimmed so the edit fits your ${dna.targetLengthSec}s target length.`);
+    for (const r of regions) {
+      if (total >= target - 0.05) break;
+      const len = r.end - r.start;
+      let take = Math.min(len, target - total);
+      if (take < len - 0.01) {
+        const limit = r.start + take;
+        const m = sourceMeasures;
+        const edge = (m?.silences || []).map(([x]) => x).filter((x) => x > r.start + 1 && x <= limit + 0.3).pop();
+        const end = edge ?? (m?.levels?.length ? quietestPoint(m.levels, m.levelStepSec, limit - 0.4, Math.max(r.start + 1, limit - 1.5), limit, 1.5) : limit);
+        take = Math.max(0.3, Math.min(len, end - r.start));
       }
-      if (!why.length) why.push('Kept as recorded.');
-      push({
-        order: order++,
-        action: seg.isHook ? 'cut' : 'main_clip',
-        track: 'main',
-        title: seg.isHook ? 'Hook' : `Shot ${order}`,
-        instruction: seg.isHook ? 'Open on this moment, then continue from the start of the recording.' : punch ? 'Punch in on this shot.' : '',
-        rationale: why.join(' '),
-        evidence: [{ label: 'Source in', sec: a }, { label: 'Source out', sec: b }],
-        assetId: source.id,
-        srcIn,
-        srcOut,
-        start: cursor,
-        duration,
-        zoom: punch ? dna.punchInZoom : 1,
-      });
-      placed.push({ a, b, start: cursor, isHook: !!seg.isHook });
-      cursor += duration;
+      if (take < 0.3) break;
+      chosen.push({ ...r, end: r.start + take, trimmed: take < len - 0.01 });
+      total += take;
     }
+
+    // 4. Split into shots on the pacing, at the quietest moment near each cut.
+    for (const seg of chosen) {
+      const len = seg.end - seg.start;
+      const pieces = seg.isHook || len < shot.sec * 1.5 ? 1 : Math.max(1, Math.round(len / shot.sec));
+      const bounds = [seg.start];
+      for (let i = 1; i < pieces; i++) {
+        const raw = seg.start + (len * i) / pieces;
+        bounds.push(quietestPoint(sourceMeasures?.levels, sourceMeasures?.levelStepSec, raw, bounds[i - 1] + 0.5, seg.end - 0.5));
+      }
+      bounds.push(seg.end);
+      for (let i = 0; i < pieces; i++) {
+        const a = bounds[i];
+        const b = bounds[i + 1];
+        const why = [];
+        if (seg.isHook && seg.ai) why.push(`Claude picked this line as the hook: “${seg.text}” (${formatSeconds(a)}–${formatSeconds(b)}). ${seg.why || ''}`.trim());
+        else if (seg.isHook) why.push(`Opens on the loudest stretch of the recording (${formatSeconds(a)}–${formatSeconds(b)}), which often carries the strongest line${seg.snapped ? ', starting and ending on pauses' : ''}. Check that it makes sense out of context.`);
+        else {
+          if (pieces > 1) why.push(`Split into ${pieces} shots of about ${(len / pieces).toFixed(1)}s to follow ${shot.why}${sourceMeasures?.levels?.length ? ', cutting at the quietest moment nearby' : ''}.`);
+          why.push(...trimNote(a));
+          if (i === pieces - 1 && seg.after) why.push(`Ends before a pause at ${formatSeconds(seg.after[0])}–${formatSeconds(seg.after[1])}.`);
+          if (seg.trimmed && i === pieces - 1) why.push(`Shortened so the edit fits your ${dna.targetLengthSec}s target length, ending ${sourceMeasures?.silences?.length || sourceMeasures?.levels?.length ? 'where the voice drops' : 'at the limit'}. Transcribe the recording to cut in whole sentences instead.`);
+        }
+        shots.push({ a, b, isHook: !!seg.isHook, why });
+      }
+    }
+  }
+
+  // Framing: every cut on the same camera changes the framing (punch in, then out), so no
+  // cut reads as a jump. Where Claude marked a key line, the punch-in lands on it instead.
+  let order = 0;
+  let cursor = 0;
+  let prevZoomed = true; // the first shot is wide
+  const placed = []; // { a, b, start, isHook, words } source seconds -> timeline frame
+  for (const sh of shots) {
+    const a = Math.max(0, Math.min(sh.a, D));
+    const b = Math.min(sh.b, D);
+    if (b - a < 0.1) continue;
+    const srcIn = secondsToFrames(a, aRate);
+    const srcOut = Math.max(srcIn + 1, secondsToFrames(b, aRate));
+    const duration = sourceDuration(srcIn, srcOut, aRate, pRate);
+    const emph = dna.punchIns ? aiEmphasis.find((e) => a < e.end - 0.1 && b > e.start + 0.1) : null;
+    let punch = false;
+    if (dna.punchIns && !sh.isHook) {
+      if (emph) punch = true;
+      else if (aiEmphasis.length) punch = false;
+      else punch = !prevZoomed && shots.length > 1;
+    }
+    const why = [...sh.why];
+    if (punch && emph) why.push(`Punch-in of ${Z}% for emphasis. Claude: ${emph.why}`);
+    else if (punch) why.push(`Punch-in of ${Z}% so the cut from the shot before doesn't jump.`);
+    if (!why.length) why.push('Kept as recorded.');
+    push({
+      order: order++,
+      action: sh.isHook ? 'cut' : 'main_clip',
+      track: 'main',
+      title: sh.isHook ? 'Hook' : `Shot ${order}`,
+      instruction: sh.isHook ? 'Open on this moment, then continue from the start of the recording.' : punch ? 'Punch in on this shot.' : '',
+      rationale: why.join(' '),
+      evidence: [{ label: 'Source in', sec: a }, { label: 'Source out', sec: b }],
+      assetId: source.id,
+      srcIn,
+      srcOut,
+      start: cursor,
+      duration,
+      zoom: punch ? dna.punchInZoom : 1,
+    });
+    placed.push({ a, b, start: cursor, isHook: sh.isHook, words: sh.words || null });
+    prevZoomed = punch;
+    cursor += duration;
   }
   const totalFrames = cursor;
   const totalSec = framesToSeconds(totalFrames, pRate);
@@ -320,6 +419,15 @@ export function generateSuggestions(input) {
     const p = placed.find((x) => !x.isHook && sec >= x.a && sec < x.b);
     return p ? p.start + secondsToFrames(sec - p.a, pRate) : null;
   };
+  // Cutaways stay off the hook (the face sells the opening) and off the call to action.
+  const hookEndF = placed.filter((p) => p.isHook).reduce((x, p) => p.start + secondsToFrames(p.b - p.a, pRate), 0);
+  const ctaSpoken = edit ? placed.find((p) => p.words?.some((w) => edit.kept.some((k) => k.kind === 'cta' && w.s >= k.start - 0.05 && w.e <= k.end + 0.05))) : null;
+  const ctaCardSec = dna.ctaText || (action && !ctaSpoken) ? 2 : 0;
+  const quietFromF = Math.min(totalFrames - secondsToFrames(ctaCardSec, pRate), ctaSpoken ? ctaSpoken.start : Infinity);
+  const freeAt = (f, len) => f >= Math.max(hookEndF, secondsToFrames(hookSec + 0.5, pRate)) && f + len <= quietFromF;
+  // Sentence starts on the timeline, so a cutaway begins with a thought rather than inside one.
+  const lineStarts = [];
+  if (edit) for (const p of placed) if (!p.isHook) for (const k of edit.kept) if (k.start >= p.a - 0.3 && k.start < p.b) lineStarts.push(p.start + secondsToFrames(Math.max(0, k.start - p.a), pRate));
   const plan = dna.brollEverySec > 0 ? (input.brollPlan || []) : [];
   const brollAssets = new Map((input.broll || []).map((a) => [a.id, a]));
   let planned = 0;
@@ -327,9 +435,9 @@ export function generateSuggestions(input) {
   for (const item of plan) {
     const a = brollAssets.get(item.assetId);
     const f = toTimeline(item.start + 0.15);
-    if (!a || f === null || f < secondsToFrames(hookSec + 0.5, pRate)) continue;
+    if (!a || f === null || !freeAt(f, secondsToFrames(1, pRate))) continue;
     const lenSec = Math.min(dna.brollLengthSec, Math.max(1.2, item.end - item.start + 0.3), a.durationSec);
-    const duration = Math.min(secondsToFrames(lenSec, pRate), totalFrames - f - 1);
+    const duration = Math.min(secondsToFrames(lenSec, pRate), quietFromF - f - 1);
     if (duration < secondsToFrames(1, pRate) || f < lastEnd + secondsToFrames(1.5, pRate)) continue;
     const from = Math.max(0, Math.min(a.durationSec - lenSec, item.sec - lenSec / 2));
     const srcIn = secondsToFrames(from, a.rate);
@@ -351,32 +459,49 @@ export function generateSuggestions(input) {
     lastEnd = f + duration;
     planned++;
   }
+  let brollSkipped = null;
   if (dna.brollEverySec > 0 && !planned) {
-    const ranked = rankFootage(input.broll || [], brief);
+    // Without a visual match, only clips whose title or tags share words with the brief or
+    // the call to action are used, each at most twice. Unrelated footage is worse than none.
+    const library = input.broll || [];
+    const ranked = rankFootage(library, [brief, action].join(' ')).filter((r) => r.score > 0);
     const lenSec = dna.brollLengthSec;
-    let k = 0;
+    const lenF = secondsToFrames(lenSec, pRate);
+    const slots = [];
     for (let t = Math.max(dna.brollEverySec, hookSec + 0.5); t + lenSec <= totalSec - 0.5; t += dna.brollEverySec) {
+      let f = secondsToFrames(t, pRate);
+      const near = lineStarts.filter((x) => Math.abs(x - f) <= secondsToFrames(2, pRate)).sort((x, y) => Math.abs(x - f) - Math.abs(y - f))[0];
+      if (near !== undefined) f = near;
+      if (!freeAt(f, lenF) || slots.some((x) => Math.abs(x - f) < lenF + secondsToFrames(1.5, pRate))) continue;
+      slots.push(f);
+    }
+    const uses = Math.min(slots.length, ranked.length * 2);
+    if (library.length && !ranked.length && slots.length) {
+      brollSkipped = `None of your ${library.length} B-roll clip${library.length === 1 ? '' : 's'} matches this video (no shared words with the brief, and no visual match from indexed footage), so no cutaways were added. Index your footage in the Footage Library, or tag clips, to get them.`;
+    }
+    const pickSlots = library.length ? slots.slice(0, uses) : slots;
+    pickSlots.forEach((start, k) => {
       const pick = ranked.length ? ranked[k % ranked.length] : null;
-      const start = secondsToFrames(t, pRate);
-      const duration = secondsToFrames(lenSec, pRate);
       let assetId = null;
       let srcIn = null;
       let srcOut = null;
-      let rationale = `Cutaway every ${dna.brollEverySec}s, from your Editing DNA.`;
+      let rationale = `Cutaway every ${dna.brollEverySec}s, from your Editing DNA${lineStarts.includes(start) ? ', starting with a new sentence' : ''}.`;
       if (pick) {
         const a = pick.asset;
         const ar = a.rate;
         const avail = Math.max(0, a.durationSec - lenSec);
         const use = Math.floor(k / ranked.length);
-        const offset = avail > 0 ? (avail * ((use * 0.37) % 1)) : 0;
+        const offset = avail > 0 ? avail * ((use * 0.5 + 0.1) % 1) : 0;
         const realLen = Math.min(lenSec, a.durationSec);
         srcIn = secondsToFrames(offset, ar);
         srcOut = Math.max(srcIn + 1, secondsToFrames(offset + realLen, ar));
         assetId = a.id;
-        rationale += pick.score > 0 ? ` “${a.title}” shares ${pick.score} keyword${pick.score === 1 ? '' : 's'} with your brief.` : ` “${a.title}” is the next unused clip in your library; nothing matched the brief's keywords.`;
+        rationale += ` “${a.title}” shares ${pick.score} keyword${pick.score === 1 ? '' : 's'} with your brief.`;
       } else {
         rationale += ' Your library has no B-roll yet, so pick footage before rendering.';
       }
+      const saying = edit ? placed.find((p) => !p.isHook && start >= p.start && start < p.start + secondsToFrames(p.b - p.a, pRate)) : null;
+      if (saying?.words?.length) rationale += ` It covers “${saying.words.slice(0, 10).map((w) => w.w).join(' ')}${saying.words.length > 10 ? '…' : ''}”.`;
       push({
         order: order++,
         action: 'broll',
@@ -384,19 +509,25 @@ export function generateSuggestions(input) {
         title: pick ? `B-roll: ${pick.asset.title}` : 'B-roll placeholder',
         instruction: 'Cover the speaker with footage that shows what they are describing.',
         rationale,
-        evidence: [{ label: 'Timeline', sec: t }],
+        evidence: [{ label: 'Timeline', sec: framesToSeconds(start, pRate) }],
         assetId,
         srcIn,
         srcOut,
         start,
-        duration: pick ? Math.min(duration, sourceDuration(srcIn, srcOut, pick.asset.rate, pRate)) : duration,
+        duration: Math.min(pick ? Math.min(lenF, sourceDuration(srcIn, srcOut, pick.asset.rate, pRate)) : lenF, quietFromF - start),
       });
-      k++;
-    }
+    });
   }
 
   // 6. Captions and graphics
-  const hookLine = input.aiTitle || String(brief || '').split('\n').map((s) => s.trim()).find(Boolean);
+  // Title card: Claude's, else the brief's first line, else the hook line said short.
+  const short = (t) => {
+    const w = String(t || '').replace(/[.!]+$/, '').split(/\s+/).filter(Boolean);
+    return w.length <= 8 ? w.join(' ') : `${w.slice(0, 7).join(' ')}…`;
+  };
+  const briefLine = String(brief || '').split('\n').map((x) => x.trim()).find(Boolean);
+  const opening = hook?.text?.split(/(?<=[.!?])\s/)[0] || edit?.kept[0]?.text;
+  const hookLine = input.aiTitle || briefLine || (opening && goal && !goal.noHook ? short(opening) : null);
   if (dna.titleCard && hookLine) {
     push({
       order: order++,
@@ -404,25 +535,54 @@ export function generateSuggestions(input) {
       track: 'captions',
       title: 'Title card',
       instruction: 'On-screen hook text over the opening.',
-      rationale: input.aiTitle ? 'Title written by Claude for this hook. Your Editing DNA has title cards on.' : 'First line of your brief, shown for the hook. Your Editing DNA has title cards on.',
+      rationale: input.aiTitle ? 'Title written by Claude for this hook. Your Editing DNA has title cards on.' : briefLine ? 'First line of your brief, shown for the hook. Your Editing DNA has title cards on.' : 'The opening line, shortened, so people watching without sound get the hook too. Your Editing DNA has title cards on.',
       start: 0,
       duration: Math.min(totalFrames, secondsToFrames(hookSec, pRate)),
       text: hookLine.slice(0, 80),
     });
   }
-  if (dna.ctaText && totalSec > 4) {
-    const dur = secondsToFrames(2, pRate);
+  // A call to action from the goal gets an end card only when it isn't said: when it is,
+  // its captions already show it (a card would hide them).
+  const ctaText = dna.ctaText || (ctaSpoken ? '' : action);
+  if (ctaText && totalSec > 4) {
+    // The last 2 seconds, so the words before it keep their captions.
+    const at = Math.max(0, totalFrames - secondsToFrames(2, pRate));
     push({
       order: order++,
       action: 'graphic',
       track: 'captions',
       title: 'Call to action',
       instruction: 'End card text.',
-      rationale: 'Call-to-action text from your Editing DNA, over the last 2 seconds.',
-      start: Math.max(0, totalFrames - dur),
-      duration: dur,
-      text: dna.ctaText,
+      rationale: `${dna.ctaText ? 'Call-to-action text from your Editing DNA' : 'What you want viewers to do, from the goal of this video (you don\'t say it in the recording)'}, over the last 2 seconds.`,
+      start: at,
+      duration: totalFrames - at,
+      text: ctaText.slice(0, 80),
     });
+  }
+  if (edit) {
+    const kept = edit.kept.length;
+    const all = edit.lines.length;
+    const lines = [];
+    if (goal) lines.push(`Goal: ${goal.label}. ${goal.hint}`);
+    if (edit.hook) lines.push(`Opening: “${edit.hook.text}”. ${edit.hook.ai ? `Claude: ${edit.hook.why}` : edit.hook.why}`);
+    else lines.push(`Opening: as recorded, on “${edit.kept[0]?.text || ''}”${goal?.noHook ? '' : '. No other line made a clearly stronger start'}.`);
+    for (const d of edit.dropped) lines.push(`Left out “${d.text}” (${formatSeconds(d.start)}): ${d.why}`);
+    if (edit.cutWords.length) lines.push(`Inside kept lines, ${edit.cutWords.length} hesitation${edit.cutWords.length === 1 ? '' : 's'} cut (${edit.cutWords.slice(0, 6).map((c) => `“${c.text}”`).join(', ')}${edit.cutWords.length > 6 ? '…' : ''}).`);
+    if (edit.endsOn) lines.push(`Ends on ${edit.endsOn.kind === 'cta' ? 'your call to action' : 'a finished sentence'}: “${edit.endsOn.text}”.`);
+    push({
+      order: order++,
+      action: 'note',
+      track: null,
+      title: `Edit: ${kept} of ${all} line${all === 1 ? '' : 's'} kept, ${totalSec.toFixed(0)} s${dna.targetLengthSec ? ` (target ${dna.targetLengthSec} s)` : ''}`,
+      instruction: lines.join('\n'),
+      rationale: `Cut in whole sentences, never in the middle of one, toward ${goal ? `the goal (${goal.label.toLowerCase()})` : 'your brief'}. Each cut sits in the pause between words, with a little air kept so no word is clipped. To bring a line back, add a shot for it on the timeline.`,
+      evidence: edit.dropped.map((d) => ({ label: d.reason, sec: d.start })),
+      start: 0,
+      duration: 0,
+    });
+  }
+  if (brollSkipped) {
+    push({ order: order++, action: 'note', track: null, title: 'No cutaways added', instruction: brollSkipped, rationale: 'B-roll that has nothing to do with what you say distracts more than it helps.', start: 0, duration: 0 });
   }
   if (retakes.length) {
     const n = retakes.filter((r) => r.kind === 'retake').length;
@@ -530,7 +690,11 @@ export function generateSuggestions(input) {
     shotWhy: shot.why,
     totalSec,
     silenceNote,
-    hook: hook ? { start: hook.start, end: hook.end, text: hook.text || null, ai: !!hook.ai } : null,
+    hook: hook ? { start: hook.start, end: hook.end, text: hook.text || null, ai: !!hook.ai, why: hook.why || null } : null,
+    goal: goal ? goal.id : null,
+    kept: edit ? edit.kept.length : null,
+    dropped: edit ? edit.dropped.map((d) => ({ text: d.text, reason: d.reason, start: d.start })) : null,
+    targetSec: dna.targetLengthSec || null,
     aiCuts: aiCuts.length,
     retakes: retakes.length,
     aiTrims: aiTrims.length,
