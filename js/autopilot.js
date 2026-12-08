@@ -11,6 +11,8 @@ import {
   saveTimelineVersion, assetsMap, getMeta, alignedTranscripts,
 } from './store.js';
 import { suggestionsToTimeline } from './blueprint.js';
+import { buildSoundtrack } from './soundtrack-build.js';
+import { MOODS } from './soundtrack.js';
 import { checkTimeline } from './timeline.js';
 import { analyzeAsset, grabFramesAt } from './media.js';
 import { transcribeAsset, ASR_MODELS } from './ai-local.js';
@@ -69,8 +71,10 @@ async function prepare(asset, step) {
 
 // Suggestions a busy creator can take without looking: everything on a track, captions, and
 // B-roll only where it was matched to what is said (or to the brief), never a random clip.
-function autoApprove(s) {
+function autoApprove(s, goal = null) {
   if (s.action === 'captions') return true;
+  // Music and sound effects, except when the job is only to tidy a recording up.
+  if (s.action === 'soundtrack') return goal?.id !== 'tidy';
   if (!s.track) return false;
   if (s.track === 'broll') return !!s.assetId && /closest visual match|shares \d+ keyword/.test(s.rationale || '');
   if (s.track === 'audio') return !!s.assetId;
@@ -79,11 +83,12 @@ function autoApprove(s) {
 
 /**
  * Makes one post from a recording. Returns the post record (status 'ready').
- * opts: { formatId, lengthSec, range: {start,end}|null, title, brief, action, useClaude, onStep, prepared }
+ * opts: { formatId, lengthSec, range: {start,end}|null, title, brief, action, useClaude, onStep, prepared, sound }
+ * sound: false for no soundtrack, a mood id or 'asset:<id>' to choose the music, else as the blueprint says.
  * action: what viewers should do at the end (the end card), optional.
  * onStep(stepId, 'running'|'done'|'skipped', message, fraction).
  */
-export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null } = {}) {
+export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null, sound = null } = {}) {
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
   const format = formatById(formatId);
@@ -120,17 +125,30 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   step('assemble', 'running', 'Putting it together');
   const suggestions = await blueprintSuggestions(bp.id);
   for (const s of suggestions) {
-    s.status = autoApprove(s) ? 'approved' : 'rejected';
+    s.status = autoApprove(s, goal) || (s.action === 'soundtrack' && typeof sound === 'string') ? 'approved' : 'rejected';
     await put('suggestions', s);
   }
   const proj = await get('projects', project.id);
+  let soundNote = '';
   const { version, timeline } = await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
     const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
     const captions = { projectRate: proj.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids) };
-    const tl = suggestionsToTimeline(proj.id, suggestions, null, { captions });
+    let tl = suggestionsToTimeline(proj.id, suggestions, null, { captions });
     await saveTimeline(tl);
     await put('blueprints', { ...bp, status: 'applied' });
-    const saved = await saveTimelineVersion(proj, tl, 'Made by Quick Post');
+    // Music in the mood of the video and sound effects, made for this exact cut.
+    const st = suggestions.find((x) => x.action === 'soundtrack' && x.status === 'approved');
+    if (st && sound !== false) {
+      try {
+        step('assemble', 'running', 'Making the music and sound effects');
+        const r = await buildSoundtrack(proj, { sound: { music: typeof sound === 'string' ? sound : st.music || 'auto', sfx: st.sfx !== false } });
+        if (r.timeline) tl = r.timeline;
+        if (!r.none) soundNote = `${r.mood ? `${MOODS.find((m) => m.id === r.mood)?.label || r.mood} music` : r.musicTitle ? `“${r.musicTitle}”` : 'Sound'}${r.sfx.length ? ` + ${r.sfx.length} sound effect${r.sfx.length === 1 ? '' : 's'}` : ''}`;
+      } catch (e) {
+        notesOut.push(`No soundtrack this time (${e.message}).`);
+      }
+    }
+    const saved = await saveTimelineVersion(await get('projects', proj.id), tl, 'Made by Quick Post');
     return { ...saved, timeline: tl, summary: `Timeline v${saved.version.version}` };
   });
   const amap = await assetsMap();
@@ -138,7 +156,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   const errors = issues.filter((i) => i.severity === 'error');
   if (errors.length) throw Object.assign(new Error(`The edit needs a fix before it can be made: ${errors[0].message}`), { projectId: proj.id });
   const capCount = timeline.tracks.find((t) => t.id === 'captions')?.clips.length || 0;
-  step('assemble', 'done', capCount ? `${capCount} captions` : 'No captions (no transcript)');
+  step('assemble', 'done', `${capCount ? `${capCount} captions` : 'No captions (no transcript)'}${soundNote ? `, ${soundNote}` : ''}`);
 
   // Render.
   step('render', 'running', 'Starting');
@@ -211,7 +229,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
  * Several posts from one long recording: the strongest parts (whole sentences, no retakes),
  * each edited, captioned and rendered onto the shelf. onPart(i, n, seg) before each one.
  */
-export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec = 40, action = '', useClaude = true, onStep = () => {}, onPart = () => {} } = {}) {
+export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec = 40, action = '', useClaude = true, sound = null, onStep = () => {}, onPart = () => {} } = {}) {
   const prepared = await prepare(asset, onStep);
   if (!prepared.words?.length) throw new Error(`Making several shorts needs a transcript of “${asset.title}”, to find where each part starts and ends. ${prepared.notes[0] || ''}`.trim());
   const used = (await all('posts')).filter((p) => p.sourceAssetId === asset.id && p.range).map((p) => p.range);
@@ -221,7 +239,7 @@ export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec
   const posts = [];
   for (const [i, seg] of segs.entries()) {
     onPart(i, segs.length, seg);
-    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, action, useClaude, onStep, prepared }));
+    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, action, useClaude, sound, onStep, prepared }));
   }
   return posts;
 }

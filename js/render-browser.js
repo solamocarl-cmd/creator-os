@@ -8,6 +8,7 @@ import { get, uid, now, put } from './db.js';
 import { aspectSize, framesToSeconds, fps, rateLabel, visiblePart } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt, checkTimeline } from './timeline.js';
 import { drawComposite, clipFraming } from './preview.js';
+import { overlaysAt, lookOf } from './look.js';
 import { normalize } from './loudness.js';
 import { openVideo, closeVideo, seek } from './media.js';
 
@@ -216,7 +217,8 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
   };
 
   // 3. Video, one run of frames at a time. Each run decodes its source sequentially.
-  const captionsAt = (f) => (activeClipsAt(timeline, f).captions || []).filter((c) => String(c.text || '').trim());
+  const captionsAt = (f) => overlaysAt(timeline, f, rate);
+  const look = lookOf({ look: timeline.look || project.look });
   const frameDur = 1 / fps(rate);
   let done = 0;
   try {
@@ -248,7 +250,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
         }
         const img = last ? { image: last.canvas, width: last.canvas.width, height: last.canvas.height, rect: part.rect } : null;
         // Placed with the same framing as the preview (fill/fit/blur, punch-in, pan).
-        drawComposite(ctx, W, H, img, framing, captionsAt(f));
+        drawComposite(ctx, W, H, img, framing, captionsAt(f), { ...look, progress: f / total });
         const t = framesToSeconds(f, rate);
         await videoSource.add(t, frameDur);
         await sendAudioUntil(t + 1);

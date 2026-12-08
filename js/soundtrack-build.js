@@ -1,0 +1,206 @@
+// Puts a soundtrack on an edit: reads the timeline (where people talk, the cuts, cutaways,
+// the title and the call to action), picks music for the theme, makes it with sound effects
+// in a worker, saves it as an audio file and lays it on the audio track. Re-running replaces
+// the previous one.
+
+import { get, put, uid, now, all } from './db.js';
+import { getTimeline, saveTimeline, alignedTranscripts, assetsMap, activeDna } from './store.js';
+import { importFile, deleteAsset } from './media.js';
+import { timelineDuration, getTrack, sortTrack, editSignature } from './timeline.js';
+import { framesToSeconds, secondsToFrames } from './time.js';
+import { cleanWords, sentences } from './words.js';
+import { lineKind } from './goals.js';
+import { themeFor, planSoundtrack, MOODS, SR, hashSeed, SFX } from './soundtrack.js';
+
+export const DEFAULT_SOUND = { music: 'auto', sfx: true };
+
+// project.sound = { music: 'auto' | 'none' | mood id | 'asset:<id>', sfx, musicVolume }.
+export function soundOf(project, prefs = {}) {
+  return { ...DEFAULT_SOUND, musicVolume: prefs.musicVolume ?? 0.25, ...(project?.sound || {}) };
+}
+
+/**
+ * What the sound follows, in timeline seconds. Pure apart from its inputs.
+ * Returns { edit (for planSoundtrack), text (what is said), voiceWindows: [{assetId, a, b}] }.
+ */
+export function editFacts(tl, rate, amap, transcripts) {
+  const main = [...(tl.tracks.find((t) => t.id === 'main')?.clips || [])].sort((a, b) => a.start - b.start);
+  const out = [];
+  const said = [];
+  const voiceWindows = [];
+  let ctaSpokenAt = null;
+  for (const c of main) {
+    const a = amap.get(c.assetId);
+    const start = framesToSeconds(c.start, rate);
+    const end = framesToSeconds(c.start + c.duration, rate);
+    const words = a ? transcripts.get(a.id) : null;
+    let speech = null;
+    if (a && words?.length) {
+      const inSec = framesToSeconds(c.srcIn, a.rate);
+      const outSec = inSec + (end - start);
+      const inside = cleanWords(words).filter((w) => w.s >= inSec - 0.05 && w.e <= outSec + 0.05);
+      speech = inside.map((w) => [start + Math.max(0, w.s - inSec), start + Math.min(outSec, w.e) - inSec]);
+      said.push(...inside.map((w) => w.w));
+      for (const w of inside) voiceWindows.push({ assetId: a.id, a: w.s, b: w.e });
+      for (const s of sentences(inside)) if (lineKind(s.text) === 'cta') ctaSpokenAt = start + Math.max(0, s.start - inSec);
+    }
+    out.push({ start, end, isHook: c.title === 'Hook', hasAudio: a ? a.hasAudio !== false : false, speech });
+  }
+  const caps = tl.tracks.find((t) => t.id === 'captions')?.clips || [];
+  const role = (c) => c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : null);
+  const title = caps.find((c) => role(c) === 'title');
+  const cta = caps.find((c) => role(c) === 'cta');
+  const broll = (tl.tracks.find((t) => t.id === 'broll')?.clips || []).filter((c) => c.assetId).map((c) => ({ start: framesToSeconds(c.start, rate), end: framesToSeconds(c.start + c.duration, rate) }));
+  return {
+    edit: {
+      totalSec: framesToSeconds(timelineDuration(tl), rate),
+      main: out,
+      broll,
+      titleAt: title ? framesToSeconds(title.start, rate) : null,
+      ctaAt: cta ? framesToSeconds(cta.start, rate) : null,
+      ctaSpokenAt,
+    },
+    text: said.join(' '),
+    voiceWindows,
+  };
+}
+
+// How loud the voice is (dBFS, median while talking) from the recordings' measured levels.
+export function voiceLevel(windows, analyses) {
+  const vals = [];
+  for (const w of windows) {
+    const m = analyses.get(w.assetId);
+    if (!m?.levels?.length || !m.levelStepSec) continue;
+    for (let k = Math.floor(w.a / m.levelStepSec); k * m.levelStepSec < w.b && k < m.levels.length; k++) if (m.levels[k] > -60) vals.push(m.levels[k]);
+  }
+  if (vals.length < 5) return -20;
+  vals.sort((a, b) => a - b);
+  return Math.max(-40, Math.min(-6, vals[Math.floor(vals.length / 2)]));
+}
+
+let worker = null;
+function runWorker(job) {
+  if (typeof Worker === 'undefined') return import('./workers/soundtrack-worker.js').then((m) => m.build(job));
+  if (!worker) worker = new Worker(new URL('./workers/soundtrack-worker.js', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
+    worker.onmessage = (e) => (e.data.ok ? resolve(e.data) : reject(new Error(e.data.error)));
+    worker.onerror = (e) => {
+      worker = null;
+      reject(new Error(e.message || 'The soundtrack worker stopped.'));
+    };
+    const transfer = job.music ? [job.music.L.buffer, job.music.R.buffer] : [];
+    worker.postMessage(job, transfer);
+  });
+}
+
+// A music file from the library, decoded at the soundtrack's sample rate.
+async function decodeMusic(asset) {
+  const rec = await get('blobs', asset.blobId);
+  if (!rec?.blob) throw new Error(`“${asset.title}” isn't stored in this browser.`);
+  const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const ctx = new Ctx(2, SR, SR);
+  const buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer());
+  const L = buf.getChannelData(0).slice();
+  const R = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice() : L.slice();
+  return { L, R };
+}
+
+/**
+ * Makes the soundtrack for a project's current timeline and puts it on the audio track.
+ * sound: overrides of project.sound. Returns { asset, mood, why, sfx, musicTitle } or
+ * { none: true } when music and sound effects are both off.
+ */
+export async function buildSoundtrack(project, { sound = null, onProgress = () => {} } = {}) {
+  const dna = await activeDna();
+  const s = { ...soundOf(project, dna.prefs), ...(sound || {}) };
+  let tl = await getTimeline(project.id);
+  const rate = project.rate;
+  const totalF = timelineDuration(tl);
+  if (!totalF) throw new Error('The timeline is empty. Send a blueprint to it, or add a shot, first.');
+  onProgress(0.05, 'Listening to the edit');
+  const amap = await assetsMap();
+  const ids = [...new Set(getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean))];
+  const transcripts = await alignedTranscripts(ids);
+  const facts = editFacts(tl, rate, amap, transcripts);
+  const analyses = new Map();
+  for (const id of ids) analyses.set(id, await get('analyses', id));
+  const voiceDb = voiceLevel(facts.voiceWindows, analyses);
+
+  // The music.
+  let mood = null;
+  let music = null;
+  let musicTitle = null;
+  let why = '';
+  const theme = themeFor({ goal: project.goal?.id || null, text: facts.text, brief: project.notes || '' });
+  if (s.music === 'auto') {
+    mood = theme.mood;
+    why = theme.why;
+  } else if (MOODS.some((m) => m.id === s.music)) {
+    mood = s.music;
+    why = `${MOODS.find((m) => m.id === mood).label} music, as you chose.`;
+  } else if (String(s.music).startsWith('asset:')) {
+    const a = amap.get(s.music.slice(6));
+    if (!a) throw new Error('That music file is no longer in the library. Pick another.');
+    onProgress(0.15, `Reading “${a.title}”`);
+    music = await decodeMusic(a);
+    musicTitle = a.title;
+    why = `Your track “${a.title}”, turned down while you talk.`;
+  }
+  const plan = planSoundtrack(facts.edit, { sfx: s.sfx !== false, mood: mood || theme.mood });
+  if (!mood && !music && !plan.sfx.length) return { none: true };
+
+  onProgress(0.3, mood ? `Making ${MOODS.find((m) => m.id === mood).label.toLowerCase()} music` : 'Mixing');
+  const totalSec = facts.edit.totalSec;
+  const out = await runWorker({
+    totalSec,
+    mood,
+    seed: hashSeed(`${project.id}:${mood}`),
+    music,
+    speech: plan.speech,
+    sfx: plan.sfx,
+    musicVolume: s.musicVolume,
+    voiceDb,
+  });
+
+  onProgress(0.8, 'Saving the soundtrack');
+  const label = mood ? `${MOODS.find((m) => m.id === mood).label} music` : musicTitle ? `“${musicTitle}”` : 'Sound effects';
+  const file = new File([out.wav], `soundtrack-${project.id}.wav`, { type: 'audio/wav' });
+  let asset = await importFile(file, { role: 'music', title: `Soundtrack · ${project.title}`, tags: ['soundtrack', mood || 'library'] });
+  asset = { ...asset, generated: { kind: 'soundtrack', projectId: project.id, mood, musicTitle, why, sfx: plan.sfx, voiceDb, madeAt: now() } };
+  await put('assets', asset);
+
+  // Replace the previous soundtrack (and a music file under it) on the audio track.
+  tl = await getTimeline(project.id);
+  const audio = getTrack(tl, 'audio');
+  const old = audio.clips.filter((c) => c.soundtrack || (music && amap.get(c.assetId)?.role === 'music'));
+  audio.clips = audio.clips.filter((c) => !old.includes(c));
+  const frames = Math.max(1, secondsToFrames(totalSec, asset.rate));
+  const sfxNames = plan.sfx.map((x) => SFX[x.kind]?.label.toLowerCase()).filter(Boolean);
+  audio.clips.push({
+    id: uid('clip'),
+    title: `Soundtrack: ${label}${plan.sfx.length ? ` + ${plan.sfx.length} sound effect${plan.sfx.length === 1 ? '' : 's'}` : ''}`,
+    assetId: asset.id,
+    srcIn: 0,
+    srcOut: frames,
+    start: 0,
+    duration: totalF,
+    zoom: 1,
+    text: '',
+    volume: 1,
+    soundtrack: true,
+    madeFor: editSignature(tl),
+    instruction: `${why}${sfxNames.length ? ` Sound effects: ${sfxNames.join(', ')}.` : ''}`,
+  });
+  sortTrack(audio);
+  await saveTimeline(tl);
+  await put('projects', { ...(await get('projects', project.id)), sound: s, updatedAt: now() });
+
+  // Older soundtracks of this project that nothing uses any more go, to save space.
+  const versions = await all('timelineVersions');
+  const inUse = new Set([...versions, { timeline: tl }].flatMap((v) => (v.timeline?.tracks || []).flatMap((t) => t.clips.map((c) => c.assetId))));
+  for (const a of await all('assets')) {
+    if (a.generated?.kind === 'soundtrack' && a.generated.projectId === project.id && a.id !== asset.id && !inUse.has(a.id)) await deleteAsset(a).catch(() => {});
+  }
+  onProgress(1, 'Soundtrack ready');
+  return { asset, mood, musicTitle, why, sfx: plan.sfx, voiceDb, timeline: tl };
+}

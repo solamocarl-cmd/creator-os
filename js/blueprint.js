@@ -7,6 +7,7 @@ import { sourceDuration, newTimeline, rippleMain, getTrack, sortTrack } from './
 import { cleanWords, pausesFromWords, nearestGap, applyAutoCaptions, findRetakes } from './words.js';
 import { planCut } from './editplan.js';
 import { goalById } from './goals.js';
+import { themeFor } from './soundtrack.js';
 
 export const DEFAULT_DNA = {
   targetLengthSec: 45,
@@ -24,6 +25,8 @@ export const DEFAULT_DNA = {
   ctaText: '',
   musicBed: false,
   musicVolume: 0.25,
+  soundtrack: true, // music made for each video, in its mood
+  sfx: true, // sound effects on the title, the cut out of the hook, cutaways, the call to action
   aspect: '9:16',
 };
 
@@ -43,6 +46,12 @@ export function tokens(text) {
     .toLowerCase()
     .split(/[^a-z0-9À-ɏ]+/)
     .filter((w) => w.length >= 3 && !STOP.has(w));
+}
+
+// How well a music file's title and tags fit a mood (for picking your own track).
+function fits(a, mood) {
+  const t = `${a.title} ${(a.tags || []).join(' ')}`.toLowerCase();
+  return t.includes(mood) ? 2 : 0;
 }
 
 export function rankFootage(assets, brief) {
@@ -534,6 +543,7 @@ export function generateSuggestions(input) {
       action: 'caption',
       track: 'captions',
       title: 'Title card',
+      role: 'title',
       instruction: 'On-screen hook text over the opening.',
       rationale: input.aiTitle ? 'Title written by Claude for this hook. Your Editing DNA has title cards on.' : briefLine ? 'First line of your brief, shown for the hook. Your Editing DNA has title cards on.' : 'The opening line, shortened, so people watching without sound get the hook too. Your Editing DNA has title cards on.',
       start: 0,
@@ -552,6 +562,7 @@ export function generateSuggestions(input) {
       action: 'graphic',
       track: 'captions',
       title: 'Call to action',
+      role: 'cta',
       instruction: 'End card text.',
       rationale: `${dna.ctaText ? 'Call-to-action text from your Editing DNA' : 'What you want viewers to do, from the goal of this video (you don\'t say it in the recording)'}, over the last 2 seconds.`,
       start: at,
@@ -650,39 +661,33 @@ export function generateSuggestions(input) {
     });
   }
 
-  // 7. Music bed
-  if (dna.musicBed) {
-    const m = (input.music || [])[0];
-    if (m) {
-      const len = Math.min(totalFrames, sourceDuration(0, secondsToFrames(m.durationSec, m.rate, 'floor'), m.rate, pRate));
-      push({
-        order: order++,
-        action: 'audio',
-        track: 'audio',
-        title: `Music: ${m.title}`,
-        instruction: `Music bed at ${Math.round(dna.musicVolume * 100)}% volume under the voice.`,
-        rationale: `Your Editing DNA asks for a music bed. “${m.title}” is the newest music file in your library.${len < totalFrames ? ' It is shorter than the edit, so it stops early.' : ''}`,
-        assetId: m.id,
-        srcIn: 0,
-        srcOut: Math.max(1, secondsToFrames(framesToSeconds(len, pRate), m.rate)),
-        start: 0,
-        duration: len,
-        volume: dna.musicVolume,
-      });
-    } else {
-      push({
-        order: order++,
-        action: 'audio',
-        track: 'audio',
-        title: 'Music placeholder',
-        instruction: 'Add a licensed music file to the Footage Library with the role “Music”.',
-        rationale: 'Your Editing DNA asks for a music bed, and the library has no music yet.',
-        assetId: null,
-        start: 0,
-        duration: totalFrames,
-        volume: dna.musicVolume,
-      });
-    }
+  // 7. Soundtrack: music in the mood of the video (made by the app, or your own track) and
+  // sound effects on the moments that carry the edit, turned down while you talk. It is made
+  // when the blueprint goes to the timeline, because it follows the final cut.
+  if (dna.soundtrack !== false || dna.musicBed) {
+    const said = edit ? edit.kept.map((k) => k.text).join(' ') : '';
+    const theme = themeFor({ goal: goal?.id || null, text: said, brief });
+    const library = (input.music || []).filter((m) => !m.generated);
+    // Your own music when Editing DNA asks for a music bed and the library has some: the
+    // track whose title or tags fit the mood best, else the newest.
+    const own = dna.musicBed && library.length
+      ? [...library].sort((x, y) => fits(y, theme.mood) - fits(x, theme.mood))[0]
+      : null;
+    const sfxOn = dna.sfx !== false;
+    const musicOn = dna.soundtrack !== false || !!own;
+    push({
+      order: order++,
+      action: 'soundtrack',
+      track: null,
+      title: own ? `Soundtrack: “${own.title}”${sfxOn ? ' + sound effects' : ''}` : `Soundtrack: ${theme.mood[0].toUpperCase()}${theme.mood.slice(1)} music${sfxOn ? ' + sound effects' : ''}`,
+      instruction: `${own ? `Your track “${own.title}”` : theme.why} It plays under the whole video and drops while you talk, so every word stays clear.${sfxOn ? ' Sound effects: a pop when the title appears, a whoosh out of the opening line, a swish on each cutaway, a chime on the call to action.' : ''}`,
+      rationale: `Made when this goes to the timeline, to fit the final cut exactly. ${musicOn ? `Music level follows your voice (Editing DNA music volume ${Math.round((dna.musicVolume ?? 0.25) * 100)}%).` : ''} Change the music or turn it off under Look & sound, next to the preview.`.trim(),
+      music: own ? `asset:${own.id}` : musicOn ? 'auto' : 'none',
+      sfx: sfxOn,
+      mood: own ? null : theme.mood,
+      start: 0,
+      duration: 0,
+    });
   }
 
   const summary = {
@@ -728,6 +733,7 @@ export function suggestionsToTimeline(projectId, suggestions, existing = null, {
       volume: s.volume ?? 1,
       instruction: s.instruction || '',
       suggestionId: s.id,
+      ...(s.role ? { role: s.role } : {}),
     });
   }
   for (const t of tl.tracks) sortTrack(t);

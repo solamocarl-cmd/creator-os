@@ -4,6 +4,7 @@
 import { blobUrl } from './db.js';
 import { framesToSeconds, secondsToFrames, aspectSize, placeRect } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
+import { drawOverlays, overlaysAt, lookOf } from './look.js';
 
 export function wrapCaption(ctx, text, maxWidth) {
   const words = String(text).replace(/\s+/g, ' ').trim().split(' ');
@@ -49,9 +50,9 @@ function drawBlurredFill(ctx, W, H, src) {
 }
 
 // One frame of the edit: black background, the top picture placed by the framing (fill/fit/
-// blurred background, punch-in, pan), then captions. Shared by the preview and the
+// blurred background, punch-in, pan), then captions and graphics. Shared by the preview and the
 // in-browser renderer so they match. frame: { fit, zoom, panX, panY }, or a zoom number.
-export function drawComposite(ctx, W, H, src, frame, captions) {
+export function drawComposite(ctx, W, H, src, frame, captions, look = null) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
   if (src) {
@@ -61,24 +62,9 @@ export function drawComposite(ctx, W, H, src, frame, captions) {
     const r = src.rect || placeRect(src.width, src.height, W, H, f);
     ctx.drawImage(src.image, r.x, r.y, r.w, r.h);
   }
-  for (const c of captions || []) {
-    const size = Math.round(Math.min(W, H) * 0.068);
-    ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    ctx.textBaseline = 'top';
-    const lines = wrapCaption(ctx, c.text, W * 0.86);
-    const lineH = Math.round(size * 1.3);
-    const pad = Math.round(size * 0.28);
-    const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2);
-    lines.forEach((line, j) => {
-      const w = ctx.measureText(line).width;
-      const x = (W - w) / 2;
-      const y = blockTop + j * lineH;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(x - pad, y - pad, w + pad * 2, size + pad * 2);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(line, x, y);
-    });
-  }
+  // Captions and graphics, animated (look.js). look: { captionStyle, accent, emojis,
+  // progressBar, progress }.
+  drawOverlays(ctx, W, H, captions, look || undefined);
 }
 
 export class TimelinePlayer {
@@ -194,13 +180,15 @@ export class TimelinePlayer {
       const prev = want.get(c.assetId);
       want.set(c.assetId, { t: sourceSecondsAt(c, frame, r, rec.asset.rate), volume: (prev?.volume || 0) + (c.volume ?? 1), clip: c });
     }
-    return { want, top, captions: (active.captions || []).filter((c) => String(c.text || '').trim()) };
+    this.planFrame = frame;
+    return { want, top, captions: overlaysAt(this.timeline, frame, r) };
   }
 
   draw(top, captions) {
     const v = top ? this.els.get(top.assetId)?.el : null;
     const shows = !!(v && v.videoWidth);
-    drawComposite(this.ctx, this.canvas.width, this.canvas.height, shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, clipFraming(this.project, top), captions);
+    const look = { ...lookOf(this.project), progress: (this.planFrame ?? this.frame) / this.total };
+    drawComposite(this.ctx, this.canvas.width, this.canvas.height, shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, clipFraming(this.project, top), captions, look);
     const msg = top && !shows ? this.statusFor(top.assetId) : null;
     if (msg) this.drawMessage(msg);
   }

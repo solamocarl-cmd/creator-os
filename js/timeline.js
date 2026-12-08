@@ -19,6 +19,13 @@ export const TRACKS = [
   { id: 'audio', type: 'audio', name: 'Music & audio', media: true },
 ];
 
+// A fingerprint of what a soundtrack follows (the main track, cutaways and graphics), so a
+// soundtrack made for an earlier version of the edit can be spotted.
+export function editSignature(tl) {
+  const pick = (id) => (tl.tracks.find((t) => t.id === id)?.clips || []).map((c) => `${c.start}+${c.duration}`).join(',');
+  return `${pick('main')}|${pick('broll')}|${(tl.tracks.find((t) => t.id === 'captions')?.clips || []).filter((c) => !c.auto).map((c) => c.start).join(',')}`;
+}
+
 export function trackInfo(trackId) {
   return TRACKS.find((t) => t.id === trackId) || TRACKS[0];
 }
@@ -134,6 +141,8 @@ export function renderableSnapshot(timeline, project) {
     aspect: project.aspect,
     // Left out when it is the default, so versions saved before it existed still match.
     fit: project.fit && project.fit !== 'fill' ? project.fit : undefined,
+    // How captions and cards look (left out until you change it, for the same reason).
+    look: project.look && Object.keys(project.look).length ? { ...project.look } : undefined,
     tracks: timeline.tracks.map((t) => ({
       id: t.id,
       clips: [...t.clips]
@@ -151,6 +160,9 @@ export function renderableSnapshot(timeline, project) {
           panY: c.panY ? c.panY : undefined,
           text: c.text || '',
           volume: c.volume ?? 1,
+          role: c.role || undefined,
+          words: c.words?.length ? c.words : undefined,
+          auto: c.auto || undefined,
         })),
     })),
   };
@@ -224,6 +236,15 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
         }
       } else if (!String(c.text || '').trim()) {
         add('warning', 'empty-caption', `Caption “${name}” at ${tc(c.start)} has no text.`, where);
+      }
+    }
+
+    // A soundtrack made for an earlier version of the edit.
+    if (t.id === 'audio') {
+      for (const c of clips) {
+        if (c.soundtrack && c.madeFor && c.madeFor !== editSignature(timeline)) {
+          add('info', 'soundtrack-stale', 'The edit changed after its soundtrack was made, so the music and sound effects may no longer line up. Make the soundtrack again (Look & sound, next to the preview).', { trackId: t.id, clipId: c.id, frame: c.start });
+        }
       }
     }
 

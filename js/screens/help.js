@@ -47,6 +47,8 @@ const HELP = {
     steps: [
       'Blueprint: each suggested shot says why. Approve, edit or reject it, or Approve all pending, then Send to timeline.',
       'Timeline: click a clip to change it on the right. Space plays and pauses. Save version keeps a copy you can go back to.',
+      'Look & sound (under the preview): pick how captions look (bold word by word, boxed or clean), an accent colour, emoji pops and a progress bar.',
+      'Make soundtrack: music in the mood of your video (or your own track) with sound effects on the title, the cuts and the call to action, turned down while you talk. Make it again after you change the cut.',
       'QA: lists problems to fix before rendering, like gaps or missing files.',
     ],
   },

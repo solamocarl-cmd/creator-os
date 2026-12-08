@@ -76,7 +76,7 @@ export function phrases(words, { maxWords = 4, maxSec = 1.8, gap = 0.35 } = {}) 
   const out = [];
   let cur = [];
   const flush = () => {
-    if (cur.length) out.push({ start: cur[0].s, end: cur[cur.length - 1].e, text: joinWords(cur) });
+    if (cur.length) out.push({ start: cur[0].s, end: cur[cur.length - 1].e, text: joinWords(cur), words: cur });
     cur = [];
   };
   for (let i = 0; i < w.length; i++) {
@@ -115,7 +115,10 @@ export function captionsFromTranscripts(timeline, projectRate, assets, transcrip
       const wantEnd = c.start + secondsToFrames(Math.max(p.end, p.start + minSec) - inSec, projectRate);
       const endF = Math.min(clipEndF, Math.max(wantEnd, Math.min(nextF, startF + secondsToFrames(minSec * 2, projectRate))), nextF);
       if (endF - startF < 2 || !free(startF, endF)) return;
-      out.push({ id: `cap_${c.id}_${i}`, title: p.text.slice(0, 30), assetId: null, srcIn: null, srcOut: null, start: startF, duration: endF - startF, zoom: 1, text: p.text, volume: 1, auto: true });
+      // When each word is said, in seconds from the caption's start (for the word highlight).
+      const at0 = inSec + framesToSeconds(startF - c.start, projectRate);
+      const timed = p.words.map((x) => ({ w: x.w, a: Math.max(0, +(x.s - at0).toFixed(3)), b: Math.max(0, +(x.e - at0).toFixed(3)) }));
+      out.push({ id: `cap_${c.id}_${i}`, title: p.text.slice(0, 30), assetId: null, srcIn: null, srcOut: null, start: startF, duration: endF - startF, zoom: 1, text: p.text, volume: 1, auto: true, words: timed });
     });
   }
   return out;

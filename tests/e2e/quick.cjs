@@ -31,6 +31,9 @@ const postFacts = (page, id) => page.evaluate(async (id) => {
   const tl = await db.get('timelines', p.projectId);
   out.captions = tl.tracks.find((t) => t.id === 'captions').clips.map((c) => c.text);
   out.main = tl.tracks.find((t) => t.id === 'main').clips.map((c) => [c.srcIn, c.srcOut]);
+  const st = tl.tracks.find((t) => t.id === 'audio').clips.filter((c) => c.soundtrack);
+  const sa = st[0] ? await db.get('assets', st[0].assetId) : null;
+  out.sound = st.map((c) => ({ title: c.title, start: c.start, duration: c.duration, mood: sa?.generated?.mood, sfx: sa?.generated?.sfx?.map((x) => x.kind), wavSec: sa?.durationSec }));
   input.dispose();
   return out;
 }, id);
@@ -127,6 +130,11 @@ async function waitForRun(page, timeout = 600000) {
   check(f.captions.length >= 3 && f.captions.join(' ').toLowerCase().includes('city'), `${f.captions.length} on-screen captions from the transcript`);
   check(/city|skyline|lights|welcome/i.test(f.post.caption) && /#creator\b/.test(f.post.caption) && /#dailyvlog\b/.test(f.post.caption), 'the post caption comes from what was said, with the usual hashtags');
   check(f.post.captionBy === 'app' && f.post.status === 'ready', 'without Claude the app writes the caption; the post is ready');
+  log('soundtrack:', JSON.stringify(f.sound));
+  check(f.sound.length === 1 && f.sound[0].start === 0 && f.sound[0].mood, `one soundtrack under the whole post, music in a mood for it (${f.sound[0]?.mood})`);
+  check(f.sound[0]?.sfx?.length >= 1, `with sound effects on the moments that carry it (${f.sound[0]?.sfx?.join(', ')})`);
+  check(Math.abs((f.sound[0]?.wavSec || 0) - f.dur) < 0.6, `made to the length of the cut (${f.sound[0]?.wavSec?.toFixed(1)} s for ${f.dur.toFixed(1)} s)`);
+  check(/music/i.test(await page.textContent('.quick-step[data-step="assemble"]')), 'the steps say music was added');
 
   // 4. Two shorts from a longer recording.
   const longId = await page.evaluate(async () => {

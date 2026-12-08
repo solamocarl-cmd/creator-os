@@ -2,6 +2,7 @@
 
 import { framesToSeconds, aspectSize, visiblePart } from '../js/time.js';
 import { stableStringify } from '../js/timeline.js';
+import { DEFAULT_LOOK, inkOn } from '../js/look.js';
 import { createHash } from 'node:crypto';
 
 export const DEFAULT_SETTINGS = {
@@ -167,33 +168,66 @@ export function buildPlan(pkg, media, opts = {}) {
     return label;
   }
 
-  // Captions: one drawtext per line, text read from files so nothing needs escaping.
+  // Captions and cards, styled like the app (Look & sound): the title card on an accent box
+  // near the top, the end card on an accent box near the bottom, captions bold with an
+  // outline, boxed or clean. Each fades in and out. One drawtext per line, the text read from
+  // files so nothing needs escaping. FFmpeg can't do the word-by-word highlight or the emoji
+  // pops; the in-app renderer draws those.
+  const look = { ...DEFAULT_LOOK, ...(pkg.timeline.look || pkg.project.look || {}) };
+  const ff = (hex) => `0x${String(hex).replace('#', '').toUpperCase()}`;
   const captionFiles = [];
   const caps = (tracks.captions || []).filter((c) => String(c.text || '').trim() && c.start < totalFrames);
   if (caps.length && !opts.fontFile) {
     warnings.push({ severity: 'warning', code: 'no-font', message: 'No font file was found, so captions were not drawn. Pass --font /path/to/font.ttf.' });
   } else if (caps.length) {
-    const fontSize = Math.round(Math.min(W, H) * 0.068);
-    const lineH = Math.round(fontSize * 1.3);
-    const maxChars = Math.max(8, Math.floor((W * 0.86) / (fontSize * 0.56)));
+    const roleOf = (c) => c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : 'caption');
     caps.forEach((c, i) => {
+      const role = roleOf(c);
+      const card = role === 'title' || role === 'cta';
+      const fontSize = Math.round(Math.min(W, H) * (card ? 0.075 : look.captionStyle === 'bold' ? 0.074 : 0.068));
+      const lineH = Math.round(fontSize * 1.3);
+      const maxChars = Math.max(8, Math.floor((W * (card ? 0.74 : 0.86)) / (fontSize * 0.56)));
       const lines = wrapText(c.text, maxChars);
       const a = sec(c.start, rate);
       const b = sec(Math.min(c.start + c.duration, totalFrames), rate);
-      const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2);
+      const centre = card ? (role === 'title' ? 0.2 : 0.84) : look.captionStyle === 'bold' ? 0.62 : 0.7;
+      const blockTop = Math.round(H * centre - (lines.length * lineH) / 2);
+      const fade = Math.min(0.15, (b - a) / 4).toFixed(3);
+      const alpha = `alpha='if(lt(t,${a}+${fade}),(t-${a})/${fade},if(gt(t,${b}-${fade}),(${b}-t)/${fade},1))'`;
+      const pad = Math.round(fontSize * 0.32);
+      const style = card
+        ? `fontcolor=${inkOn(look.accent) === '#111' ? '0x111111' : 'white'}:box=1:boxcolor=${ff(look.accent)}:boxborderw=${pad}`
+        : look.captionStyle === 'boxed'
+          ? `fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=${Math.round(fontSize * 0.28)}`
+          : look.captionStyle === 'clean'
+            ? `fontcolor=white:shadowcolor=black@0.7:shadowx=2:shadowy=3`
+            : `fontcolor=white:borderw=${Math.max(2, Math.round(fontSize * 0.12))}:bordercolor=black@0.85:shadowcolor=black@0.5:shadowx=0:shadowy=${Math.round(fontSize * 0.06)}`;
       lines.forEach((line, j) => {
         const name = opts.captionFile ? opts.captionFile(i, j) : `cap_${i}_${j}.txt`;
         captionFiles.push({ name, text: line });
         const next = `base${step + 1}`;
         filters.push(
           `[${base}]drawtext=fontfile=${opts.fontFile}:textfile=${name}:expansion=none:` +
-          `fontsize=${fontSize}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=${Math.round(fontSize * 0.28)}:` +
-          `x=(w-text_w)/2:y=${blockTop + j * lineH}:enable='between(t,${a},${b})'[${next}]`,
+          `fontsize=${fontSize}:${style}:` +
+          `x=(w-text_w)/2:y=${blockTop + j * lineH}:${alpha}:enable='between(t,${a},${b})'[${next}]`,
         );
         base = next;
         step++;
       });
     });
+    if ((look.captionStyle === 'bold' && caps.some((c) => c.words?.length)) || look.emojis) {
+      warnings.push({ severity: 'info', code: 'look-simplified', message: 'The word-by-word highlight and emoji pops are drawn by the in-app renderer. This render shows whole captions and cards in your style and colour.' });
+    }
+  }
+
+  // Progress bar along the top, in the accent colour.
+  if (look.progressBar && totalSec > 0) {
+    const barH = Math.max(4, Math.round(H * 0.008));
+    filters.push(`color=c=${ff(look.accent)}:s=${W}x${barH}:r=${R}:d=${totalSec}[bar]`);
+    const next = `base${step + 1}`;
+    filters.push(`[${base}][bar]overlay=x='-W+W*t/${totalSec}':y=0:eof_action=pass[${next}]`);
+    base = next;
+    step++;
   }
 
   filters.push(`[${base}]trim=end_frame=${totalFrames},setpts=PTS-STARTPTS[vout]`);

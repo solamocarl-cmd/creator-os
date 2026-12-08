@@ -1,0 +1,324 @@
+// How text and graphics look and move on the video: captions that pop in with the word being
+// said highlighted, a title card that bounces in, an end card that slides up, an emoji that
+// pops when you say a word it shows, and an optional progress bar. Drawn on a canvas by the
+// preview and the in-browser renderer from the same code, so what you see is what you get.
+
+import { framesToSeconds } from './time.js';
+import { activeClipsAt } from './timeline.js';
+
+export const CAPTION_STYLES = [
+  ['bold', 'Bold: word by word, the one being said highlighted'],
+  ['boxed', 'Boxed: white text on a dark box'],
+  ['clean', 'Clean: plain text with a soft shadow, no motion'],
+];
+
+export const ACCENTS = [
+  ['#FFD21F', 'Yellow'],
+  ['#2EE6A6', 'Mint'],
+  ['#FF4D8D', 'Pink'],
+  ['#4DA3FF', 'Blue'],
+  ['#FF7A1A', 'Orange'],
+  ['#FFFFFF', 'White'],
+];
+
+export const DEFAULT_LOOK = { captionStyle: 'bold', accent: '#FFD21F', emojis: true, progressBar: false };
+
+export function lookOf(project, dna = null) {
+  return { ...DEFAULT_LOOK, ...(dna?.look || {}), ...(project?.look || {}) };
+}
+
+// ---- Easing -----------------------------------------------------------------------------
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+export const ease = {
+  outCubic: (x) => 1 - (1 - clamp01(x)) ** 3,
+  outBack: (x) => {
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    const t = clamp01(x) - 1;
+    return 1 + c3 * t ** 3 + c1 * t ** 2;
+  },
+};
+
+// ---- Emoji for what is said ----------------------------------------------------------------
+
+const EMOJI = [
+  [/\b(money|cash|paid|pay|salary|income|dollars?|budget|rich|profit)\b/i, '💰'],
+  [/\b(idea|ideas|tip|tips|trick|hack|smart|genius)\b/i, '💡'],
+  [/\b(fire|hot|lit|insane|crazy|wild)\b/i, '🔥'],
+  [/\b(love|loved|heart|favorite|favourite|adore)\b/i, '❤️'],
+  [/\b(time|minutes?|hours?|fast|quick|quickly|seconds?)\b/i, '⏱️'],
+  [/\b(coffee|espresso|latte|cappuccino)\b/i, '☕'],
+  [/\b(food|eat|eating|recipe|cook|cooking|dinner|lunch|breakfast)\b/i, '🍽️'],
+  [/\b(gym|workout|muscle|strong|lift|lifting|fitness)\b/i, '💪'],
+  [/\b(run|running|marathon|steps)\b/i, '🏃'],
+  [/\b(sleep|tired|bed|night)\b/i, '🌙'],
+  [/\b(sun|sunny|sunrise|sunset|summer|morning)\b/i, '☀️'],
+  [/\b(city|downtown|skyline|buildings?)\b/i, '🏙️'],
+  [/\b(travel|trip|flight|plane|vacation|holiday)\b/i, '✈️'],
+  [/\b(beach|ocean|sea|wave|waves)\b/i, '🌊'],
+  [/\b(phone|app|apps|camera)\b/i, '📱'],
+  [/\b(laptop|computer|code|coding)\b/i, '💻'],
+  [/\b(book|books|read|reading|study|learn|learning)\b/i, '📚'],
+  [/\b(music|song|songs|sing)\b/i, '🎵'],
+  [/\b(video|videos|film|filming|views)\b/i, '🎬'],
+  [/\b(goal|goals|target|win|winning|won)\b/i, '🎯'],
+  [/\b(growth|grow|growing|more|increase|up)\b/i, '📈'],
+  [/\b(mistake|mistakes|wrong|fail|failed|bad)\b/i, '❌'],
+  [/\b(right|correct|yes|done|works)\b/i, '✅'],
+  [/\b(warning|careful|danger|stop|never)\b/i, '⚠️'],
+  [/\b(secret|secrets|hidden)\b/i, '🤫'],
+  [/\b(funny|laugh|lol|haha|joke)\b/i, '😂'],
+  [/\b(think|thinking|wonder|why|question)\b/i, '🤔'],
+  [/\b(wow|amazing|incredible|beautiful|stunning)\b/i, '🤩'],
+  [/\b(new|launch|launching|announce)\b/i, '🆕'],
+  [/\b(free|gift|giveaway|bonus)\b/i, '🎁'],
+  [/\b(home|house|room|kitchen)\b/i, '🏠'],
+  [/\b(dog|dogs|puppy)\b/i, '🐶'],
+  [/\b(cat|cats|kitten)\b/i, '🐱'],
+  [/\b(plant|plants|garden)\b/i, '🌱'],
+  [/\b(car|drive|driving|road)\b/i, '🚗'],
+  [/\b(subscribe|follow|like)\b/i, '👉'],
+  [/\b(one|first|number one|#1)\b/i, '1️⃣'],
+  [/\b(two|second)\b/i, '2️⃣'],
+  [/\b(three|third)\b/i, '3️⃣'],
+];
+
+// The emoji for a line of text and the word that triggers it, or null.
+export function emojiFor(text) {
+  const t = String(text || '');
+  for (const [re, e] of EMOJI) {
+    const m = t.match(re);
+    if (m) return { emoji: e, word: m[0] };
+  }
+  return null;
+}
+
+// ---- What is on screen at a frame --------------------------------------------------------
+
+// Graphics and captions at frame f, each with how long it has been up (t) and its length.
+export function overlaysAt(timeline, f, rate) {
+  const caps = (activeClipsAt(timeline, f).captions || []).filter((c) => String(c.text || '').trim());
+  return caps.map((c) => ({
+    text: c.text,
+    role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : c.auto ? 'caption' : 'caption'),
+    auto: !!c.auto,
+    words: c.words || null,
+    t: framesToSeconds(f - c.start, rate),
+    dur: framesToSeconds(c.duration, rate),
+  }));
+}
+
+// Which word of a caption is being said at t (seconds since the caption appeared), or -1.
+export function wordAt(words, t) {
+  if (!words?.length) return -1;
+  let k = -1;
+  for (let i = 0; i < words.length; i++) if (t >= words[i].a - 0.02) k = i;
+  return k;
+}
+
+// How a caption moves at t: { scale, alpha, dy (fraction of the frame height) }.
+export function motion(role, style, t, dur) {
+  const out = Math.max(0, Math.min(1, (dur - t) / 0.18)); // fades over the last 0.18 s
+  if (role === 'title') {
+    return { scale: 0.4 + 0.6 * ease.outBack(t / 0.38), alpha: Math.min(clamp01(t / 0.12), out), dy: 0 };
+  }
+  if (role === 'cta') {
+    const pulse = t > 0.5 ? 1 + 0.035 * Math.sin((t - 0.5) * Math.PI * 2 * 1.6) : 1;
+    return { scale: pulse, alpha: Math.min(clamp01(t / 0.15), out), dy: (1 - ease.outCubic(t / 0.4)) * 0.12 };
+  }
+  if (style === 'clean') return { scale: 1, alpha: 1, dy: 0 };
+  if (style === 'boxed') return { scale: 1, alpha: clamp01(t / 0.1), dy: (1 - ease.outCubic(t / 0.18)) * 0.01 };
+  return { scale: 0.82 + 0.18 * ease.outBack(t / 0.16), alpha: clamp01(t / 0.06), dy: 0 };
+}
+
+// ---- Drawing -----------------------------------------------------------------------------
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+function wrapWords(ctx, words, maxWidth) {
+  const lines = [];
+  let line = [];
+  let width = 0;
+  // A wider gap than a plain space: outlined bold words otherwise touch.
+  const space = ctx.measureText(' ').width + ctx.measureText('M').width * 0.18;
+  for (const w of words) {
+    const ww = ctx.measureText(w.w).width;
+    if (line.length && width + space + ww > maxWidth) {
+      lines.push({ words: line, width });
+      line = [];
+      width = 0;
+    }
+    width += (line.length ? space : 0) + ww;
+    line.push({ ...w, width: ww });
+  }
+  if (line.length) lines.push({ words: line, width });
+  return { lines: lines.slice(0, 3), space };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// Dark text on a light accent, light text on a dark one.
+export function inkOn(hex) {
+  const n = parseInt(String(hex).replace('#', ''), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#111' : '#fff';
+}
+
+/**
+ * Draws captions and graphics. items: from overlaysAt (or plain { text } for a still frame).
+ * look: { captionStyle, accent, emojis, progressBar, progress (0..1) }.
+ */
+export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
+  const L = { ...DEFAULT_LOOK, ...(look || {}) };
+  const base = Math.min(W, H);
+  ctx.save();
+  for (const it of items || []) {
+    const t = it.t ?? 10;
+    const dur = it.dur ?? 20;
+    const role = it.role || 'caption';
+    const m = motion(role, L.captionStyle, t, dur);
+    if (m.alpha <= 0.001) continue;
+    ctx.globalAlpha = m.alpha;
+    if (role === 'title' || role === 'cta') {
+      drawCard(ctx, W, H, it.text, role, m, L, base);
+      continue;
+    }
+    if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
+    else drawSimple(ctx, W, H, it.text, m, L, base);
+    if (L.emojis && role === 'caption') {
+      const e = emojiFor(it.text);
+      // It pops when its word is said (or with the caption, without word timings).
+      const k = e && it.words ? it.words.findIndex((w) => w.w.toLowerCase().replace(/[^a-z0-9#']/g, '').includes(e.word.toLowerCase())) : 0;
+      const at = e ? (it.words && k >= 0 ? it.words[k].a : 0) : 0;
+      if (e && t >= at) {
+        const p = t - at;
+        const size = Math.round(base * 0.13 * (0.3 + 0.7 * ease.outBack(p / 0.3)));
+        ctx.save();
+        ctx.globalAlpha = m.alpha;
+        ctx.translate(W / 2, H * 0.555);
+        ctx.rotate(Math.sin(p * 6) * 0.08 * Math.exp(-p * 2));
+        ctx.font = `${size}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(e.emoji, 0, 0);
+        ctx.restore();
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+  if (L.progressBar && Number.isFinite(look?.progress)) {
+    const h = Math.max(3, Math.round(base * 0.008));
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.fillRect(0, 0, W, h);
+    ctx.fillStyle = L.accent;
+    ctx.fillRect(0, 0, W * clamp01(look.progress), h);
+  }
+  ctx.restore();
+}
+
+function drawBold(ctx, W, H, it, t, m, L, base) {
+  const size = Math.round(base * 0.078);
+  ctx.font = `900 ${size}px ${FONT}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const words = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0, b: 0 }));
+  const { lines, space } = wrapWords(ctx, words, W * 0.84);
+  const lineH = size * 1.18;
+  const cy = H * 0.7 + m.dy * H;
+  const now = it.words?.length ? wordAt(it.words, t) : -1;
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(m.scale, m.scale);
+  let idx = 0;
+  lines.forEach((line, j) => {
+    let x = -line.width / 2;
+    const y = (j - (lines.length - 1) / 2) * lineH;
+    for (const w of line.words) {
+      const on = idx === now;
+      ctx.save();
+      if (on) {
+        ctx.translate(x + w.width / 2, y);
+        ctx.scale(1.08, 1.08);
+        ctx.translate(-(x + w.width / 2), -y);
+      }
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2, size * 0.16);
+      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.strokeText(w.w, x, y);
+      ctx.fillStyle = on ? L.accent : '#fff';
+      ctx.fillText(w.w, x, y);
+      ctx.restore();
+      x += w.width + space;
+      idx++;
+    }
+  });
+  ctx.restore();
+}
+
+function drawSimple(ctx, W, H, text, m, L, base) {
+  const size = Math.round(base * 0.068);
+  ctx.font = `700 ${size}px ${FONT}`;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  const { lines } = wrapWords(ctx, String(text).split(/\s+/).filter(Boolean).map((w) => ({ w })), W * 0.86);
+  const lineH = Math.round(size * 1.3);
+  const pad = Math.round(size * 0.28);
+  const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2 + m.dy * H);
+  lines.forEach((line, j) => {
+    const textLine = line.words.map((w) => w.w).join(' ');
+    const w = ctx.measureText(textLine).width;
+    const x = (W - w) / 2;
+    const y = blockTop + j * lineH;
+    if (L.captionStyle === 'clean') {
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = size * 0.25;
+      ctx.shadowOffsetY = size * 0.06;
+    } else {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(x - pad, y - pad, w + pad * 2, size + pad * 2);
+    }
+    ctx.fillStyle = '#fff';
+    ctx.fillText(textLine, x, y);
+    ctx.shadowColor = 'transparent';
+  });
+}
+
+function drawCard(ctx, W, H, text, role, m, L, base) {
+  const title = role === 'title';
+  const size = Math.round(base * (title ? 0.085 : 0.066));
+  ctx.font = `900 ${size}px ${FONT}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  const label = !title && L.emojis ? `${text}  👉` : text;
+  const { lines } = wrapWords(ctx, String(label).split(/\s+/).filter(Boolean).map((w) => ({ w })), W * 0.8);
+  const lineH = size * 1.2;
+  const width = Math.max(...lines.map((l) => l.width));
+  const padX = size * 0.6;
+  const padY = size * 0.45;
+  const boxW = width + padX * 2;
+  const boxH = lines.length * lineH + padY * 2 - (lineH - size);
+  const cy = (title ? H * 0.2 : H * 0.84) + m.dy * H;
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(m.scale, m.scale);
+  if (title) ctx.rotate(-0.025);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = size * 0.4;
+  ctx.shadowOffsetY = size * 0.12;
+  ctx.fillStyle = L.accent;
+  roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, size * (title ? 0.3 : 0.6));
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = inkOn(L.accent);
+  lines.forEach((line, j) => ctx.fillText(line.words.map((w) => w.w).join(' '), 0, (j - (lines.length - 1) / 2) * lineH));
+  ctx.restore();
+}

@@ -17,7 +17,9 @@ const LABELS = {
   brollLengthSec: 'B-roll length (s)',
   titleCard: 'Title card from brief',
   ctaText: 'Call to action',
-  musicBed: 'Music bed',
+  musicBed: 'Use my own music (from the library) when it fits',
+  soundtrack: 'Soundtrack: music made for each video, in its mood',
+  sfx: 'Sound effects on the title, cuts and call to action',
   musicVolume: 'Music volume',
   aspect: 'Default format',
 };
@@ -53,6 +55,8 @@ export async function renderDna(view, { rerender }) {
     titleCard: check('titleCard'),
     ctaText: h('input', { type: 'text', value: p.ctaText, id: 'dna-ctaText', placeholder: 'e.g. Follow for part 2' }),
     musicBed: check('musicBed'),
+    soundtrack: check('soundtrack'),
+    sfx: check('sfx'),
     musicVolume: h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: p.musicVolume, id: 'dna-musicVolume' }),
     aspect: aspectPicker(p.aspect, { id: 'dna-aspect' }),
   };
@@ -75,6 +79,8 @@ export async function renderDna(view, { rerender }) {
     titleCard: c.titleCard.checked,
     ctaText: c.ctaText.value.trim(),
     musicBed: c.musicBed.checked,
+    soundtrack: c.soundtrack.checked,
+    sfx: c.sfx.checked,
     musicVolume: Number(c.musicVolume.value),
     aspect: c.aspect.value || p.aspect,
   });
@@ -98,6 +104,7 @@ export async function renderDna(view, { rerender }) {
         h('div', { class: 'row-2' }, field(LABELS.brollEverySec, c.brollEverySec, '0 turns B-roll suggestions off.'), field(LABELS.brollLengthSec, c.brollLengthSec)),
         h('label', { class: 'check' }, c.titleCard, ' Put the first line of the brief on screen as a title card'),
         field(LABELS.ctaText, c.ctaText, 'Shown over the last 2 seconds. Leave empty for none.'),
+        h('div', { class: 'row-2' }, h('label', { class: 'check' }, c.soundtrack, ` ${LABELS.soundtrack}`), h('label', { class: 'check' }, c.sfx, ` ${LABELS.sfx}`)),
         h('div', { class: 'row-2' }, h('label', { class: 'check' }, c.musicBed, ` ${LABELS.musicBed}`), field(LABELS.musicVolume, c.musicVolume)),
         field(LABELS.aspect, c.aspect, 'Used for new projects.'))),
     h('section', { class: 'panel' },

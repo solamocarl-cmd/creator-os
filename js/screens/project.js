@@ -2,6 +2,7 @@ import { h, chip, field, select, dialog, confirmDialog, toast, emptyState, fmtDa
 import {
   get, put, listAssets, assetsMap, saveProject, deleteProject, getTimeline, saveTimeline, listBlueprints,
   blueprintSuggestions, recordFeedback, createBlueprint, saveTimelineVersion, listTimelineVersions, projectStage, byIndex, alignedTranscripts,
+  activeDna,
 } from '../store.js';
 import { applyAutoCaptions } from '../words.js';
 import { uid, frameUrl } from '../db.js';
@@ -15,6 +16,9 @@ import {
   TRACKS, trackInfo, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack,
 } from '../timeline.js';
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
+import { buildSoundtrack, soundOf } from '../soundtrack-build.js';
+import { MOODS, themeFor } from '../soundtrack.js';
+import { CAPTION_STYLES, ACCENTS, lookOf } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
@@ -411,11 +415,23 @@ async function blueprintTab(body, project, { show }) {
     await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
       const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
       const captions = { projectRate: project.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids) };
-      const next = suggestionsToTimeline(project.id, suggestions, null, { captions });
+      let next = suggestionsToTimeline(project.id, suggestions, null, { captions });
       await saveTimeline(next);
       await put('blueprints', { ...current, status: 'applied' });
-      const { version } = await saveTimelineVersion(project, next, `From blueprint v${current.version}`);
-      return { summary: `Timeline v${version.version} assembled` };
+      // The soundtrack follows the finished cut, so it is made now.
+      const st = suggestions.find((x) => x.action === 'soundtrack' && (x.status === 'approved' || x.status === 'modified'));
+      let made = '';
+      if (st) {
+        try {
+          const r = await buildSoundtrack(await get('projects', project.id), { sound: { music: st.music || 'auto', sfx: st.sfx !== false } });
+          if (r.timeline) next = r.timeline;
+          made = r.none ? '' : ', with its soundtrack';
+        } catch (e) {
+          made = ` (no soundtrack: ${e.message})`;
+        }
+      }
+      const { version } = await saveTimelineVersion(await get('projects', project.id), next, `From blueprint v${current.version}`);
+      return { summary: `Timeline v${version.version} assembled${made}` };
     });
     toast('Timeline assembled');
     show('timeline');
@@ -427,7 +443,7 @@ async function blueprintTab(body, project, { show }) {
 // Suggestions you approve or reject: anything on a track, plus captions from the transcript
 // (which fill the captions track when the blueprint goes to the timeline).
 function decidable(s) {
-  return !!s.track || s.action === 'captions';
+  return !!s.track || s.action === 'captions' || s.action === 'soundtrack';
 }
 
 // ---- Timeline -------------------------------------------------------------------------
@@ -477,6 +493,7 @@ async function timelineTab(body, project, { show }) {
     h('label', { class: 'small', for: 'tl-fit' }, 'Fit'), h('span', { class: 'frame-fit' }, fitSel, frameNote));
   showSize();
   const versionsEl = h('div');
+  const lookPanel = await lookAndSound();
 
   body.append(
     h('div', { class: 'tl-layout' },
@@ -484,6 +501,7 @@ async function timelineTab(body, project, { show }) {
         h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal),
         scrub),
       inspector),
+    lookPanel,
     h('section', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Tracks'),
         h('div', { class: 'head-actions' },
@@ -565,6 +583,110 @@ async function timelineTab(body, project, { show }) {
     }
     player.seek(Number(scrub.value));
   });
+
+  // Look & sound: how captions and cards look and move, and the soundtrack (music in the
+  // mood of the video, sound effects on the moments that carry it, both under your voice).
+  async function lookAndSound() {
+    const dna = await activeDna();
+    const look = lookOf(project);
+    const styleSel = select(CAPTION_STYLES, look.captionStyle, { id: 'look-style', 'aria-label': 'Caption style' });
+    const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Accent colour' });
+    const emojis = h('input', { type: 'checkbox', id: 'look-emojis', checked: look.emojis });
+    const progress = h('input', { type: 'checkbox', id: 'look-progress', checked: look.progressBar });
+    const saveLook = async (patch) => {
+      project.look = { ...(project.look || {}), ...patch };
+      await saveProject(project);
+      player.setProject(project);
+      player.redraw();
+    };
+    const paintSwatches = () => {
+      const cur = lookOf(project).accent;
+      swatches.replaceChildren(...ACCENTS.map(([hex, name]) => h('button', {
+        class: `swatch${hex === cur ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(hex === cur), 'aria-label': name, title: name,
+        style: { background: hex },
+        onclick: async () => {
+          await saveLook({ accent: hex });
+          paintSwatches();
+        },
+      })));
+    };
+    paintSwatches();
+    styleSel.addEventListener('change', () => saveLook({ captionStyle: styleSel.value }));
+    emojis.addEventListener('change', () => saveLook({ emojis: emojis.checked }));
+    progress.addEventListener('change', () => saveLook({ progressBar: progress.checked }));
+
+    // Sound.
+    const snd = soundOf(project, dna.prefs);
+    const ids = [...new Set(getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean))];
+    const said = [...(await alignedTranscripts(ids)).values()].flat().map((w) => w.w).join(' ');
+    const theme = themeFor({ goal: project.goal?.id || null, text: said, brief: project.notes || '' });
+    const auto = MOODS.find((m) => m.id === theme.mood);
+    const library = assets.filter((a) => a.role === 'music' && a.blobId && !a.generated);
+    const musicSel = select([
+      ['auto', `For this video: ${auto.label}`],
+      ...MOODS.map((m) => [m.id, `${m.label}: ${m.hint}`]),
+      ...library.map((a) => [`asset:${a.id}`, `Your music: ${a.title}`]),
+      ['none', 'No music'],
+    ], snd.music, { id: 'snd-music', 'aria-label': 'Music' });
+    const level = h('input', { type: 'range', id: 'snd-level', min: 0, max: 0.6, step: 0.05, value: snd.musicVolume, 'aria-label': 'Music level' });
+    const levelOut = h('span', { class: 'mono small' }, `${Math.round(snd.musicVolume * 100)}%`);
+    const sfx = h('input', { type: 'checkbox', id: 'snd-sfx', checked: snd.sfx !== false });
+    const status = h('p', { class: 'small muted', id: 'snd-status', 'aria-live': 'polite' });
+    const current = () => getTrack(tl, 'audio').clips.find((c) => c.soundtrack);
+    const paintStatus = () => {
+      const c = current();
+      status.textContent = c ? `${c.title}. ${c.instruction || ''}` : `No soundtrack yet. ${theme.why}`;
+    };
+    paintStatus();
+    level.addEventListener('input', () => (levelOut.textContent = `${Math.round(level.value * 100)}%`));
+    const makeBtn = h('button', { class: 'btn btn-primary btn-small', id: 'snd-make', type: 'button', onclick: async () => {
+      makeBtn.disabled = true;
+      try {
+        const sound = { music: musicSel.value, sfx: sfx.checked, musicVolume: Number(level.value) };
+        const res = await runJob({ station: 'editor', type: 'soundtrack', label: `Soundtrack for ${project.title}`, projectId: project.id }, async (u) => {
+          const out = await buildSoundtrack(project, { sound, onProgress: (f, m) => {
+            u(f * 100, m);
+            status.textContent = m;
+          } });
+          return { ...out, summary: out.none ? 'Nothing to make' : 'Soundtrack made' };
+        });
+        project.sound = sound;
+        if (res.none) {
+          // Music and sound effects both off: take the old soundtrack away.
+          const audio = getTrack(tl, 'audio');
+          audio.clips = audio.clips.filter((c) => !c.soundtrack);
+          await commit('Soundtrack removed');
+        } else {
+          tl = res.timeline;
+          amap = await assetsMap();
+          await commit(res.sfx.length ? `Soundtrack made, with ${res.sfx.length} sound effect${res.sfx.length === 1 ? '' : 's'}` : 'Soundtrack made');
+        }
+        paintStatus();
+      } catch (e) {
+        status.textContent = `Couldn't make the soundtrack: ${e.message}`;
+        toast(e.message, 'error', 6000);
+      } finally {
+        makeBtn.disabled = false;
+      }
+    } }, current() ? 'Make it again' : 'Make soundtrack');
+
+    return h('details', { class: 'panel look-sound', id: 'look-sound', open: true },
+      h('summary', { class: 'panel-title' }, 'Look & sound'),
+      h('div', { class: 'look-grid' },
+        h('div', { class: 'look-col' },
+          h('h3', { class: 'small strong' }, 'Captions and cards'),
+          h('label', { class: 'small', for: 'look-style' }, 'Style'), styleSel,
+          h('span', { class: 'small' }, 'Accent'), swatches,
+          h('label', { class: 'check' }, emojis, ' Emoji pops on key words'),
+          h('label', { class: 'check' }, progress, ' Progress bar along the top')),
+        h('div', { class: 'look-col' },
+          h('h3', { class: 'small strong' }, 'Music and sound effects'),
+          h('label', { class: 'small', for: 'snd-music' }, 'Music'), musicSel,
+          h('label', { class: 'small', for: 'snd-level' }, 'Music level under your voice'), h('div', { class: 'level-row' }, level, levelOut),
+          h('label', { class: 'check' }, sfx, ' Sound effects (pop, whoosh, swish, chime)'),
+          h('div', { class: 'row-actions' }, makeBtn),
+          status)));
+  }
 
   async function commit(message) {
     for (const t of tl.tracks) sortTrack(t);

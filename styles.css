@@ -887,3 +887,17 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .goal-fields { display: grid; gap: 12px; }
 .quick-action { display: grid; gap: 4px; margin: 8px 0 4px; }
 .quick-action input { width: 100%; }
+
+/* Look & sound */
+.look-sound > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+.look-sound > summary::before { content: '▸'; transition: transform .15s; }
+.look-sound[open] > summary::before { transform: rotate(90deg); }
+.look-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px 24px; margin-top: 12px; }
+.look-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.look-col select { max-width: 100%; }
+.look-col h3 { margin: 0 0 2px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.swatch.on { outline: 3px solid var(--focus); outline-offset: 2px; }
+.level-row { display: flex; align-items: center; gap: 10px; }
+.level-row input { flex: 1; min-width: 0; }

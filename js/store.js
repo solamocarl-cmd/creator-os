@@ -283,7 +283,7 @@ export async function createBlueprint(project, { source, reference = null, direc
   const refAnalysis = reference ? await get('analyses', reference.id) : null;
   const assets = await listAssets();
   const broll = assets.filter((a) => a.role === 'broll' && a.kind === 'video' && a.blobId);
-  const music = assets.filter((a) => a.role === 'music' && a.blobId);
+  const music = assets.filter((a) => a.role === 'music' && a.blobId && !a.generated);
   const transcript = await alignedTranscript(source.id);
   const { plan, note: brollNote } = await planBroll(transcript, broll, { ...DEFAULT_DNA, ...dna.prefs });
   const { suggestions, summary } = generateSuggestions({

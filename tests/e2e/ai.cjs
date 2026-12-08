@@ -387,7 +387,8 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   log('device A:', statusA);
   assert(/Synced just now/.test(statusA) && /files uploaded/.test(statusA), 'device A synced records and files');
   const uid = [...sb.users.values()][0].id;
-  assert([...sb.files.keys()].every((k) => k.startsWith(`${uid}/`)) && sb.files.size === 3, `${sb.files.size} files stored under the user's folder`);
+  // Recording, B-roll, reference, and the soundtrack the blueprint made for this edit.
+  assert([...sb.files.keys()].every((k) => k.startsWith(`${uid}/`)) && sb.files.size === 4, `${sb.files.size} files stored under the user's folder (with the soundtrack)`);
   const leaked = JSON.stringify([...sb.rows.values()]);
   assert(!leaked.includes('sk-ant-e2e') && !leaked.includes('access_token') && !/"blobId"/.test(leaked), 'no secrets, sessions or device blob ids on the server');
   await page.screenshot({ path: path.join(SHOTS, 'settings-synced.png'), fullPage: true });
@@ -397,7 +398,7 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   await signIn(pageB);
   const statusB = await syncNowAndWait(pageB);
   log('device B:', statusB);
-  assert(/received/.test(statusB) && /3 files downloaded/.test(statusB), 'device B received records and files');
+  assert(/received/.test(statusB) && /4 files downloaded/.test(statusB), 'device B received records and files');
   await pageB.goto(URL + '#footage');
   await pageB.waitForSelector('.card h3:text("speech")');
   assert(await pageB.locator('.card', { has: pageB.locator('h3:text("speech")') }).locator('img').count() === 1, 'downloaded video got a thumbnail');

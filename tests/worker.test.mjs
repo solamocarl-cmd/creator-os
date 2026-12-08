@@ -123,3 +123,29 @@ test('plan: framing (fill, fit with bars, blurred background, pan) matches the a
   assert.match(fc, /\[v0bg0\]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,boxblur=\d+:3,lutyuv=y=val\*0.65\[v0bg\]/);
   assert.match(fc, /\[v0bg\]\[v0fg\]overlay=0:328/);
 });
+
+test('plan: captions and cards follow the look (accent cards, outlined captions, progress bar)', () => {
+  const p = pkg();
+  p.project.look = { captionStyle: 'bold', accent: '#2EE6A6', progressBar: true };
+  p.timeline.tracks.find((t) => t.id === 'captions').clips = [
+    { id: 't', title: 'Title card', role: 'title', text: 'Three tips', start: 0, duration: 30 },
+    { id: 'c', title: 'Caption', text: 'Hello there world', start: 30, duration: 30 },
+    { id: 'e', title: 'Call to action', text: 'Follow for more', start: 60, duration: 30 },
+  ];
+  const plan = buildPlan(p, media, { fontFile: 'font.ttf' });
+  const fc = plan.args[plan.args.indexOf('-filter_complex') + 1];
+  assert.match(fc, /boxcolor=0x2EE6A6/, 'cards on the accent colour');
+  assert.equal((fc.match(/boxcolor=0x2EE6A6/g) || []).length, 2, 'title and end card (role from the title too)');
+  assert.match(fc, /borderw=\d+:bordercolor=black/, 'bold captions are outlined');
+  assert.match(fc, /alpha='if\(lt\(t,/, 'fades in and out');
+  assert.match(fc, /color=c=0x2EE6A6:s=540x\d+/, 'progress bar in the accent colour');
+  assert.match(fc, /overlay=x='-W\+W\*t\//);
+  assert.ok(plan.warnings.some((w) => w.code === 'look-simplified'));
+  // Boxed captions keep the dark box; the default look has no progress bar.
+  p.project.look = { captionStyle: 'boxed', emojis: false };
+  const plan2 = buildPlan(p, media, { fontFile: 'font.ttf' });
+  const fc2 = plan2.args[plan2.args.indexOf('-filter_complex') + 1];
+  assert.match(fc2, /boxcolor=black@0.6/);
+  assert.ok(!fc2.includes("[bar]"), "no progress bar");
+  assert.ok(!plan2.warnings.some((w) => w.code === 'look-simplified'));
+});
