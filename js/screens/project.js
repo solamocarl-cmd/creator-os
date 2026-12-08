@@ -8,13 +8,15 @@ import { uid, frameUrl } from '../db.js';
 import { runJob } from '../jobs.js';
 import {
   formatTimecode, parseTime, framesToSeconds, secondsToFrames, convertFrames, rateLabel, rateKey, parseRateKey, sameRate,
+  FIT_MODES, aspectSize, placeRect,
 } from '../time.js';
+import { clipFraming } from '../preview.js';
 import {
   TRACKS, trackInfo, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack,
 } from '../timeline.js';
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { TimelinePlayer } from '../preview.js';
-import { ASPECTS, RATE_OPTIONS } from './projects.js';
+import { aspectPicker, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
 import { blackPicture, blackPictureNotice, conversionState, whileShown } from './convert-ui.js';
 
@@ -102,7 +104,8 @@ async function overviewTab(body, project, { rerender }) {
   const videos = assets.filter((a) => a.kind === 'video');
   const title = h('input', { type: 'text', value: project.title, id: 'ov-title' });
   const notes = h('textarea', { rows: 3, id: 'ov-notes' }, project.notes || '');
-  const aspect = select(ASPECTS, project.aspect, { id: 'ov-aspect' });
+  const aspect = aspectPicker(project.aspect, { id: 'ov-aspect', video: assets.find((a) => a.id === project.sourceAssetId) });
+  const fit = select(FIT_MODES, project.fit || 'fill', { id: 'ov-fit' });
   const rate = select(RATE_OPTIONS.some(([k]) => k === rateKey(project.rate)) ? RATE_OPTIONS : [[rateKey(project.rate), rateLabel(project.rate)], ...RATE_OPTIONS], rateKey(project.rate), { id: 'ov-rate' });
   const source = select([['', 'None'], ...videos.map((a) => [a.id, a.title])], project.sourceAssetId || '', { id: 'ov-source' });
   const reference = select([['', 'None'], ...videos.map((a) => [a.id, a.title]), ...assets.filter((a) => a.kind === 'link').map((a) => [a.id, `${a.title} (link)`])], project.referenceAssetId || '', { id: 'ov-ref' });
@@ -122,7 +125,8 @@ async function overviewTab(body, project, { rerender }) {
       h('div', { class: 'form' },
         field('Title', title),
         field('Notes', notes),
-        h('div', { class: 'row-2' }, field('Format', aspect), field('Frame rate', rate, 'Changing it converts every timeline position to the new rate.')),
+        h('div', { class: 'row-2' }, field('Format', aspect, 'Any ratio. You can also change it next to the preview on the Timeline.'), field('Frame rate', rate, 'Changing it converts every timeline position to the new rate.')),
+        field('Pictures that don’t match the format', fit),
         h('div', { class: 'row-2' }, field('Original recording', source), field('Reference', reference, 'Used for measurement only.'))),
       h('div', { class: 'actions' },
         h('button', { class: 'btn btn-primary', onclick: save }, 'Save changes'),
@@ -158,7 +162,7 @@ async function overviewTab(body, project, { rerender }) {
       }
       project.rate = newRate;
     }
-    Object.assign(project, { title: title.value.trim() || project.title, notes: notes.value, aspect: aspect.value, sourceAssetId: source.value || null, referenceAssetId: reference.value || null });
+    Object.assign(project, { title: title.value.trim() || project.title, notes: notes.value, aspect: aspect.value || project.aspect, fit: fit.value, sourceAssetId: source.value || null, referenceAssetId: reference.value || null });
     await saveProject(project);
     toast('Saved');
     rerender();
@@ -438,11 +442,40 @@ async function timelineTab(body, project, { show }) {
   const playBtn = h('button', { class: 'btn btn-primary play-btn', 'aria-label': 'Play' }, 'Play');
   const tracksEl = h('div', { class: 'tl' });
   const inspector = h('div', { class: 'panel inspector' });
+
+  // Format and framing, right at the preview: any ratio, and how pictures that don't match it
+  // sit in the frame. The preview changes at once; renders follow.
+  const firstMain = getTrack(tl, 'main').clips.find((c) => c.assetId);
+  const frameNote = h('span', { class: 'muted small mono', id: 'tl-size' });
+  const showSize = () => {
+    frameNote.textContent = `${project.width}×${project.height}`;
+    const head = document.querySelector('.page-head .mono');
+    if (head) head.textContent = `${project.aspect} · ${project.width}×${project.height} · ${rateLabel(project.rate)}`;
+  };
+  const saveFrame = async (patch, message) => {
+    Object.assign(project, patch);
+    await saveProject(project);
+    player.setProject(project);
+    showSize();
+    paintInspector();
+    toast(message, 'ok', 2000);
+  };
+  const aspectSel = aspectPicker(project.aspect, {
+    id: 'tl-aspect',
+    video: amap.get(project.sourceAssetId) || (firstMain && amap.get(firstMain.assetId)),
+    onChange: (v) => saveFrame({ aspect: v }, `Format ${v}`),
+  });
+  const fitSel = select(FIT_MODES, project.fit || 'fill', { id: 'tl-fit', 'aria-label': 'How pictures fit the frame' });
+  fitSel.addEventListener('change', () => saveFrame({ fit: fitSel.value }, FIT_MODES.find(([k]) => k === fitSel.value)[1]));
+  const frameRow = h('div', { class: 'frame-row' },
+    h('label', { class: 'small', for: 'tl-aspect' }, 'Format'), aspectSel,
+    h('label', { class: 'small', for: 'tl-fit' }, 'Fit'), h('span', { class: 'frame-fit' }, fitSel, frameNote));
+  showSize();
   const versionsEl = h('div');
 
   body.append(
     h('div', { class: 'tl-layout' },
-      h('section', { class: 'panel player' }, h('div', { class: 'canvas-wrap' }, canvas),
+      h('section', { class: 'panel player' }, frameRow, h('div', { class: 'canvas-wrap' }, canvas),
         h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal),
         scrub),
       inspector),
@@ -638,6 +671,27 @@ async function timelineTab(body, project, { show }) {
       const z = h('input', { type: 'checkbox', checked: (clip.zoom || 1) > 1 });
       z.addEventListener('change', () => set({ zoom: z.checked ? 1.12 : 1 }));
       rows.push(h('label', { class: 'check' }, z, ' Punch in 12%'));
+      if (a?.width && a?.height) {
+        // Which part of the picture shows when it is cropped (Fill, or a punch-in).
+        const { width: W, height: H } = aspectSize(project.aspect, 1080);
+        const r0 = placeRect(a.width, a.height, W, H, { ...clipFraming(project, clip), panX: 0, panY: 0 });
+        const canX = r0.w > W + 1;
+        const canY = r0.h > H + 1;
+        const slider = (key, can, label) => {
+          const inp = h('input', { type: 'range', min: -1, max: 1, step: 0.02, value: clip[key] || 0, disabled: !can, 'aria-label': label, id: `pan-${key}` });
+          inp.addEventListener('input', () => {
+            clip[key] = Number(inp.value);
+            player.redraw();
+          });
+          inp.addEventListener('change', () => set({ [key]: Number(inp.value) || 0 }));
+          return inp;
+        };
+        rows.push(field('Position in the frame', h('div', { class: 'control-group pan-row' },
+          h('label', { class: 'small' }, 'Left – right ', slider('panX', canX, 'Left to right')),
+          h('label', { class: 'small' }, 'Top – bottom ', slider('panY', canY, 'Top to bottom')),
+          h('button', { class: 'btn btn-small', type: 'button', disabled: !(clip.panX || clip.panY), onclick: () => set({ panX: 0, panY: 0 }) }, 'Centre')),
+        canX || canY ? 'Choose which part shows where the picture is cropped.' : 'The whole picture shows, so there is nothing to move. Choose Fill, or punch in, to crop.'));
+      }
     }
     if (track.id === 'main' || track.id === 'audio') {
       const vol = h('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: clip.volume ?? 1, 'aria-label': 'Volume' });

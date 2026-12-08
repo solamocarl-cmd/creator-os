@@ -140,8 +140,87 @@ export function parseTime(text, r) {
 
 // Output size with a 1080px short edge: 9:16 -> 1080x1920, 1:1 -> 1080x1080, 4:5 -> 1080x1350.
 export function aspectSize(aspect, shortEdge = 1080) {
-  const [w, h] = String(aspect).split(':').map(Number);
-  if (!w || !h) return { width: 1080, height: 1920 };
+  const a = parseAspect(aspect);
+  if (!a) return { width: 1080, height: 1920 };
+  const { w, h } = a;
   const longEdge = Math.round((shortEdge * Math.max(w, h)) / Math.min(w, h) / 2) * 2;
   return w >= h ? { width: longEdge, height: shortEdge } : { width: shortEdge, height: longEdge };
 }
+
+// The widest and tallest frames a project can have (3:1 and 1:3): beyond that, phones and
+// video encoders struggle, and nobody posts it.
+export const ASPECT_LIMIT = 3;
+
+/**
+ * Reads a frame ratio typed any common way: "4:5", "4x5", "4/5", "1.91:1", or a size such as
+ * "1080x1350" (reduced to 4:5). Returns { w, h, key: "4:5", ratio } or null if it isn't one,
+ * or is wider or taller than 3:1.
+ */
+export function parseAspect(text) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*[:x×/]\s*(\d+(?:\.\d+)?)\s*$/i.exec(String(text ?? ''));
+  if (!m) return null;
+  let w = Number(m[1]);
+  let h = Number(m[2]);
+  if (!(w > 0 && h > 0)) return null;
+  const ratio = w / h;
+  if (ratio > ASPECT_LIMIT + 1e-9 || ratio < 1 / ASPECT_LIMIT - 1e-9) return null;
+  if (Number.isInteger(w) && Number.isInteger(h)) {
+    const g = gcd(w, h);
+    w /= g;
+    h /= g;
+  }
+  return { w, h, key: `${w}:${h}`, ratio };
+}
+
+// A video's own ratio as a project format: exact when it reduces to something short
+// (1920×1080 → 16:9), otherwise rounded to two decimals ("1.85:1").
+export function aspectOfSize(width, height) {
+  if (!(width > 0 && height > 0)) return null;
+  const exact = parseAspect(`${Math.round(width)}:${Math.round(height)}`);
+  if (exact && Math.max(exact.w, exact.h) <= 32) return exact.key;
+  const r = width / height;
+  const key = r >= 1 ? `${Number(r.toFixed(2))}:1` : `1:${Number((1 / r).toFixed(2))}`;
+  return parseAspect(key)?.key || null;
+}
+
+/**
+ * Where a picture of srcW×srcH goes in a W×H frame. Returns { x, y, w, h } in frame pixels.
+ * fit: 'fill' covers the frame (cropping the overflow), 'fit' and 'blur' show the whole
+ * picture (bars, or a blurred copy behind it). zoom ≥ 1 punches in. panX/panY (-1..1) choose
+ * which part of an overflowing picture shows: -1 the left/top edge, 1 the right/bottom.
+ */
+export function placeRect(srcW, srcH, W, H, { fit = 'fill', zoom = 1, panX = 0, panY = 0 } = {}) {
+  const z = Math.max(1, Number(zoom) || 1);
+  const s = (fit === 'fill' ? Math.max(W / srcW, H / srcH) : Math.min(W / srcW, H / srcH)) * z;
+  const w = srcW * s;
+  const h = srcH * s;
+  const clamp = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
+  const ox = Math.max(0, (w - W) / 2);
+  const oy = Math.max(0, (h - H) / 2);
+  return { x: (W - w) / 2 - clamp(panX) * ox, y: (H - h) / 2 - clamp(panY) * oy, w, h };
+}
+
+/**
+ * The part of a srcW×srcH picture that shows in the frame, for decoding no more than needed.
+ * Returns { crop: {left, top, width, height} in source pixels, size: {width, height} to scale
+ * that part to, rect: {x, y, w, h} where it goes in the frame }.
+ */
+export function visiblePart(srcW, srcH, W, H, framing) {
+  const r = placeRect(srcW, srcH, W, H, framing);
+  const x0 = Math.max(0, r.x);
+  const y0 = Math.max(0, r.y);
+  const x1 = Math.min(W, r.x + r.w);
+  const y1 = Math.min(H, r.y + r.h);
+  const k = srcW / r.w;
+  const left = Math.max(0, Math.floor((x0 - r.x) * k));
+  const top = Math.max(0, Math.floor((y0 - r.y) * k));
+  const crop = { left, top, width: Math.max(1, Math.min(srcW - left, Math.ceil((x1 - x0) * k))), height: Math.max(1, Math.min(srcH - top, Math.ceil((y1 - y0) * k))) };
+  const size = { width: Math.max(2, Math.round(x1 - x0)), height: Math.max(2, Math.round(y1 - y0)) };
+  return { crop, size, rect: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } };
+}
+
+export const FIT_MODES = [
+  ['fill', 'Fill (crop the edges)'],
+  ['fit', 'Whole picture, black bars'],
+  ['blur', 'Whole picture, blurred bars'],
+];

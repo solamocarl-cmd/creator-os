@@ -99,3 +99,27 @@ test('wrapText', () => {
   assert.deepEqual(wrapText('one two three four', 9), ['one two', 'three', 'four']);
   assert.equal(wrapText('a '.repeat(50), 3).length, 4);
 });
+
+test('plan: framing (fill, fit with bars, blurred background, pan) matches the app', () => {
+  const sized = (fit, pan = {}) => {
+    const p = pkg();
+    p.project.fit = fit;
+    p.assets[0].width = 1920; // a landscape source in a 540x960 frame
+    p.assets[0].height = 1080;
+    Object.assign(p.timeline.tracks[0].clips[0], pan);
+    const fc = buildPlan(p, media, {}).args;
+    return fc[fc.indexOf('-filter_complex') + 1].split(';').map((f) => f.trim()).find((f) => f.startsWith('[0:v]'));
+  };
+  // Fill: the middle 607x1080 of the source, scaled to the frame.
+  assert.match(sized('fill'), /crop=608:1080:656:0,scale=540:960,pad=540:960:0:0:black/);
+  // Pan right: the right-hand edge of the source.
+  assert.match(sized('fill', { panX: 1 }), /crop=608:1080:1312:0,/);
+  // Fit: the whole picture, 540x304, centred on black.
+  assert.match(sized('fit'), /crop=1920:1080:0:0,scale=540:304,pad=540:960:0:328:black/);
+  // Blur: the same picture over a blurred, darkened copy that fills the frame.
+  const blur = buildPlan((() => { const p = pkg(); p.project.fit = 'blur'; Object.assign(p.assets[0], { width: 1920, height: 1080 }); return p; })(), media, {}).args;
+  const fc = blur[blur.indexOf('-filter_complex') + 1];
+  assert.match(fc, /split=2\[v0bg0\]\[v0fg0\]/);
+  assert.match(fc, /\[v0bg0\]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,boxblur=\d+:3,lutyuv=y=val\*0.65\[v0bg\]/);
+  assert.match(fc, /\[v0bg\]\[v0fg\]overlay=0:328/);
+});

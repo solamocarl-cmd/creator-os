@@ -866,3 +866,17 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .black-picture .convert-bar { display: block; width: 100%; height: 8px; margin: 8px 0 2px; accent-color: var(--accent); }
 .black-picture .convert-status:empty, .black-picture .error-text:empty { display: none; }
 .black-picture.is-done { border-color: color-mix(in srgb, var(--ok, #3c9) 60%, var(--line)); }
+
+/* Format (any ratio) and framing */
+.frame-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.frame-row select, .frame-row input { min-width: 0; max-width: 100%; }
+.frame-row .aspect-picker, .frame-fit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.frame-row .aspect-picker select, .frame-fit select { flex: 1 1 10em; }
+.aspect-picker { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.aspect-picker input { width: 11em; }
+.aspect-picker .error-text:empty { display: none; }
+.field .aspect-picker { display: flex; }
+.field .aspect-picker select { flex: 1 1 12em; }
+.pan-row { display: grid; gap: 6px; }
+.pan-row label { display: grid; grid-template-columns: 7.5em 1fr; align-items: center; }
+.pan-row .btn { justify-self: start; }

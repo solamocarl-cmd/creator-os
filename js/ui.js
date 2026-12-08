@@ -165,8 +165,10 @@ export function download(blob, filename) {
 }
 
 export function field(label, control, hint) {
-  const id = control.id || `f_${Math.random().toString(36).slice(2, 9)}`;
-  control.id = id;
+  // A group of controls (e.g. a select with a text box): the label points at its first one.
+  const target = control.classList?.contains('control-group') ? control.querySelector('select, input, textarea') || control : control;
+  const id = target.id || `f_${Math.random().toString(36).slice(2, 9)}`;
+  target.id = id;
   return h('div', { class: 'field' },
     h('label', { for: id }, label),
     control,

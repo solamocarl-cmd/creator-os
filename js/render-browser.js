@@ -5,9 +5,9 @@
 // real time on most devices and never modifies the source files.
 
 import { get, uid, now, put } from './db.js';
-import { aspectSize, framesToSeconds, fps, rateLabel } from './time.js';
+import { aspectSize, framesToSeconds, fps, rateLabel, visiblePart } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt, checkTimeline } from './timeline.js';
-import { drawComposite } from './preview.js';
+import { drawComposite, clipFraming } from './preview.js';
 import { normalize } from './loudness.js';
 import { openVideo, closeVideo, seek } from './media.js';
 
@@ -76,18 +76,16 @@ export function cantPlayMessage(title, codec) {
 }
 
 // Frames from a <video> element, cover-fitted to w×h like CanvasSink. One seek per new time.
-async function* elementFrames(v, times, w, h) {
+// Frames from a video element: the crop region, scaled to w×h (the size it is drawn at).
+async function* elementFrames(v, times, w, h, crop) {
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext('2d', { alpha: false });
-  const s = Math.max(w / v.videoWidth, h / v.videoHeight);
-  const dw = v.videoWidth * s;
-  const dh = v.videoHeight * s;
   let last = null;
   for (const t of times) {
     // A hair past the frame's start, so rounding never lands on the frame before.
     if (t !== last) {
       await seek(v, t + 0.0005);
-      ctx.drawImage(v, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      ctx.drawImage(v, crop.left, crop.top, crop.width, crop.height, 0, 0, w, h);
       last = t;
     }
     yield { canvas };
@@ -227,17 +225,20 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
       const c = run.clip;
       const src = c ? sources.get(c.assetId) : null;
       let frames = null;
+      const framing = clipFraming(project, c);
+      // Only the part that shows is decoded, straight to the size it is drawn at.
+      let part = null;
       if (src?.video) {
-        const z = Math.max(1, c.zoom || 1);
-        const sink = new M.CanvasSink(src.video, { width: Math.round(W * z), height: Math.round(H * z), fit: 'cover', poolSize: 2 });
+        part = visiblePart(src.video.displayWidth || src.asset.width || W, src.video.displayHeight || src.asset.height || H, W, H, framing);
+        const sink = new M.CanvasSink(src.video, { ...part.size, crop: part.crop, fit: 'fill', poolSize: 2 });
         const times = [];
         for (let f = run.start; f < run.end; f++) times.push(src.base + sourceSecondsAt(c, f, rate, src.asset.rate));
         frames = sink.canvasesAtTimestamps(times);
       } else if (src?.element) {
-        const z = Math.max(1, c.zoom || 1);
+        part = visiblePart(src.element.videoWidth || W, src.element.videoHeight || H, W, H, framing);
         const times = [];
         for (let f = run.start; f < run.end; f++) times.push(sourceSecondsAt(c, f, rate, src.asset.rate));
-        frames = elementFrames(src.element, times, Math.round(W * z), Math.round(H * z));
+        frames = elementFrames(src.element, times, part.size.width, part.size.height, part.crop);
       }
       let last = null;
       for (let f = run.start; f < run.end; f++) {
@@ -245,9 +246,9 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
           const n = await frames.next();
           if (n.value) last = n.value;
         }
-        const img = last ? { image: last.canvas, width: last.canvas.width, height: last.canvas.height } : null;
-        // The sink already applied cover-fit and punch-in, so draw it at zoom 1.
-        drawComposite(ctx, W, H, img, 1, captionsAt(f));
+        const img = last ? { image: last.canvas, width: last.canvas.width, height: last.canvas.height, rect: part.rect } : null;
+        // Placed with the same framing as the preview (fill/fit/blur, punch-in, pan).
+        drawComposite(ctx, W, H, img, framing, captionsAt(f));
         const t = framesToSeconds(f, rate);
         await videoSource.add(t, frameDur);
         await sendAudioUntil(t + 1);

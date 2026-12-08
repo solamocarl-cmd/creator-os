@@ -401,7 +401,7 @@ export function buildPackageJson(project, version, assets) {
     format: 'creator-os-package',
     formatVersion: 1,
     exportedAt: now(),
-    project: { id: project.id, title: project.title, rate: project.rate, aspect: project.aspect, width: project.width, height: project.height, notes: project.notes || '' },
+    project: { id: project.id, title: project.title, rate: project.rate, aspect: project.aspect, fit: project.fit || 'fill', width: project.width, height: project.height, notes: project.notes || '' },
     timelineVersion: { id: version.id, version: version.version, hash: version.hash, note: version.note, createdAt: version.createdAt },
     timeline: version.snapshot,
     assets: list,

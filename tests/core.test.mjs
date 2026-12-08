@@ -188,3 +188,34 @@ test('rankFootage scores keyword overlap', () => {
   assert.equal(r[0].asset.id, 'b');
   assert.equal(r[0].score, 2);
 });
+
+test('any frame ratio: typed, reduced, limited, and a video\'s own', async () => {
+  const { parseAspect, aspectOfSize, placeRect, visiblePart } = await import('../js/time.js');
+  assert.equal(parseAspect('4:5').key, '4:5');
+  assert.equal(parseAspect('1080x1350').key, '4:5');
+  assert.equal(parseAspect('16 / 9').key, '16:9');
+  assert.equal(parseAspect('1.91:1').key, '1.91:1');
+  assert.equal(parseAspect('3:1').key, '3:1');
+  assert.equal(parseAspect('4:1'), null);
+  assert.equal(parseAspect('0:5'), null);
+  assert.equal(parseAspect('wide'), null);
+  assert.deepEqual(aspectSize('21:9'), { width: 2520, height: 1080 });
+  assert.deepEqual(aspectSize('1.91:1'), { width: 2062, height: 1080 });
+  assert.deepEqual(aspectSize('2:3'), { width: 1080, height: 1620 });
+  assert.equal(aspectOfSize(1920, 1080), '16:9');
+  assert.equal(aspectOfSize(1080, 1350), '4:5');
+  assert.equal(aspectOfSize(1998, 1080), '1.85:1');
+  assert.equal(aspectOfSize(0, 0), null);
+  // Fill crops, fit shows it whole; pan picks the edge.
+  assert.deepEqual(placeRect(1920, 1080, 1080, 1920, { fit: 'fit' }), { x: 0, y: 656.25, w: 1080, h: 607.5 });
+  const fill = placeRect(1920, 1080, 1080, 1920, {});
+  assert.equal(Math.round(fill.h), 1920);
+  assert.equal(Math.round(placeRect(1920, 1080, 1080, 1920, { panX: -1 }).x), 0);
+  assert.equal(Math.round(placeRect(1920, 1080, 1080, 1920, { panX: 1 }).x + fill.w), 1080);
+  // Pan does nothing along an edge that doesn't overflow.
+  assert.equal(placeRect(1920, 1080, 1080, 1920, { panY: 1 }).y, 0);
+  // Only the part that shows is decoded.
+  const v = visiblePart(1920, 1080, 1080, 1920, {});
+  assert.deepEqual(v.crop, { left: 656, top: 0, width: 608, height: 1080 });
+  assert.deepEqual(v.size, { width: 1080, height: 1920 });
+});

@@ -1,7 +1,7 @@
 import { h, chip, field, select, toast, fmtDate, dialog } from '../ui.js';
 import { activeDna, dnaVersions, saveDnaVersion, restoreDna, dnaProposals, getMeta, setMeta, all } from '../store.js';
 import { DEFAULT_DNA } from '../blueprint.js';
-import { ASPECTS } from './projects.js';
+import { aspectPicker } from './projects.js';
 
 const LABELS = {
   targetLengthSec: 'Target length (s)',
@@ -54,7 +54,7 @@ export async function renderDna(view, { rerender }) {
     ctaText: h('input', { type: 'text', value: p.ctaText, id: 'dna-ctaText', placeholder: 'e.g. Follow for part 2' }),
     musicBed: check('musicBed'),
     musicVolume: h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: p.musicVolume, id: 'dna-musicVolume' }),
-    aspect: select(ASPECTS, p.aspect, { id: 'dna-aspect' }),
+    aspect: aspectPicker(p.aspect, { id: 'dna-aspect' }),
   };
   const reason = h('input', { type: 'text', id: 'dna-reason', placeholder: 'Why are you changing it? e.g. Faster cuts for Shorts' });
   const proposalsEl = h('div');
@@ -76,7 +76,7 @@ export async function renderDna(view, { rerender }) {
     ctaText: c.ctaText.value.trim(),
     musicBed: c.musicBed.checked,
     musicVolume: Number(c.musicVolume.value),
-    aspect: c.aspect.value,
+    aspect: c.aspect.value || p.aspect,
   });
 
   view.append(

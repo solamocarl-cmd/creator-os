@@ -1,6 +1,6 @@
 // Turns an exported Creator OS package into an FFmpeg command. Pure: no file or process access.
 
-import { framesToSeconds, aspectSize } from '../js/time.js';
+import { framesToSeconds, aspectSize, visiblePart } from '../js/time.js';
 import { stableStringify } from '../js/timeline.js';
 import { createHash } from 'node:crypto';
 
@@ -54,7 +54,38 @@ export function buildPlan(pkg, media, opts = {}) {
   const { width: W, height: H } = pkg.project.width && pkg.project.height
     ? { width: pkg.project.width, height: pkg.project.height }
     : aspectSize(pkg.timeline.aspect || pkg.project.aspect || '9:16');
+  const fit = pkg.timeline.fit || pkg.project.fit || 'fill';
   const tracks = Object.fromEntries(pkg.timeline.tracks.map((t) => [t.id, t.clips]));
+
+  // One clip's picture as a full W×H frame, placed like the app's preview: the visible part
+  // of the source, scaled, on black (bars) or on a blurred copy of itself.
+  function clipPicture(input, timed, asset, framing, label) {
+    const sw = Number(asset.width) || 0;
+    const sh = Number(asset.height) || 0;
+    const z = Math.max(1, Number(framing.zoom) || 1);
+    if (!sw || !sh) {
+      // Size unknown: cover the frame, centred (the old behaviour).
+      return [`[${input}]${timed},scale=${even(W * z)}:${even(H * z)}:force_original_aspect_ratio=increase,crop=${W}:${H}[${label}]`];
+    }
+    const p = visiblePart(sw, sh, W, H, framing);
+    const ev = (n) => Math.max(2, Math.round(n / 2) * 2);
+    const w = Math.min(W, ev(p.rect.w));
+    const hh = Math.min(H, ev(p.rect.h));
+    const x = Math.min(W - w, Math.max(0, Math.round(p.rect.x / 2) * 2));
+    const y = Math.min(H - hh, Math.max(0, Math.round(p.rect.y / 2) * 2));
+    // ffmpeg turns phone videos upright first, so crop in upright source pixels.
+    const crop = `crop=${p.crop.width}:${p.crop.height}:${p.crop.left}:${p.crop.top},scale=${w}:${hh}`;
+    if (framing.fit !== 'blur' || (w === W && hh === H)) {
+      return [`[${input}]${timed},${crop},pad=${W}:${H}:${x}:${y}:black[${label}]`];
+    }
+    const blur = Math.max(2, Math.round(Math.min(W, H) / 40));
+    return [
+      `[${input}]${timed},split=2[${label}bg0][${label}fg0]`,
+      `[${label}bg0]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=${blur}:3,lutyuv=y=val*0.65[${label}bg]`,
+      `[${label}fg0]${crop}[${label}fg]`,
+      `[${label}bg][${label}fg]overlay=${x}:${y}:format=auto,format=yuv420p[${label}]`,
+    ];
+  }
   const assetById = new Map((pkg.assets || []).map((a) => [a.id, a]));
   const warnings = [];
 
@@ -99,13 +130,9 @@ export function buildPlan(pkg, media, opts = {}) {
     if (!m || !a) throw new Error(`Media for “${c.title || c.assetId}” is missing from the package.`);
     const { idx } = addInput(c, m, a.rate);
     const frames = Math.min(c.duration, totalFrames - c.start);
-    const z = Math.max(1, Number(c.zoom) || 1);
     const label = `v${step}`;
-    filters.push(
-      `[${idx}:v]fps=${R},scale=${even(W * z)}:${even(H * z)}:force_original_aspect_ratio=increase,` +
-      `crop=${W}:${H},setsar=1,format=yuv420p,trim=end_frame=${frames},` +
-      `setpts=PTS-STARTPTS+(${c.start}*${rate.den}/${rate.num})/TB[${label}]`,
-    );
+    const timed = `fps=${R},setsar=1,format=yuv420p,trim=end_frame=${frames},setpts=PTS-STARTPTS+(${c.start}*${rate.den}/${rate.num})/TB`;
+    filters.push(...clipPicture(`${idx}:v`, timed, a, { fit, zoom: c.zoom, panX: c.panX, panY: c.panY }, label));
     const next = `base${step + 1}`;
     filters.push(`[${base}][${label}]overlay=eof_action=pass:x=0:y=0[${next}]`);
     base = next;

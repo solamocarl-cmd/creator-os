@@ -2,7 +2,7 @@
 // the render worker (cover-fit, punch-in, caption placement).
 
 import { blobUrl } from './db.js';
-import { framesToSeconds, secondsToFrames, aspectSize } from './time.js';
+import { framesToSeconds, secondsToFrames, aspectSize, placeRect } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
 
 export function wrapCaption(ctx, text, maxWidth) {
@@ -21,17 +21,45 @@ export function wrapCaption(ctx, text, maxWidth) {
   return lines.slice(0, 4);
 }
 
-// One frame of the edit: black background, the top picture cover-fitted with its punch-in,
-// then captions. Shared by the preview and the in-browser renderer so they match.
-export function drawComposite(ctx, W, H, src, zoom, captions) {
+// How a clip sits in the project's frame: the project's fit, the clip's punch-in and pan.
+export function clipFraming(project, clip) {
+  return { fit: project?.fit || 'fill', zoom: clip?.zoom || 1, panX: clip?.panX || 0, panY: clip?.panY || 0 };
+}
+
+// A soft, darkened copy of the picture filling the frame, behind a picture shown whole. Drawn
+// small and scaled up, which blurs it the same way in every browser (no canvas filters).
+let tiny = null;
+function drawBlurredFill(ctx, W, H, src) {
+  const tw = 24;
+  const th = Math.max(1, Math.round((tw * H) / W));
+  if (!tiny || tiny.width !== tw || tiny.height !== th) {
+    tiny = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(tw, th) : Object.assign(document.createElement('canvas'), { width: tw, height: th });
+  }
+  const t = tiny.getContext('2d');
+  const r = placeRect(src.width, src.height, tw, th, { fit: 'fill' });
+  t.imageSmoothingQuality = 'high';
+  t.drawImage(src.image, r.x, r.y, r.w, r.h);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(tiny, 0, 0, W, H);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+// One frame of the edit: black background, the top picture placed by the framing (fill/fit/
+// blurred background, punch-in, pan), then captions. Shared by the preview and the
+// in-browser renderer so they match. frame: { fit, zoom, panX, panY }, or a zoom number.
+export function drawComposite(ctx, W, H, src, frame, captions) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
   if (src) {
-    const z = Math.max(1, zoom || 1);
-    const scale = Math.max((W * z) / src.width, (H * z) / src.height);
-    const dw = src.width * scale;
-    const dh = src.height * scale;
-    ctx.drawImage(src.image, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    const f = typeof frame === 'number' || frame == null ? { zoom: frame || 1 } : frame;
+    if (f.fit === 'blur') drawBlurredFill(ctx, W, H, src);
+    // src.rect: already cut to the part that shows (the renderer decodes only that).
+    const r = src.rect || placeRect(src.width, src.height, W, H, f);
+    ctx.drawImage(src.image, r.x, r.y, r.w, r.h);
   }
   for (const c of captions || []) {
     const size = Math.round(Math.min(W, H) * 0.068);
@@ -72,7 +100,15 @@ export class TimelinePlayer {
     this.setSize(360);
   }
 
+  // The project's format or fit changed: resize the canvas and draw the frame again.
+  setProject(project) {
+    this.project = project;
+    this.setSize(this.shortEdge || 360);
+    this.redraw();
+  }
+
   setSize(shortEdge) {
+    this.shortEdge = shortEdge;
     const { width, height } = aspectSize(this.project.aspect, shortEdge);
     this.canvas.width = width;
     this.canvas.height = height;
@@ -99,6 +135,9 @@ export class TimelinePlayer {
       el.muted = false;
       el.volume = 1;
       const rec = { el, asset: a, gain: null };
+      // The first picture arrives after the first draw: draw again when it does, so a clip
+      // that starts at 0:00 in its video doesn't stay black until you press Play.
+      el.addEventListener('loadeddata', () => this.redraw());
       this.els.set(id, rec);
       if (this.audio) this.route(rec);
     }
@@ -161,7 +200,7 @@ export class TimelinePlayer {
   draw(top, captions) {
     const v = top ? this.els.get(top.assetId)?.el : null;
     const shows = !!(v && v.videoWidth);
-    drawComposite(this.ctx, this.canvas.width, this.canvas.height, shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, top?.zoom, captions);
+    drawComposite(this.ctx, this.canvas.width, this.canvas.height, shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, clipFraming(this.project, top), captions);
     const msg = top && !shows ? this.statusFor(top.assetId) : null;
     if (msg) this.drawMessage(msg);
   }
@@ -241,7 +280,13 @@ export class TimelinePlayer {
     const waits = [];
     for (const [id, w] of want) {
       const el = this.els.get(id).el;
-      if (Math.abs(el.currentTime - w.t) > 0.02) {
+      if (el.readyState < 2 && Math.abs(el.currentTime - w.t) <= 0.02) {
+        waits.push(new Promise((res) => {
+          el.addEventListener('loadeddata', res, { once: true });
+          el.addEventListener('error', res, { once: true });
+          setTimeout(res, 3000);
+        }));
+      } else if (Math.abs(el.currentTime - w.t) > 0.02) {
         waits.push(new Promise((res) => {
           const done = () => res();
           el.addEventListener('seeked', done, { once: true });

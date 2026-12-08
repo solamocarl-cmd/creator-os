@@ -132,6 +132,8 @@ export function renderableSnapshot(timeline, project) {
     projectId: project.id,
     rate: project.rate,
     aspect: project.aspect,
+    // Left out when it is the default, so versions saved before it existed still match.
+    fit: project.fit && project.fit !== 'fill' ? project.fit : undefined,
     tracks: timeline.tracks.map((t) => ({
       id: t.id,
       clips: [...t.clips]
@@ -145,6 +147,8 @@ export function renderableSnapshot(timeline, project) {
           start: c.start,
           duration: c.duration,
           zoom: c.zoom || 1,
+          panX: c.panX ? c.panX : undefined,
+          panY: c.panY ? c.panY : undefined,
           text: c.text || '',
           volume: c.volume ?? 1,
         })),
