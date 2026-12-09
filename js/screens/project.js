@@ -13,10 +13,10 @@ import {
 } from '../time.js';
 import { clipFraming } from '../preview.js';
 import {
-  TRACKS, trackInfo, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack,
+  TRACKS, trackInfo, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack, removeMainClip,
 } from '../timeline.js';
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
-import { buildSoundtrack, soundOf } from '../soundtrack-build.js';
+import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../soundtrack-build.js';
 import { MOODS, themeFor } from '../soundtrack.js';
 import { CAPTION_STYLES, ACCENTS, lookOf } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
@@ -455,6 +455,7 @@ async function timelineTab(body, project, { show }) {
   const r = project.rate;
   let selected = state.focusClipId;
   state.focusClipId = null;
+  const soundUi = {}; // the Look & sound panel's status line, once it's built
 
   const canvas = h('canvas', { class: 'preview-canvas', 'aria-label': 'Timeline preview' });
   const tcNow = h('span', { class: 'mono tc-now' }, formatTimecode(0, r));
@@ -635,8 +636,9 @@ async function timelineTab(body, project, { show }) {
     const current = () => getTrack(tl, 'audio').clips.find((c) => c.soundtrack);
     const paintStatus = () => {
       const c = current();
-      status.textContent = c ? `${c.title}. ${c.instruction || ''}` : `No soundtrack yet. ${theme.why}`;
+      status.textContent = c ? `${c.title}. ${c.instruction || ''} It follows the cut: change the edit and it's made again to fit.` : `No soundtrack yet. ${theme.why}`;
     };
+    soundUi.paintStatus = paintStatus;
     paintStatus();
     level.addEventListener('input', () => (levelOut.textContent = `${Math.round(level.value * 100)}%`));
     const makeBtn = h('button', { class: 'btn btn-primary btn-small', id: 'snd-make', type: 'button', onclick: async () => {
@@ -695,6 +697,37 @@ async function timelineTab(body, project, { show }) {
     paintTracks();
     paintInspector();
     if (message) toast(message);
+    if (soundtrackStale(tl)) followCut();
+  }
+
+  // The soundtrack follows the cut: a moment after an edit changes it, the music and sound
+  // effects are made again for the new cut, so the music never stops early or runs past the
+  // end, and effects stay on the cuts they belong to.
+  let followTimer = null;
+  let following = null;
+  function followCut() {
+    clearTimeout(followTimer);
+    followTimer = setTimeout(async () => {
+      if (following) return followCut();
+      following = (async () => {
+        try {
+          const st = document.getElementById('snd-status');
+          const res = await freshSoundtrack(await get('projects', project.id), { onProgress: (f, m) => st && (st.textContent = m) });
+          if (!res || !document.body.contains(canvas)) return;
+          tl = await getTimeline(project.id);
+          amap = await assetsMap();
+          await player.update(tl, amap);
+          paintTracks();
+          paintInspector();
+          soundUi.paintStatus?.();
+        } catch (e) {
+          const st = document.getElementById('snd-status');
+          if (st) st.textContent = `Couldn't update the soundtrack: ${e.message}`;
+        } finally {
+          following = null;
+        }
+      })();
+    }, 1200);
   }
 
   function paintTracks() {
@@ -836,8 +869,14 @@ async function timelineTab(body, project, { show }) {
       h('div', { class: 'actions' },
         splitBtn,
         h('button', { class: 'btn btn-small btn-danger-ghost', onclick: async () => {
-          track.clips = track.clips.filter((c) => c !== clip);
           selected = null;
+          if (track.id === 'main') {
+            // No hole: its captions and cutaways go with it and the rest moves up.
+            tl = removeMainClip(tl, clip.id);
+            await commit('Shot removed. Everything after it moved up, with its captions');
+            return;
+          }
+          track.clips = track.clips.filter((c) => c !== clip);
           await commit('Clip removed');
         } }, 'Remove clip')));
   }

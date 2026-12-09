@@ -45,7 +45,8 @@ export function wrapText(text, maxChars) {
 /**
  * pkg: parsed project.json
  * media: Map(assetId -> { path, hasAudio })
- * opts: { settings, fontFile: relative font name or null, captionFile: (i, j) => relative name }
+ * opts: { settings, fontFile: relative font name or null, captionFile: (i, j) => relative name,
+ *         overlay: path of the app-drawn captions' concat list (overlay/overlay.ffconcat) or null }
  * returns { args, captionFiles: [{ name, text }], totalFrames, width, height, warnings }
  */
 export function buildPlan(pkg, media, opts = {}) {
@@ -177,7 +178,16 @@ export function buildPlan(pkg, media, opts = {}) {
   const ff = (hex) => `0x${String(hex).replace('#', '').toUpperCase()}`;
   const captionFiles = [];
   const caps = (tracks.captions || []).filter((c) => String(c.text || '').trim() && c.start < totalFrames);
-  if (caps.length && !opts.fontFile) {
+  if (caps.length && opts.overlay) {
+    // The app drew them: transparent pictures, each up for an exact number of frames.
+    args.push('-f', 'concat', '-safe', '0', '-i', opts.overlay);
+    const idx = inputIndex++;
+    filters.push(`[${idx}:v]fps=${R}:round=near,format=rgba,setpts=PTS-STARTPTS,scale=${W}:${H},trim=end_frame=${totalFrames}[ovl]`);
+    const next = `base${step + 1}`;
+    filters.push(`[${base}][ovl]overlay=eof_action=pass:x=0:y=0:format=auto[${next}]`);
+    base = next;
+    step++;
+  } else if (caps.length && !opts.fontFile) {
     warnings.push({ severity: 'warning', code: 'no-font', message: 'No font file was found, so captions were not drawn. Pass --font /path/to/font.ttf.' });
   } else if (caps.length) {
     const roleOf = (c) => c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : 'caption');
@@ -216,7 +226,8 @@ export function buildPlan(pkg, media, opts = {}) {
       });
     });
     if ((look.captionStyle === 'bold' && caps.some((c) => c.words?.length)) || look.emojis) {
-      warnings.push({ severity: 'info', code: 'look-simplified', message: 'The word-by-word highlight and emoji pops are drawn by the in-app renderer. This render shows whole captions and cards in your style and colour.' });
+      // Only without the app's pictures (a package from an older version, or the folder lost).
+      warnings.push({ severity: 'info', code: 'look-simplified', message: 'This package has no captions drawn by the app (export it again from Creator OS 3.5 or later to get them), so FFmpeg drew whole captions and cards in your style and colour, without the word-by-word highlight or emoji pops.' });
     }
   }
 

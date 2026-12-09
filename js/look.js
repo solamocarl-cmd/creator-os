@@ -132,6 +132,40 @@ export function motion(role, style, t, dur) {
   return { scale: 0.82 + 0.18 * ease.outBack(t / 0.16), alpha: clamp01(t / 0.06), dy: 0 };
 }
 
+// The emoji of a caption at t: { emoji, grow (0.3..1+), tilt (radians) } once its word is
+// said (or with the caption, without word timings), else null.
+export function emojiPop(it, t) {
+  const e = emojiFor(it.text);
+  if (!e) return null;
+  const k = it.words ? it.words.findIndex((w) => w.w.toLowerCase().replace(/[^a-z0-9#']/g, '').includes(e.word.toLowerCase())) : 0;
+  const at = it.words && k >= 0 ? it.words[k].a : 0;
+  if (t < at) return null;
+  const p = t - at;
+  return { emoji: e.emoji, grow: 0.3 + 0.7 * ease.outBack(p / 0.3), tilt: Math.sin(p * 6) * 0.08 * Math.exp(-p * 2) };
+}
+
+/**
+ * A key for what drawOverlays would draw (without the progress bar): two frames with the
+ * same key look the same. Lets a renderer draw each distinct picture once: a caption that
+ * sits still for a second is one picture, not thirty.
+ */
+export function frameKey(items, look = DEFAULT_LOOK) {
+  const L = { ...DEFAULT_LOOK, ...(look || {}) };
+  const q = (x, step) => Math.round(x / step);
+  const parts = [];
+  for (const it of items || []) {
+    const t = it.t ?? 10;
+    const role = it.role || 'caption';
+    const m = motion(role, L.captionStyle, t, it.dur ?? 20);
+    if (m.alpha <= 0.001) continue;
+    const word = role === 'caption' && L.captionStyle === 'bold' && it.words?.length ? wordAt(it.words, t) : -1;
+    const e = L.emojis && role === 'caption' ? emojiPop(it, t) : null;
+    parts.push([role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), word,
+      e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : ''].join('|'));
+  }
+  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}#${parts.join('#')}` : '';
+}
+
 // ---- Drawing -----------------------------------------------------------------------------
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -195,17 +229,13 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
     else drawSimple(ctx, W, H, it.text, m, L, base);
     if (L.emojis && role === 'caption') {
-      const e = emojiFor(it.text);
-      // It pops when its word is said (or with the caption, without word timings).
-      const k = e && it.words ? it.words.findIndex((w) => w.w.toLowerCase().replace(/[^a-z0-9#']/g, '').includes(e.word.toLowerCase())) : 0;
-      const at = e ? (it.words && k >= 0 ? it.words[k].a : 0) : 0;
-      if (e && t >= at) {
-        const p = t - at;
-        const size = Math.round(base * 0.13 * (0.3 + 0.7 * ease.outBack(p / 0.3)));
+      const e = emojiPop(it, t);
+      if (e) {
+        const size = Math.round(base * 0.13 * e.grow);
         ctx.save();
         ctx.globalAlpha = m.alpha;
         ctx.translate(W / 2, H * 0.555);
-        ctx.rotate(Math.sin(p * 6) * 0.08 * Math.exp(-p * 2));
+        ctx.rotate(e.tilt);
         ctx.font = `${size}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';

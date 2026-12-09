@@ -149,3 +149,15 @@ test('plan: captions and cards follow the look (accent cards, outlined captions,
   assert.ok(!fc2.includes("[bar]"), "no progress bar");
   assert.ok(!plan2.warnings.some((w) => w.code === 'look-simplified'));
 });
+
+test('plan: captions the app drew are laid over the video instead of drawtext', () => {
+  const plan = buildPlan(pkg(), media, { fontFile: 'font.ttf', overlay: '/pkg/overlay/overlay.ffconcat' });
+  const i = plan.args.indexOf('/pkg/overlay/overlay.ffconcat');
+  assert.deepEqual(plan.args.slice(i - 5, i + 1), ['-f', 'concat', '-safe', '0', '-i', '/pkg/overlay/overlay.ffconcat']);
+  const fc = plan.args[plan.args.indexOf('-filter_complex') + 1];
+  assert.doesNotMatch(fc, /drawtext/);
+  assert.match(fc, /fps=30\/1:round=near,format=rgba/);
+  assert.match(fc, /\[ovl\]overlay=eof_action=pass/);
+  assert.equal(plan.captionFiles.length, 0);
+  assert.ok(!plan.warnings.some((w) => w.code === 'look-simplified'));
+});

@@ -6,7 +6,7 @@
 import { get, put, uid, now, all } from './db.js';
 import { getTimeline, saveTimeline, alignedTranscripts, assetsMap, activeDna } from './store.js';
 import { importFile, deleteAsset } from './media.js';
-import { timelineDuration, getTrack, sortTrack, editSignature } from './timeline.js';
+import { editDuration, getTrack, sortTrack, editSignature } from './timeline.js';
 import { framesToSeconds, secondsToFrames } from './time.js';
 import { cleanWords, sentences } from './words.js';
 import { lineKind } from './goals.js';
@@ -53,7 +53,7 @@ export function editFacts(tl, rate, amap, transcripts) {
   const broll = (tl.tracks.find((t) => t.id === 'broll')?.clips || []).filter((c) => c.assetId).map((c) => ({ start: framesToSeconds(c.start, rate), end: framesToSeconds(c.start + c.duration, rate) }));
   return {
     edit: {
-      totalSec: framesToSeconds(timelineDuration(tl), rate),
+      totalSec: framesToSeconds(editDuration(tl), rate),
       main: out,
       broll,
       titleAt: title ? framesToSeconds(title.start, rate) : null,
@@ -110,12 +110,14 @@ async function decodeMusic(asset) {
  * sound: overrides of project.sound. Returns { asset, mood, why, sfx, musicTitle } or
  * { none: true } when music and sound effects are both off.
  */
-export async function buildSoundtrack(project, { sound = null, onProgress = () => {} } = {}) {
+export async function buildSoundtrack(project, { sound = null, keep = null, onProgress = () => {} } = {}) {
   const dna = await activeDna();
   const s = { ...soundOf(project, dna.prefs), ...(sound || {}) };
   let tl = await getTimeline(project.id);
   const rate = project.rate;
-  const totalF = timelineDuration(tl);
+  const totalF = editDuration(tl);
+  // The cut this soundtrack is made for (edits made while it's being made are caught after).
+  const madeFor = editSignature(tl);
   if (!totalF) throw new Error('The timeline is empty. Send a blueprint to it, or add a shot, first.');
   onProgress(0.05, 'Listening to the edit');
   const amap = await assetsMap();
@@ -132,7 +134,11 @@ export async function buildSoundtrack(project, { sound = null, onProgress = () =
   let musicTitle = null;
   let why = '';
   const theme = themeFor({ goal: project.goal?.id || null, text: facts.text, brief: project.notes || '' });
-  if (s.music === 'auto') {
+  if (s.music === 'auto' && keep?.mood) {
+    // Made again for a new cut: the same mood as before, not a new guess from what's left.
+    mood = keep.mood;
+    why = keep.why || `${MOODS.find((m) => m.id === mood)?.label} music, as before.`;
+  } else if (s.music === 'auto') {
     mood = theme.mood;
     why = theme.why;
   } else if (MOODS.some((m) => m.id === s.music)) {
@@ -158,6 +164,7 @@ export async function buildSoundtrack(project, { sound = null, onProgress = () =
     music,
     speech: plan.speech,
     sfx: plan.sfx,
+    drop: plan.drop,
     musicVolume: s.musicVolume,
     voiceDb,
   });
@@ -188,7 +195,7 @@ export async function buildSoundtrack(project, { sound = null, onProgress = () =
     text: '',
     volume: 1,
     soundtrack: true,
-    madeFor: editSignature(tl),
+    madeFor,
     instruction: `${why}${sfxNames.length ? ` Sound effects: ${sfxNames.join(', ')}.` : ''}`,
   });
   sortTrack(audio);
@@ -203,4 +210,38 @@ export async function buildSoundtrack(project, { sound = null, onProgress = () =
   }
   onProgress(1, 'Soundtrack ready');
   return { asset, mood, musicTitle, why, sfx: plan.sfx, voiceDb, timeline: tl };
+}
+
+// The project's soundtrack clip, if it has one.
+export function soundtrackClip(tl) {
+  return getTrack(tl, 'audio').clips.find((c) => c.soundtrack) || null;
+}
+
+// True when the timeline has a soundtrack made for a different cut than the one it has now.
+export function soundtrackStale(tl) {
+  const c = soundtrackClip(tl);
+  return !!c && (c.madeFor !== editSignature(tl) || c.duration !== editDuration(tl) || c.start !== 0);
+}
+
+/**
+ * Keeps the soundtrack in step with the cut: when the edit changed after it was made (a
+ * shot moved, trimmed, added or removed), it's made again with the same choices, so the
+ * music never stops early, runs past the end or puts a sound effect on a cut that moved.
+ * Returns the result of buildSoundtrack, or null when nothing needed doing. Runs again if
+ * the cut changed while it was being made.
+ */
+export async function freshSoundtrack(project, { onProgress = () => {} } = {}) {
+  for (let tries = 0; tries < 3; tries++) {
+    const tl = await getTimeline(project.id);
+    if (!soundtrackStale(tl) || !editDuration(tl)) return tries ? { updated: true } : null;
+    const c = soundtrackClip(tl);
+    const a = (await assetsMap()).get(c.assetId);
+    const music = project.sound?.music || (a?.generated?.mood ? a.generated.mood : 'auto');
+    const sfx = project.sound?.sfx ?? (a?.generated ? a.generated.sfx?.length > 0 : true);
+    onProgress(0, 'Updating the soundtrack to the new cut');
+    const keep = a?.generated?.mood ? { mood: a.generated.mood, why: a.generated.why } : null;
+    const res = await buildSoundtrack(project, { sound: { music, sfx }, keep, onProgress });
+    if (res.none) return res;
+  }
+  return { updated: true };
 }

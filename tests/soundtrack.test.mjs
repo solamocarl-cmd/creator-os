@@ -257,3 +257,65 @@ test('rendered versions keep caption roles, word timing and the look', () => {
   // Unchanged projects keep the same snapshot as before (no look key).
   assert.equal(renderableSnapshot(tl, { id: 'p', rate: R30, aspect: '9:16' }).look, undefined);
 });
+
+test('removing a shot leaves no hole: its captions and cutaways go, the rest moves up', async () => {
+  const { removeMainClip, editDuration, timelineDuration } = await import('../js/timeline.js');
+  const { tl } = project();
+  tl.tracks[2].clips.push(
+    { id: 'c1', title: 'Caption', text: 'in the hook', auto: true, start: 70, duration: 20 },
+    { id: 'c2', title: 'Caption', text: 'in the body', auto: true, start: 200, duration: 30 },
+  );
+  tl.tracks[3].clips.push({ id: 'st', title: 'Soundtrack', assetId: 's', srcIn: 0, srcOut: 330, start: 0, duration: 330, soundtrack: true });
+  const out = removeMainClip(tl, 'h'); // the 90-frame hook
+  const main = out.tracks[0].clips;
+  assert.deepEqual(main.map((c) => [c.id, c.start]), [['b', 0]]);
+  const caps = out.tracks[2].clips;
+  assert.ok(!caps.some((c) => c.id === 't' || c.id === 'c1'), 'the hook\'s title and captions went with it');
+  assert.equal(caps.find((c) => c.id === 'c2').start, 110, 'later captions moved up');
+  assert.equal(out.tracks[1].clips[0].start, 30, 'the cutaway moved up');
+  assert.equal(out.tracks[3].clips[0].duration, 330, 'the soundtrack is left to be made again');
+  assert.equal(editDuration(out), 240, 'the edit is the length of what is left');
+  assert.equal(timelineDuration(out), 330, 'only the old soundtrack still reaches past it');
+  assert.ok(tl.tracks[0].clips.length === 2, 'the original timeline is untouched');
+});
+
+test('baked captions: one picture per distinct look, exact durations', async () => {
+  const { overlayRuns, concatList } = await import('../js/overlay-bake.js');
+  const { tl } = project();
+  tl.tracks[2].clips.push({ id: 'c', title: 'Caption', text: 'the best coffee', auto: true, words: [{ w: 'the', a: 0, b: 0.2 }, { w: 'best', a: 0.3, b: 0.5 }, { w: 'coffee', a: 0.6, b: 1 }], start: 120, duration: 45 });
+  const look = { captionStyle: 'bold', accent: '#FFD21F', emojis: true, progressBar: false };
+  const runs = overlayRuns(tl, R30, look);
+  assert.equal(runs.reduce((s, r) => s + r.frames, 0), 330, 'every frame is covered once');
+  assert.equal(runs[0].from, 0);
+  assert.ok(runs.length < 330 / 2, `far fewer pictures than frames (${runs.length})`);
+  assert.ok(runs.some((r) => r.key === ''), 'empty stretches have no captions');
+  const files = runs.map((_, i) => `${i}.png`);
+  const list = concatList(runs, files, R30);
+  assert.match(list, /^ffconcat version 1.0\n/);
+  const durs = [...list.matchAll(/duration ([\d.]+)/g)].map((m) => Number(m[1]));
+  assert.ok(Math.abs(durs.reduce((a, b) => a + b, 0) - 11) < 1e-6, 'adds up to the edit');
+  assert.ok(list.trim().endsWith(`file ${files[files.length - 1]}`), 'the last picture is listed again');
+});
+
+test('music is arranged around the edit: quiet before the drop, a bar line on it, an ending', () => {
+  const drop = 3.2;
+  const out = makeMusic('upbeat', 16, { seed: 9, drop, speech: [[0.2, 3], [3.4, 12]] });
+  assert.equal(out.dropAt, drop);
+  const bar = (60 / out.bpm) * 4;
+  const k = (drop - out.origin) / bar;
+  assert.ok(Math.abs(k - Math.round(k)) < 1e-9, 'a bar starts exactly on the drop');
+  const before = rmsOf(out.L, 0.6 * SR, 2.6 * SR);
+  const after = rmsOf(out.L, 3.4 * SR, 6 * SR);
+  assert.ok(after > before * 1.5, `the beat drops on the cut (${before.toFixed(3)} → ${after.toFixed(3)})`);
+  assert.ok(out.endAt > 13 && out.endAt < 16, 'ends on a final chord before the end');
+  assert.equal(out.L.length, 16 * SR);
+  assert.ok(peak(out.L) <= 0.9);
+  // Without a drop (or one too late to use) the music starts on the beat at 0.
+  assert.equal(makeMusic('chill', 8, { seed: 1 }).origin, 0);
+  assert.equal(makeMusic('chill', 8, { seed: 1, drop: 7.9 }).dropAt, null);
+});
+
+test('plan: the drop is the cut out of the hook', () => {
+  assert.equal(planSoundtrack(EDIT).drop, 4);
+  assert.equal(planSoundtrack({ ...EDIT, main: EDIT.main.map((c) => ({ ...c, isHook: false })) }).drop, null);
+});

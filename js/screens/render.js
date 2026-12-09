@@ -10,6 +10,8 @@ import { runJob } from '../jobs.js';
 import { renderInBrowser, browserRenderSupport, saveBrowserRender } from '../render-browser.js';
 import { state } from '../state.js';
 import { blackPicture, blackPictureNotice } from './convert-ui.js';
+import { freshSoundtrack } from '../soundtrack-build.js';
+import { bakeOverlays } from '../overlay-bake.js';
 
 const WORKER_README = (pkgName) => `Creator OS render package
 =========================
@@ -17,6 +19,7 @@ const WORKER_README = (pkgName) => `Creator OS render package
 project.json   Timeline version, project settings and media list
 shotlist.csv   The same edit as a spreadsheet
 media/         Original files (when exported with media)
+overlay/       Captions, cards and emoji as the app draws them (laid over the video)
 
 Render to MP4 with the Creator OS worker (Node.js 18+ and FFmpeg required):
 
@@ -38,16 +41,28 @@ async function prepare(project) {
 }
 
 export async function exportPackage(project, { includeMedia }, onProgress = () => {}) {
+  // The soundtrack follows the cut that is exported.
+  await freshSoundtrack(project);
   const { tl, amap, errors } = await prepare(project);
   if (errors.length) throw new Error(`Fix ${errors.length} timeline problem${errors.length === 1 ? '' : 's'} first. Open the project's QA tab to see them.`);
   const { version } = await saveTimelineVersion(project, tl, 'Exported for render');
   const pkg = buildPackageJson(project, version, amap);
   const name = `${slugify(project.title)}-v${version.version}`;
+  // The animated captions, cards and emoji, drawn here exactly as the app draws them, for
+  // the worker to lay over the video.
+  const baked = await bakeOverlays(version.snapshot, project, { onProgress: (f) => onProgress(f * 0.2) });
+  if (baked) {
+    pkg.overlay = { list: 'overlay/overlay.ffconcat', pictures: baked.pictures, width: project.width, height: project.height, note: 'Captions, cards and emoji drawn by the app; the worker lays them over the video.' };
+  }
   const entries = [
     { name: `${name}/project.json`, data: JSON.stringify(pkg, null, 2) },
     { name: `${name}/shotlist.csv`, data: shotListCsv(project, version.timeline, amap) },
     { name: `${name}/README.txt`, data: WORKER_README(name) },
   ];
+  if (baked) {
+    entries.push({ name: `${name}/overlay/overlay.ffconcat`, data: baked.list });
+    for (const e of baked.entries) entries.push({ name: `${name}/overlay/${e.name}`, data: e.data });
+  }
   if (includeMedia) {
     let size = 0;
     for (const a of pkg.assets) {
@@ -59,7 +74,7 @@ export async function exportPackage(project, { includeMedia }, onProgress = () =
     }
     if (size > ZIP_LIMIT) throw new Error(`The media adds up to ${fmtBytes(size)}, over the 4 GB package limit. Export without media and copy the originals.`);
   }
-  const zip = await makeZip(entries, onProgress);
+  const zip = await makeZip(entries, (f) => onProgress(0.2 + f * 0.8));
   return { zip, filename: `${name}.zip`, version, pkg };
 }
 
@@ -219,6 +234,11 @@ export async function renderRenderQueue(view, { rerender }) {
     host.addEventListener('cancel', (e) => e.preventDefault());
     try {
       const res = await runJob({ station: 'render', type: 'browser-render', label: `Render ${p.title}`, projectId: p.id }, async (u) => {
+        // The soundtrack follows the cut that is rendered.
+        if (await freshSoundtrack(p, { onProgress: (f, m) => (msg.textContent = m) })) {
+          tl = await getTimeline(p.id);
+          amap = await assetsMap();
+        }
         const { version } = await saveTimelineVersion(p, tl, 'Rendered in the browser');
         const filename = `${slugify(p.title)}-v${version.version}.mp4`;
         const out = await renderInBrowser({ project: p, timeline: version.snapshot, assets: amap, settings: { timelineVersion: version, filename }, signal: ac.signal, onProgress: (f, m) => {

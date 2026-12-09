@@ -220,7 +220,11 @@ async function main() {
     fontFile = `font${path.extname(fontSrc) || '.ttf'}`;
     await fs.copyFile(fontSrc, path.join(work, fontFile));
   }
-  const plan = buildPlan(pkg, media, { settings, fontFile });
+  // Captions, cards and emoji the app drew (the same pictures as its own renders).
+  const overlayFile = pkg.overlay?.list ? path.join(root, pkg.overlay.list) : null;
+  const overlay = overlayFile && existsSync(overlayFile) ? overlayFile : null;
+  if (overlayFile && !overlay) console.log(`! ${pkg.overlay.list} is missing, so captions are drawn by FFmpeg (no word highlight or emoji).`);
+  const plan = buildPlan(pkg, media, { settings, fontFile, overlay });
   for (const c of plan.captionFiles) await fs.writeFile(path.join(work, c.name), c.text, 'utf8');
 
   const partial = path.join(outDir, `${base}.partial.mp4`);

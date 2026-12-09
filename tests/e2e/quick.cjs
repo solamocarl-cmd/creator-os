@@ -136,6 +136,36 @@ async function waitForRun(page, timeout = 600000) {
   check(Math.abs((f.sound[0]?.wavSec || 0) - f.dur) < 0.6, `made to the length of the cut (${f.sound[0]?.wavSec?.toFixed(1)} s for ${f.dur.toFixed(1)} s)`);
   check(/music/i.test(await page.textContent('.quick-step[data-step="assemble"]')), 'the steps say music was added');
 
+  // Fine-tune: cut a shot on the timeline and the soundtrack follows the new cut by itself.
+  await page.evaluate(async (id) => {
+    const st = await import('./js/state.js');
+    st.state.projectId = id;
+    st.state.projectTab = 'timeline';
+    location.hash = '#project';
+  }, f.post.projectId);
+  await page.bringToFront(); // timers in a background tab are slowed down
+  await page.waitForSelector('#look-sound');
+  const before = await page.evaluate(async (id) => (await (await import('./js/db.js')).get('timelines', id)), f.post.projectId);
+  await page.locator('.clip-main').last().click();
+  await page.click('text=Remove clip');
+  let after = null;
+  for (let i = 0; i < 40 && !after; i++) {
+    await page.waitForTimeout(500);
+    after = await page.evaluate(async (id) => {
+      const db = await import('./js/db.js');
+      const { editSignature, editDuration } = await import('./js/timeline.js');
+      const tl = await db.get('timelines', id);
+      const c = tl.tracks.find((t) => t.id === 'audio').clips.find((x) => x.soundtrack);
+      const mainEnd = Math.max(...tl.tracks.find((t) => t.id === 'main').clips.map((x) => x.start + x.duration));
+      const capsEnd = Math.max(0, ...tl.tracks.find((t) => t.id === 'captions').clips.map((x) => x.start + x.duration));
+      return c && c.madeFor === editSignature(tl) && c.duration === editDuration(tl) ? { total: editDuration(tl), dur: c.duration, asset: c.assetId, title: c.title, mainEnd, capsEnd } : null;
+    }, f.post.projectId);
+  }
+  const beforeClip = before.tracks.find((t) => t.id === 'audio').clips.find((x) => x.soundtrack);
+  check(after && after.asset !== beforeClip.assetId && after.title === beforeClip.title && after.dur < beforeClip.duration, `after cutting a shot the soundtrack was made again for the new cut, same music (${after?.title}, ${beforeClip.duration} → ${after?.dur} frames)`);
+  check(/follows the cut/i.test(await page.textContent('#snd-status')), 'Look & sound says the soundtrack follows the cut');
+  check(after && after.capsEnd <= after.mainEnd && after.dur === after.mainEnd, `no gap: the cut shot's captions went with it and the video ends with the last shot (${after?.mainEnd} frames)`);
+
   // 4. Two shorts from a longer recording.
   const longId = await page.evaluate(async () => {
     const { importFiles } = await import('./js/screens/footage.js');

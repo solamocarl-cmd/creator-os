@@ -53,6 +53,14 @@ export function timelineDuration(timeline) {
   return end;
 }
 
+// How long the edit is, leaving out the soundtrack (which is made to fit the edit, so it
+// must not hold the edit at its old length when a shot is cut).
+export function editDuration(timeline) {
+  let end = 0;
+  for (const t of timeline.tracks) for (const c of t.clips) if (!c.soundtrack) end = Math.max(end, clipEnd(c));
+  return end;
+}
+
 export function sortTrack(track) {
   track.clips.sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
   return track;
@@ -115,6 +123,33 @@ export function rippleMain(timeline) {
     for (const c of t.clips) {
       const s = shifts.find((x) => c.start >= x.from && c.start < x.to);
       if (s) c.start = Math.max(0, c.start + s.delta);
+    }
+    sortTrack(t);
+  }
+  return next;
+}
+
+/**
+ * Removes a shot from the main track with no hole left behind: its captions and cutaways go
+ * with it, and everything after it moves up by its length (a "magnetic" main track). Other
+ * audio that starts inside it moves to where it was. The soundtrack is left alone: it's made
+ * again for the new cut. Returns a new timeline.
+ */
+export function removeMainClip(timeline, clipId) {
+  const next = structuredCloneSafe(timeline);
+  const main = getTrack(next, 'main');
+  const gone = main.clips.find((c) => c.id === clipId);
+  if (!gone) return next;
+  const from = gone.start;
+  const to = clipEnd(gone);
+  const len = gone.duration;
+  main.clips = main.clips.filter((c) => c !== gone);
+  for (const t of next.tracks) {
+    if (t.id !== 'main' && t.id !== 'audio') t.clips = t.clips.filter((c) => !(c.start >= from && c.start < to));
+    for (const c of t.clips) {
+      if (c.soundtrack) continue;
+      if (c.start >= to) c.start -= len;
+      else if (c.start >= from) c.start = from;
     }
     sortTrack(t);
   }
@@ -243,7 +278,7 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
     if (t.id === 'audio') {
       for (const c of clips) {
         if (c.soundtrack && c.madeFor && c.madeFor !== editSignature(timeline)) {
-          add('info', 'soundtrack-stale', 'The edit changed after its soundtrack was made, so the music and sound effects may no longer line up. Make the soundtrack again (Look & sound, next to the preview).', { trackId: t.id, clipId: c.id, frame: c.start });
+          add('info', 'soundtrack-stale', 'The edit changed after its soundtrack was made. It is made again to fit the new cut on its own (in a moment on the timeline, and always before a render or export).', { trackId: t.id, clipId: c.id, frame: c.start });
         }
       }
     }
