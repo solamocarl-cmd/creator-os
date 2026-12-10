@@ -13,13 +13,14 @@ import {
 } from '../time.js';
 import { clipFraming } from '../preview.js';
 import {
-  TRACKS, trackInfo, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack, removeMainClip,
+  TRACKS, trackInfo, withAllTracks, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack, removeMainClip,
 } from '../timeline.js';
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../soundtrack-build.js';
 import { MOODS, themeFor } from '../soundtrack.js';
 import { CAPTION_STYLES, ACCENTS, lookOf } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
+import { ADDONS, ADDON_THUMBS, addonById, addonPlacement, addonFrame, sheetCell, loadAddon, suggestAddons } from '../addons.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
 import { blackPicture, blackPictureNotice, conversionState, whileShown } from './convert-ui.js';
@@ -509,6 +510,7 @@ async function timelineTab(body, project, { show }) {
           h('button', { class: 'btn btn-small', onclick: () => addClip('main') }, '+ Shot'),
           h('button', { class: 'btn btn-small', onclick: () => addClip('broll') }, '+ B-roll'),
           h('button', { class: 'btn btn-small', onclick: () => addClip('captions') }, '+ Caption'),
+          h('button', { class: 'btn btn-small', id: 'add-animation', onclick: () => addClip('fx') }, '+ Animation'),
           h('button', { class: 'btn btn-small', onclick: () => addClip('audio') }, '+ Audio'),
           h('button', { class: 'btn btn-small', onclick: async () => {
             tl = rippleMain(tl);
@@ -687,7 +689,33 @@ async function timelineTab(body, project, { show }) {
           h('label', { class: 'small', for: 'snd-level' }, 'Music level under your voice'), h('div', { class: 'level-row' }, level, levelOut),
           h('label', { class: 'check' }, sfx, ' Sound effects (pop, whoosh, swish, chime)'),
           h('div', { class: 'row-actions' }, makeBtn),
-          status)));
+          status)),
+      animationsBlock());
+  }
+
+  // Animations: stickers made with Remotion that pop on the video (Follow tap, a heart, an
+  // arrow, confetti…). Tap one to add it at the playhead, or let what you say place them.
+  function animationsBlock() {
+    const note = h('p', { class: 'small muted', id: 'fx-status', 'aria-live': 'polite' });
+    const autoBtn = h('button', { class: 'btn btn-small', type: 'button', id: 'fx-auto', onclick: async () => {
+      const caps = (getTrack(tl, 'captions')?.clips || []).map((c) => ({ ...c, role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : 'caption') }));
+      const fx = getTrack(tl, 'fx');
+      const picks = suggestAddons(caps, r, { existing: fx.clips });
+      if (!picks.length) {
+        note.textContent = caps.length ? 'Nothing you say asks for one (love, wow, mistake, new, link, comment…). Tap one above to add it yourself.' : 'There are no captions yet to go by. Add captions (transcribe the recording), or tap one above.';
+        return;
+      }
+      for (const p of picks) fx.clips.push({ id: uid('c'), assetId: null, srcIn: null, srcOut: null, zoom: 1, text: '', volume: 1, ...p });
+      selected = null;
+      await commit(`Added ${picks.length} animation${picks.length === 1 ? '' : 's'}`);
+      note.textContent = `Added ${picks.map((p) => `${p.title} at ${formatTimecode(p.start, r)}`).join(', ')}. Select one on the Animations track to move it, resize it or change it.`;
+    } }, 'Place them for me');
+    return h('div', { class: 'look-anim' },
+      h('h3', { class: 'small strong' }, 'Animations'),
+      h('p', { class: 'small muted' }, 'Tap one to add it at the playhead. Hover or focus one to see it move. They play in the preview and in every render.'),
+      addonPicker((a) => addAnimation(a)),
+      h('div', { class: 'row-actions' }, autoBtn),
+      note);
   }
 
   async function commit(message) {
@@ -752,7 +780,7 @@ async function timelineTab(body, project, { show }) {
       } });
       for (const c of t.clips) {
         const a = c.assetId ? amap.get(c.assetId) : null;
-        const label = t.id === 'captions' ? c.text || c.title : c.title || a?.title || 'Clip';
+        const label = t.id === 'captions' ? c.text || c.title : t.id === 'fx' ? addonById(c.addon)?.label || c.title || 'Animation' : c.title || a?.title || 'Clip';
         lane.append(h('button', {
           class: `clip clip-${t.id}${c.id === selected ? ' selected' : ''}${t.clips.some((o) => o !== c && o.start < clipEnd(c) && c.start < clipEnd(o)) ? ' overlap' : ''}${trackInfo(t.id).media && !c.assetId ? ' placeholder' : ''}`,
           style: { left: `${(c.start / T) * 100}%`, width: `${Math.max(0.6, (c.duration / T) * 100)}%` },
@@ -760,7 +788,7 @@ async function timelineTab(body, project, { show }) {
           'aria-pressed': String(c.id === selected),
           onclick: () => {
             selected = c.id;
-            if (!player.playing) player.seek(c.start);
+            if (!player.playing) player.seek(seekFor(t.id, c));
             paintTracks();
             paintInspector();
           },
@@ -775,6 +803,7 @@ async function timelineTab(body, project, { show }) {
 
   function paintInspector() {
     inspector.replaceChildren();
+    canvas.classList.toggle('can-move', !!(selected && findClip(tl, selected)?.track.id === 'fx'));
     refreshSplit = () => {};
     const found = selected ? findClip(tl, selected) : null;
     if (!found) {
@@ -827,6 +856,7 @@ async function timelineTab(body, project, { show }) {
       text.addEventListener('change', () => set({ text: text.value }));
       rows.push(field('Text', text));
     }
+    if (track.id === 'fx') rows.push(...animationControls(clip, set));
     if (track.id === 'main' || track.id === 'broll') {
       const z = h('input', { type: 'checkbox', checked: (clip.zoom || 1) > 1 });
       z.addEventListener('change', () => set({ zoom: z.checked ? 1.12 : 1 }));
@@ -881,6 +911,71 @@ async function timelineTab(body, project, { show }) {
         } }, 'Remove clip')));
   }
 
+  // What the inspector shows for an animation: which one, where it sits, how big, mirrored.
+  function animationControls(clip, set) {
+    const kind = select(ADDONS.map((a) => [a.id, `${a.label}: ${a.hint}`]), clip.addon || '', { id: 'fx-kind', 'aria-label': 'Animation' });
+    kind.addEventListener('change', () => {
+      const na = addonById(kind.value);
+      if (na) set({ addon: na.id, title: na.label, duration: secondsToFrames(na.sec, r), x: undefined, y: undefined, size: undefined }, `Changed to ${na.label}`);
+    });
+    const place = addonPlacement(clip);
+    const live = (key) => (e) => {
+      clip[key] = Number(e.target.value);
+      player.redraw();
+    };
+    const slider = (key, min, max, label) => {
+      const inp = h('input', { type: 'range', min, max, step: 0.01, value: place[key], id: `fx-${key}`, 'aria-label': label });
+      inp.addEventListener('input', live(key));
+      inp.addEventListener('change', () => set({ [key]: Number(inp.value) }));
+      return inp;
+    };
+    const spots = [['Top left', 0.24, 0.2], ['Top', 0.5, 0.2], ['Top right', 0.76, 0.2], ['Left', 0.24, 0.45], ['Middle', 0.5, 0.45], ['Right', 0.76, 0.45], ['Bottom left', 0.24, 0.68], ['Bottom', 0.5, 0.68], ['Bottom right', 0.76, 0.68]];
+    const grid = h('div', { class: 'spot-grid', role: 'group', 'aria-label': 'Place it' }, spots.map(([label, x, y]) => {
+      const on = Math.abs(place.x - x) < 0.02 && Math.abs(place.y - y) < 0.02;
+      return h('button', { type: 'button', class: `spot${on ? ' on' : ''}`, title: label, 'aria-label': label, 'aria-pressed': String(on), onclick: () => set({ x, y }) }, h('span', { 'aria-hidden': 'true' }));
+    }));
+    const flip = h('input', { type: 'checkbox', id: 'fx-flip', checked: place.flip });
+    flip.addEventListener('change', () => set({ flip: flip.checked }));
+    return [
+      field('Animation', kind),
+      field('Place it', h('div', { class: 'fx-place' }, grid,
+        h('div', { class: 'control-group' },
+          h('label', { class: 'small' }, 'Left – right ', slider('x', 0, 1, 'Left to right')),
+          h('label', { class: 'small' }, 'Top – bottom ', slider('y', 0, 1, 'Top to bottom')),
+          h('label', { class: 'small' }, 'Size ', slider('size', 0.1, 1.2, 'Size')))),
+      'Or drag it on the preview.'),
+      h('div', { class: 'row-actions' },
+        h('label', { class: 'check' }, flip, ' Mirror (point the other way)'),
+        h('button', { class: 'btn btn-small', type: 'button', onclick: () => set({ x: undefined, y: undefined, size: undefined, flip: false }, 'Back to its usual place') }, 'Usual place')),
+    ];
+  }
+
+  // Drag the selected animation on the preview to move it.
+  canvas.addEventListener('pointerdown', (e) => {
+    const f = selected ? findClip(tl, selected) : null;
+    if (!f || f.track.id !== 'fx' || player.playing) return;
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const clamp = (v) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
+    const move = (ev) => {
+      f.clip.x = clamp((ev.clientX - rect.left) / rect.width);
+      f.clip.y = clamp((ev.clientY - rect.top) / rect.height);
+      if (player.frame < f.clip.start || player.frame >= clipEnd(f.clip)) player.seek(seekFor('fx', f.clip));
+      else player.redraw();
+    };
+    move(e);
+    canvas.setPointerCapture?.(e.pointerId);
+    const up = async () => {
+      canvas.removeEventListener('pointermove', move);
+      canvas.removeEventListener('pointerup', up);
+      canvas.removeEventListener('pointercancel', up);
+      await commit();
+    };
+    canvas.addEventListener('pointermove', move);
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+  });
+
   async function split(track, clip) {
     const f = player.frame;
     if (!(f > clip.start && f < clipEnd(clip))) return;
@@ -898,7 +993,40 @@ async function timelineTab(body, project, { show }) {
     await commit('Split');
   }
 
+  // A selected animation is shown a moment in, where it is on screen (at its very first frame
+  // it hasn't popped in yet).
+  function seekFor(trackId, c) {
+    if (trackId !== 'fx') return c.start;
+    return Math.min(clipEnd(c) - 1, c.start + secondsToFrames(0.6, r));
+  }
+
+  // An animation at the playhead (moved back so it ends with the edit).
+  async function addAnimation(a, at = player.frame, { quiet = false } = {}) {
+    const t = getTrack(tl, 'fx');
+    const duration = secondsToFrames(a.sec, r);
+    const start = Math.max(0, Math.min(at, total() - duration));
+    const c = { id: uid('c'), title: a.label, addon: a.id, assetId: null, srcIn: null, srcOut: null, start, duration, zoom: 1, text: '', volume: 1 };
+    t.clips.push(c);
+    selected = c.id;
+    await commit(quiet ? null : `${a.label} added at ${formatTimecode(start, r)}. Drag it on the preview to move it.`);
+    await player.seek(seekFor('fx', c));
+    // The picker sits under the preview: bring the preview into view to show where it went.
+    const r0 = canvas.getBoundingClientRect();
+    if (r0.bottom < 40 || r0.top > innerHeight - 40) canvas.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    return c;
+  }
+
   async function addClip(trackId) {
+    if (trackId === 'fx') {
+      let chosen = null;
+      const picker = addonPicker((a) => {
+        chosen = a;
+        picker.closest('dialog')?.querySelector('.dlg-head .icon-btn')?.click();
+      });
+      await dialog({ title: 'Add an animation', body: h('div', { class: 'form' }, h('p', { class: 'small muted' }, `Added at the playhead (${formatTimecode(player.frame, r)}). Hover or focus one to see it move.`), picker), buttons: [], wide: true });
+      if (chosen) await addAnimation(chosen);
+      return;
+    }
     const t = getTrack(tl, trackId);
     const info = trackInfo(trackId);
     const at = trackId === 'main' ? Math.max(0, ...t.clips.map(clipEnd)) : player.frame;
@@ -945,7 +1073,7 @@ async function timelineTab(body, project, { show }) {
         h('button', { class: 'btn btn-small', onclick: async () => {
           if (!(await confirmDialog(`Restore version ${v.version}? Your current timeline is saved as a version first.`, { confirm: 'Restore', kind: 'primary', title: 'Restore version' }))) return;
           await saveTimelineVersion(project, tl, 'Before restoring an older version');
-          tl = JSON.parse(JSON.stringify(v.timeline));
+          tl = withAllTracks(JSON.parse(JSON.stringify(v.timeline)));
           selected = null;
           await commit(`Restored version ${v.version}`);
           paintVersions();
@@ -975,6 +1103,53 @@ async function timelineTab(body, project, { show }) {
     document.removeEventListener('keydown', onSpace);
     player.destroy();
   };
+}
+
+// A grid of the add-on animations: a still of each, which plays while you hover or focus it.
+function addonPicker(onPick) {
+  const thumbs = new URL(`../../${ADDON_THUMBS.file}`, import.meta.url).href;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const n = ADDONS.length;
+  return h('div', { class: 'addon-grid' }, ADDONS.map((a, i) => {
+    const cv = h('canvas', { width: 96, height: 96, class: 'addon-anim', 'aria-hidden': 'true' });
+    let raf = 0;
+    let want = false;
+    const play = async () => {
+      want = true;
+      if (still) return;
+      const img = await loadAddon(a.id).catch(() => null);
+      if (!img || !want) return;
+      btn.classList.add('playing');
+      const ctx = cv.getContext('2d');
+      const loop = Math.max(a.sec, a.frames / a.fps) + 0.4;
+      const t0 = performance.now();
+      cancelAnimationFrame(raf);
+      const tick = (now) => {
+        const k = addonFrame(a, ((now - t0) / 1000) % loop);
+        ctx.clearRect(0, 0, 96, 96);
+        if (k >= 0) {
+          const c = sheetCell(a, k);
+          const s = Math.min(96 / a.w, 96 / a.h);
+          ctx.drawImage(img, c.sx, c.sy, c.sw, c.sh, (96 - a.w * s) / 2, (96 - a.h * s) / 2, a.w * s, a.h * s);
+        }
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    };
+    const stop = () => {
+      want = false;
+      cancelAnimationFrame(raf);
+      btn.classList.remove('playing');
+    };
+    const btn = h('button', {
+      type: 'button', class: 'addon-btn', title: a.hint, 'aria-label': `Add ${a.label}: ${a.hint}`, 'data-addon': a.id,
+      onclick: () => onPick(a), onpointerenter: play, onpointerleave: stop, onfocus: play, onblur: stop,
+    },
+    h('span', { class: 'addon-still', 'aria-hidden': 'true', style: { backgroundImage: `url("${thumbs}")`, backgroundSize: `${n * 100}% 100%`, backgroundPosition: `${(i / (n - 1)) * 100}% 0` } }),
+    cv,
+    h('span', { class: 'addon-name' }, a.label));
+    return btn;
+  }));
 }
 
 // "2 sentences cut, 1 stumble trimmed, 2 punch-ins. "

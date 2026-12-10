@@ -1,0 +1,331 @@
+// Made by tools/build-addons.mjs from tools/remotion-starter/src/addons/addons.json. Don't edit.
+// Each sheet: frames of w×h, `cols` to a row with `pad` transparent pixels between them, at `fps`.
+// end: 'hold' stays on the last frame, 'loop' repeats from loopFrom, 'once' is gone after the last frame.
+export const ADDON_SHEETS = [
+ {
+  "id": "follow",
+  "label": "Follow tap",
+  "hint": "A cursor taps Follow and it turns to Following",
+  "w": 600,
+  "h": 220,
+  "frames": 60,
+  "hero": 24,
+  "loopFrom": null,
+  "end": "hold",
+  "place": {
+   "x": 0.5,
+   "y": 0.6,
+   "size": 0.62
+  },
+  "sec": 2.5,
+  "words": "follow|subscribe",
+  "cols": 5,
+  "rows": 12,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/follow.webp",
+  "bytes": 318990
+ },
+ {
+  "id": "like",
+  "label": "Like heart",
+  "hint": "A heart pops with a burst, then beats",
+  "w": 400,
+  "h": 400,
+  "frames": 60,
+  "loopFrom": 30,
+  "end": "loop",
+  "place": {
+   "x": 0.76,
+   "y": 0.4,
+   "size": 0.36
+  },
+  "sec": 2,
+  "words": "love|loved|like|heart|favou?rite",
+  "cols": 8,
+  "rows": 8,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/like.webp",
+  "bytes": 545954
+ },
+ {
+  "id": "arrow",
+  "label": "Arrow",
+  "hint": "A hand-drawn arrow draws itself and nudges",
+  "w": 360,
+  "h": 360,
+  "frames": 45,
+  "loopFrom": 15,
+  "end": "loop",
+  "place": {
+   "x": 0.7,
+   "y": 0.36,
+   "size": 0.32
+  },
+  "sec": 2,
+  "words": "look|here|this one|see|check this|watch",
+  "cols": 7,
+  "rows": 7,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/arrow.webp",
+  "bytes": 241676
+ },
+ {
+  "id": "circle",
+  "label": "Circle it",
+  "hint": "A red circle drawn around something",
+  "w": 520,
+  "h": 360,
+  "frames": 24,
+  "loopFrom": null,
+  "end": "hold",
+  "place": {
+   "x": 0.5,
+   "y": 0.42,
+   "size": 0.6
+  },
+  "sec": 2,
+  "words": "",
+  "cols": 5,
+  "rows": 5,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/circle.webp",
+  "bytes": 129544
+ },
+ {
+  "id": "confetti",
+  "label": "Confetti",
+  "hint": "A burst of confetti, once",
+  "w": 540,
+  "h": 540,
+  "frames": 48,
+  "loopFrom": null,
+  "end": "once",
+  "place": {
+   "x": 0.5,
+   "y": 0.42,
+   "size": 1
+  },
+  "sec": 1.6,
+  "words": "congrats|congratulations|celebrate|party|finally|we did it|made it|birthday",
+  "cols": 7,
+  "rows": 7,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/confetti.webp",
+  "bytes": 548010
+ },
+ {
+  "id": "sparkle",
+  "label": "Sparkles",
+  "hint": "Stars that twinkle",
+  "w": 360,
+  "h": 360,
+  "frames": 30,
+  "loopFrom": 0,
+  "end": "loop",
+  "place": {
+   "x": 0.5,
+   "y": 0.34,
+   "size": 0.42
+  },
+  "sec": 2,
+  "words": "magic|sparkle|shiny|clean|glow|perfect|beautiful",
+  "cols": 6,
+  "rows": 5,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/sparkle.webp",
+  "bytes": 226932
+ },
+ {
+  "id": "check",
+  "label": "Tick",
+  "hint": "A green tick, for the right way",
+  "w": 320,
+  "h": 320,
+  "frames": 24,
+  "loopFrom": null,
+  "end": "hold",
+  "place": {
+   "x": 0.78,
+   "y": 0.3,
+   "size": 0.26
+  },
+  "sec": 1.5,
+  "words": "right|correct|yes|done|works|do this",
+  "cols": 5,
+  "rows": 5,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/check.webp",
+  "bytes": 215874
+ },
+ {
+  "id": "cross",
+  "label": "Cross",
+  "hint": "A red cross, for the wrong way",
+  "w": 320,
+  "h": 320,
+  "frames": 24,
+  "loopFrom": null,
+  "end": "hold",
+  "place": {
+   "x": 0.78,
+   "y": 0.3,
+   "size": 0.26
+  },
+  "sec": 1.5,
+  "words": "wrong|mistake|mistakes|don't|dont|never|stop|avoid",
+  "cols": 5,
+  "rows": 5,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/cross.webp",
+  "bytes": 251492
+ },
+ {
+  "id": "linkbio",
+  "label": "Link in bio",
+  "hint": "A Link in bio label with a bouncing arrow",
+  "w": 600,
+  "h": 240,
+  "frames": 42,
+  "loopFrom": 12,
+  "end": "loop",
+  "place": {
+   "x": 0.5,
+   "y": 0.6,
+   "size": 0.6
+  },
+  "sec": 3,
+  "words": "link|bio|description",
+  "cols": 5,
+  "rows": 9,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/linkbio.webp",
+  "bytes": 272094
+ },
+ {
+  "id": "countdown",
+  "label": "3-2-1",
+  "hint": "A three second countdown",
+  "w": 320,
+  "h": 320,
+  "frames": 90,
+  "loopFrom": null,
+  "end": "once",
+  "place": {
+   "x": 0.5,
+   "y": 0.42,
+   "size": 0.36
+  },
+  "sec": 3,
+  "words": "countdown|ready|three two one",
+  "cols": 10,
+  "rows": 9,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/countdown.webp",
+  "bytes": 515852
+ },
+ {
+  "id": "wow",
+  "label": "WOW!",
+  "hint": "A comic burst that pops and wobbles",
+  "w": 520,
+  "h": 400,
+  "frames": 36,
+  "loopFrom": 12,
+  "end": "loop",
+  "place": {
+   "x": 0.32,
+   "y": 0.3,
+   "size": 0.46
+  },
+  "sec": 1.5,
+  "words": "wow|amazing|incredible|insane|crazy|unbelievable",
+  "cols": 6,
+  "rows": 6,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/wow.webp",
+  "bytes": 849692
+ },
+ {
+  "id": "new",
+  "label": "NEW badge",
+  "hint": "A spinning NEW badge",
+  "w": 300,
+  "h": 300,
+  "frames": 39,
+  "loopFrom": 9,
+  "end": "loop",
+  "place": {
+   "x": 0.78,
+   "y": 0.2,
+   "size": 0.26
+  },
+  "sec": 2,
+  "words": "new|launch|launching|just dropped|announce",
+  "cols": 7,
+  "rows": 6,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/new.webp",
+  "bytes": 479666
+ },
+ {
+  "id": "comment",
+  "label": "Comment bubble",
+  "hint": "A speech bubble with typing dots",
+  "w": 400,
+  "h": 280,
+  "frames": 40,
+  "loopFrom": 10,
+  "end": "loop",
+  "place": {
+   "x": 0.27,
+   "y": 0.4,
+   "size": 0.34
+  },
+  "sec": 2,
+  "words": "comment|comments|tell me|let me know|what do you think",
+  "cols": 6,
+  "rows": 7,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/comment.webp",
+  "bytes": 120296
+ },
+ {
+  "id": "bell",
+  "label": "Notification bell",
+  "hint": "A ringing bell",
+  "w": 320,
+  "h": 320,
+  "frames": 39,
+  "loopFrom": 9,
+  "end": "loop",
+  "place": {
+   "x": 0.76,
+   "y": 0.3,
+   "size": 0.28
+  },
+  "sec": 2,
+  "words": "notification|notifications|bell|don't miss|dont miss",
+  "cols": 7,
+  "rows": 6,
+  "pad": 4,
+  "fps": 30,
+  "file": "assets/addons/bell.webp",
+  "bytes": 315344
+ }
+];
+
+// A still of each (in the order above), 128 px square, side by side.
+export const ADDON_THUMBS = { file: 'assets/addons/thumbs.webp', size: 128, bytes: 49670 };

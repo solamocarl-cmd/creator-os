@@ -7,6 +7,7 @@ import { get, put, uid, now, all } from './db.js';
 import { getTimeline, saveTimeline, alignedTranscripts, assetsMap, activeDna } from './store.js';
 import { importFile, deleteAsset } from './media.js';
 import { editDuration, getTrack, sortTrack, editSignature } from './timeline.js';
+import { addonById } from './addons.js';
 import { framesToSeconds, secondsToFrames } from './time.js';
 import { cleanWords, sentences } from './words.js';
 import { lineKind } from './goals.js';
@@ -59,6 +60,7 @@ export function editFacts(tl, rate, amap, transcripts) {
       titleAt: title ? framesToSeconds(title.start, rate) : null,
       ctaAt: cta ? framesToSeconds(cta.start, rate) : null,
       ctaSpokenAt,
+      addons: (tl.tracks.find((t) => t.id === 'fx')?.clips || []).filter((c) => addonById(c.addon)).map((c) => ({ at: framesToSeconds(c.start, rate), id: c.addon, label: addonById(c.addon).label })),
     },
     text: said.join(' '),
     voiceWindows,

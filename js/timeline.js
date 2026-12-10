@@ -6,6 +6,7 @@
 //   start, duration    // whole frames at the project rate
 //   zoom               // 1 = no punch-in, 1.12 = 12% punch-in
 //   text               // caption/graphic text
+//   addon, x, y, size, flip  // an add-on animation (Animations track, see addons.js)
 //   volume             // 0..2 for audio-bearing clips
 //   instruction, suggestionId
 // }
@@ -16,6 +17,7 @@ export const TRACKS = [
   { id: 'main', type: 'main', name: 'Main video', media: true },
   { id: 'broll', type: 'broll', name: 'B-roll', media: true },
   { id: 'captions', type: 'captions', name: 'Graphics & captions', media: false },
+  { id: 'fx', type: 'fx', name: 'Animations', media: false },
   { id: 'audio', type: 'audio', name: 'Music & audio', media: true },
 ];
 
@@ -23,11 +25,25 @@ export const TRACKS = [
 // soundtrack made for an earlier version of the edit can be spotted.
 export function editSignature(tl) {
   const pick = (id) => (tl.tracks.find((t) => t.id === id)?.clips || []).map((c) => `${c.start}+${c.duration}`).join(',');
-  return `${pick('main')}|${pick('broll')}|${(tl.tracks.find((t) => t.id === 'captions')?.clips || []).filter((c) => !c.auto).map((c) => c.start).join(',')}`;
+  const base = `${pick('main')}|${pick('broll')}|${(tl.tracks.find((t) => t.id === 'captions')?.clips || []).filter((c) => !c.auto).map((c) => c.start).join(',')}`;
+  // Animations get a pop: added only when there are some, so older soundtracks still match.
+  const fx = (tl.tracks.find((t) => t.id === 'fx')?.clips || []).map((c) => c.start).join(',');
+  return fx ? `${base}|fx:${fx}` : base;
 }
 
 export function trackInfo(trackId) {
   return TRACKS.find((t) => t.id === trackId) || TRACKS[0];
+}
+
+// Adds any track a timeline saved by an older version doesn't have yet (the Animations
+// track), in the standard order. Changes the timeline in place and returns it.
+export function withAllTracks(tl) {
+  if (!tl?.tracks) return tl;
+  const have = new Map(tl.tracks.map((t) => [t.id, t]));
+  if (TRACKS.every((t) => have.has(t.id))) return tl;
+  const extra = tl.tracks.filter((t) => !TRACKS.some((x) => x.id === t.id));
+  tl.tracks = [...TRACKS.map((t) => have.get(t.id) || { id: t.id, type: t.type, name: t.name, clips: [] }), ...extra];
+  return tl;
 }
 
 export function newTimeline(projectId) {
@@ -178,7 +194,8 @@ export function renderableSnapshot(timeline, project) {
     fit: project.fit && project.fit !== 'fill' ? project.fit : undefined,
     // How captions and cards look (left out until you change it, for the same reason).
     look: project.look && Object.keys(project.look).length ? { ...project.look } : undefined,
-    tracks: timeline.tracks.map((t) => ({
+    // An empty Animations track is left out, so versions saved before it existed still match.
+    tracks: timeline.tracks.filter((t) => t.id !== 'fx' || t.clips.length).map((t) => ({
       id: t.id,
       clips: [...t.clips]
         .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))
@@ -198,6 +215,11 @@ export function renderableSnapshot(timeline, project) {
           role: c.role || undefined,
           words: c.words?.length ? c.words : undefined,
           auto: c.auto || undefined,
+          addon: c.addon || undefined,
+          x: c.addon && Number.isFinite(c.x) ? c.x : undefined,
+          y: c.addon && Number.isFinite(c.y) ? c.y : undefined,
+          size: c.addon && Number.isFinite(c.size) ? c.size : undefined,
+          flip: c.addon && c.flip ? true : undefined,
         })),
     })),
   };
@@ -269,6 +291,8 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
           else if (a.rateEstimated) add('info', 'estimated-rate', `The frame rate of “${a.title}” was estimated from playback because its container doesn't say. The render worker measures it again.`, { ...where });
           if (a.previewUnsupported) add('warning', 'no-browser-decode', `This browser shows a black picture for “${a.title}” (${a.codec || 'unknown codec'}), so it can't preview or render it here. Press “Convert so it plays” in the Footage Library to make an H.264 copy on this device.`, { ...where });
         }
+      } else if (t.id === 'fx') {
+        if (!c.addon) add('warning', 'no-animation', `“${name}” on Animations at ${tc(c.start)} has no animation picked.`, where);
       } else if (!String(c.text || '').trim()) {
         add('warning', 'empty-caption', `Caption “${name}” at ${tc(c.start)} has no text.`, where);
       }
@@ -283,8 +307,8 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
       }
     }
 
-    // Overlaps
-    for (let i = 1; i < clips.length; i++) {
+    // Overlaps (animations may sit on top of each other).
+    for (let i = 1; i < clips.length && t.id !== 'fx'; i++) {
       const prev = clips[i - 1];
       const cur = clips[i];
       if (cur.start < clipEnd(prev)) {

@@ -24,6 +24,7 @@
   --broll: #3fd0c0;
   --captions: #ffd166;
   --audio: #c39bff;
+  --fx: #ff8fb8;
   --ok: #6ee7a8;
   --warn: #ffd166;
   --err: #ff6b8b;
@@ -61,6 +62,7 @@
     --broll: #0e8577;
     --captions: #a86a12;
     --audio: #8b4fd6;
+    --fx: #c2185b;
     --ok: #2e8b57;
     --warn: #a86a12;
     --err: #d6336c;
@@ -507,6 +509,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .clip-broll { background: var(--broll); }
 .clip-captions { background: var(--captions); }
 .clip-audio { background: var(--audio); }
+.clip-fx { background: var(--fx); }
 @media (prefers-color-scheme: light) { .clip { color: #fff; } }
 .clip.selected { outline: 2px solid var(--fg); outline-offset: 1px; z-index: 2; }
 .clip.overlap { box-shadow: inset 0 0 0 2px var(--err); }
@@ -901,3 +904,24 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .swatch.on { outline: 3px solid var(--focus); outline-offset: 2px; }
 .level-row { display: flex; align-items: center; gap: 10px; }
 .level-row input { flex: 1; min-width: 0; }
+
+/* Add-on animations (Look & sound → Animations, and the Animations clip inspector) */
+.look-anim { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.look-anim h3, .look-anim p { margin: 0; }
+.addon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.addon-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 4px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--fg); font: inherit; cursor: pointer; }
+.addon-btn:hover, .addon-btn:focus-visible { border-color: var(--fx); }
+.addon-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.addon-still, .addon-anim { width: 64px; height: 64px; }
+.addon-still { display: block; background-repeat: no-repeat; }
+.addon-anim { display: none; }
+.addon-btn.playing .addon-still { display: none; }
+.addon-btn.playing .addon-anim { display: block; }
+.addon-name { font-size: 12px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.fx-place { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-start; }
+.spot-grid { display: grid; grid-template-columns: repeat(3, 30px); gap: 4px; }
+.spot { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: transparent; cursor: pointer; }
+.spot span { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.spot.on { border-color: var(--fx); }
+.spot.on span { background: var(--fx); }
+.preview-canvas.can-move { cursor: move; touch-action: none; }

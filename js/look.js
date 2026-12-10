@@ -1,10 +1,12 @@
 // How text and graphics look and move on the video: captions that pop in with the word being
 // said highlighted, a title card that bounces in, an end card that slides up, an emoji that
-// pops when you say a word it shows, and an optional progress bar. Drawn on a canvas by the
+// pops when you say a word it shows, an optional progress bar, and the add-on animations
+// (addons.js) under them. Drawn on a canvas by the
 // preview and the in-browser renderer from the same code, so what you see is what you get.
 
 import { framesToSeconds } from './time.js';
 import { activeClipsAt } from './timeline.js';
+import { addonById, addonFrame, addonAlpha, addonPlacement, drawAddon } from './addons.js';
 
 export const CAPTION_STYLES = [
   ['bold', 'Bold: word by word, the one being said highlighted'],
@@ -97,16 +99,28 @@ export function emojiFor(text) {
 // ---- What is on screen at a frame --------------------------------------------------------
 
 // Graphics and captions at frame f, each with how long it has been up (t) and its length.
+// Animations (the Animations track) come first, so captions are drawn over them.
 export function overlaysAt(timeline, f, rate) {
-  const caps = (activeClipsAt(timeline, f).captions || []).filter((c) => String(c.text || '').trim());
-  return caps.map((c) => ({
+  const on = activeClipsAt(timeline, f);
+  const fx = (on.fx || []).filter((c) => addonById(c.addon)).sort((a, b) => a.start - b.start).map((c) => ({
+    role: 'addon',
+    addon: c.addon,
+    x: c.x,
+    y: c.y,
+    size: c.size,
+    flip: !!c.flip,
+    t: framesToSeconds(f - c.start, rate),
+    dur: framesToSeconds(c.duration, rate),
+  }));
+  const caps = (on.captions || []).filter((c) => String(c.text || '').trim());
+  return [...fx, ...caps.map((c) => ({
     text: c.text,
     role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : c.auto ? 'caption' : 'caption'),
     auto: !!c.auto,
     words: c.words || null,
     t: framesToSeconds(f - c.start, rate),
     dur: framesToSeconds(c.duration, rate),
-  }));
+  }))];
 }
 
 // Which word of a caption is being said at t (seconds since the caption appeared), or -1.
@@ -156,6 +170,15 @@ export function frameKey(items, look = DEFAULT_LOOK) {
   for (const it of items || []) {
     const t = it.t ?? 10;
     const role = it.role || 'caption';
+    if (role === 'addon') {
+      const a = addonById(it.addon);
+      const k = addonFrame(a, t);
+      const alpha = addonAlpha(t, it.dur ?? Infinity);
+      if (k < 0 || alpha <= 0.001) continue;
+      const p = addonPlacement(it);
+      parts.push(['addon', a.id, k, q(alpha, 1 / 255), q(p.x, 0.0005), q(p.y, 0.0005), q(p.size, 0.0005), p.flip ? 1 : 0].join('|'));
+      continue;
+    }
     const m = motion(role, L.captionStyle, t, it.dur ?? 20);
     if (m.alpha <= 0.001) continue;
     const word = role === 'caption' && L.captionStyle === 'bold' && it.words?.length ? wordAt(it.words, t) : -1;
@@ -219,6 +242,11 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     const t = it.t ?? 10;
     const dur = it.dur ?? 20;
     const role = it.role || 'caption';
+    if (role === 'addon') {
+      ctx.globalAlpha = 1;
+      drawAddon(ctx, W, H, it);
+      continue;
+    }
     const m = motion(role, L.captionStyle, t, dur);
     if (m.alpha <= 0.001) continue;
     ctx.globalAlpha = m.alpha;

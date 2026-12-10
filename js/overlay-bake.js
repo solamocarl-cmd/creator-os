@@ -1,4 +1,4 @@
-// Draws the animated captions, cards and emoji of a timeline version as transparent PNG
+// Draws the animated captions, cards, emoji and add-on animations of a timeline version as transparent PNG
 // pictures, once per distinct picture, plus an FFmpeg concat list that says how long each
 // one stays up. Goes into the render package, so the FFmpeg worker lays exactly what the app
 // draws over the video: the word-by-word highlight, the bouncing title, the emoji pops.
@@ -6,6 +6,7 @@
 
 import { overlaysAt, frameKey, drawOverlays, DEFAULT_LOOK } from './look.js';
 import { timelineDuration } from './timeline.js';
+import { preloadAddons } from './addons.js';
 
 const pad = (n) => String(n).padStart(5, '0');
 
@@ -52,6 +53,7 @@ export async function bakeOverlays(snapshot, project, { onProgress = () => {} } 
   const look = { ...DEFAULT_LOOK, ...(snapshot.look || project.look || {}), progressBar: false };
   const runs = overlayRuns(snapshot, rate, look);
   if (!runs.some((r) => r.key)) return null;
+  await preloadAddons(snapshot);
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;

@@ -5,6 +5,7 @@ import { blobUrl } from './db.js';
 import { framesToSeconds, secondsToFrames, aspectSize, placeRect } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
 import { drawOverlays, overlaysAt, lookOf } from './look.js';
+import { onAddonReady, preloadAddons } from './addons.js';
 
 export function wrapCaption(ctx, text, maxWidth) {
   const words = String(text).replace(/\s+/g, ' ').trim().split(' ');
@@ -84,6 +85,9 @@ export class TimelinePlayer {
     this.audio = null;
     this.total = Math.max(1, timelineDuration(timeline));
     this.setSize(360);
+    // An animation's picture sheet arrives after the first draw: draw again when it does.
+    this.offAddon = onAddonReady(() => this.redraw());
+    preloadAddons(timeline).catch(() => {});
   }
 
   // The project's format or fit changed: resize the canvas and draw the frame again.
@@ -134,6 +138,7 @@ export class TimelinePlayer {
     if (assets) this.assets = assets;
     this.total = Math.max(1, timelineDuration(timeline));
     if (this.frame > this.total) this.frame = 0;
+    preloadAddons(timeline).catch(() => {});
     await this.syncAssets();
     if (!this.playing) await this.seek(this.frame);
   }
@@ -336,6 +341,7 @@ export class TimelinePlayer {
 
   destroy() {
     this.pause();
+    this.offAddon?.();
     for (const rec of this.els.values()) {
       rec.el.removeAttribute('src');
       rec.el.load();

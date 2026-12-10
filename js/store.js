@@ -2,7 +2,7 @@
 
 import { get, all, put, putMany, byIndex, del, delMany, atomically, uid, now, METADATA_STORES, clear } from './db.js';
 import { makeRate, aspectSize, framesToSeconds, formatTimecode } from './time.js';
-import { newTimeline, renderableSnapshot, stableStringify, timelineDuration, clipEnd, trackInfo } from './timeline.js';
+import { newTimeline, withAllTracks, renderableSnapshot, stableStringify, timelineDuration, clipEnd, trackInfo } from './timeline.js';
 import { DEFAULT_DNA, generateSuggestions } from './blueprint.js';
 import { embedTexts, assetEmbeddings } from './ai-local.js';
 import { alignToSilences, sentences } from './words.js';
@@ -187,7 +187,8 @@ export async function assetUsage(assetId) {
 // ---- Timeline ---------------------------------------------------------------------------
 
 export async function getTimeline(projectId) {
-  return (await get('timelines', projectId)) || newTimeline(projectId);
+  const tl = await get('timelines', projectId);
+  return tl ? withAllTracks(tl) : newTimeline(projectId);
 }
 
 export async function saveTimeline(tl) {

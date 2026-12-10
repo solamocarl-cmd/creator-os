@@ -745,6 +745,11 @@ export function planSoundtrack(edit, { sfx = true, mood = 'chill' } = {}) {
     for (const b of edit.broll || []) want.push({ kind: 'swish', at: b.start, prio: 2, why: 'A cutaway comes in.' });
     if (edit.ctaAt != null) want.push({ kind: 'chime', at: edit.ctaAt, prio: 3, why: 'The call to action appears.' });
     else if (edit.ctaSpokenAt != null) want.push({ kind: 'chime', at: edit.ctaSpokenAt, prio: 2, why: 'You ask viewers to act.' });
+    // Animations land with a sound: a pop, a swish for the ones that draw themselves, a chime for confetti.
+    for (const x of edit.addons || []) {
+      const kind = x.id === 'confetti' ? 'chime' : x.id === 'arrow' || x.id === 'circle' ? 'swish' : 'pop';
+      want.push({ kind, at: x.at, prio: 2, why: `The ${x.label} animation appears.` });
+    }
     if (mood === 'cinematic' && edit.totalSec > 8) want.push({ kind: 'impact', at: Math.max(0, edit.totalSec - 1.6), prio: 1, why: 'A low hit under the ending.' });
     // Not too many: at least 1.2 s apart, about one every 3 s at most, the most important first.
     const cap = Math.max(2, Math.round((edit.totalSec || 0) / 3));
