@@ -1,0 +1,22 @@
+{
+  "name": "remotion-starter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render"
+  },
+  "dependencies": {
+    "remotion": "4.0.549",
+    "@remotion/cli": "4.0.549",
+    "@remotion/captions": "4.0.549",
+    "@remotion/media": "4.0.549",
+    "@remotion/media-parser": "4.0.549",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "typescript": "^5",
+    "@types/react": "^18"
+  }
+}
