@@ -109,7 +109,15 @@ async function embedTexts(id, { texts }) {
   return { vectors, model: CLIP_MODEL };
 }
 
-const handlers = { transcribe, embedImages, embedTexts };
+// Downloads the models now (and keeps them), so transcription and footage search work
+// offline later. Loads them too, which proves the download is whole.
+async function prepare(id, { model }) {
+  if (model) await get(`asr:${model}`, () => pipeline('automatic-speech-recognition', model, { dtype: ASR_DTYPE, device: 'wasm', progress_callback: progress(id, 'the speech model') }));
+  await clipParts(id);
+  return { ok: true };
+}
+
+const handlers = { transcribe, embedImages, embedTexts, prepare };
 
 self.onmessage = (e) => {
   const { id, op, args } = e.data;

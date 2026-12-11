@@ -136,6 +136,11 @@ export async function transcribeAsset(asset, { model = ASR_MODELS[0].id, languag
 
 // ---- CLIP footage search --------------------------------------------------------------
 
+// Downloads the speech model and the footage-search model now, for offline use.
+export async function prepareModels(model = ASR_MODELS[0].id, onProgress = () => {}) {
+  return call('prepare', { model }, onProgress);
+}
+
 export async function embedTexts(texts, onProgress) {
   if (!texts.length) return [];
   return (await call('embedTexts', { texts }, onProgress)).vectors;

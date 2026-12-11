@@ -464,6 +464,28 @@ async function timelineTab(body, project, { show }) {
   const tcTotal = h('span', { class: 'mono muted' });
   const scrub = h('input', { type: 'range', min: 0, max: 1, value: 0, step: 1, class: 'scrub', 'aria-label': 'Playhead' });
   const playBtn = h('button', { class: 'btn btn-primary play-btn', 'aria-label': 'Play' }, 'Play');
+  // Undo and redo: every edit is a step you can take back (the last 100, while the project is open).
+  const undoStack = [];
+  const redoStack = [];
+  let savedJson = JSON.stringify(tl);
+  const undoBtn = h('button', { class: 'btn btn-small', id: 'tl-undo', type: 'button', disabled: true, title: 'Undo (Ctrl+Z)', onclick: () => stepHistory(undoStack, redoStack, 'Undone') }, 'Undo');
+  const redoBtn = h('button', { class: 'btn btn-small', id: 'tl-redo', type: 'button', disabled: true, title: 'Redo (Ctrl+Shift+Z)', onclick: () => stepHistory(redoStack, undoStack, 'Redone') }, 'Redo');
+  const paintUndo = () => {
+    undoBtn.disabled = !undoStack.length;
+    redoBtn.disabled = !redoStack.length;
+  };
+  // The timeline changed without being an edit of yours (the soundtrack followed the cut).
+  const remember = () => {
+    savedJson = JSON.stringify(tl);
+    paintUndo();
+  };
+  async function stepHistory(from, to, message) {
+    if (!from.length) return;
+    to.push(JSON.stringify(tl));
+    tl = JSON.parse(from.pop());
+    if (selected && !findClip(tl, selected)) selected = null;
+    await commit(message, { history: true });
+  }
   const tracksEl = h('div', { class: 'tl' });
   const inspector = h('div', { class: 'panel inspector' });
 
@@ -501,7 +523,7 @@ async function timelineTab(body, project, { show }) {
   body.append(
     h('div', { class: 'tl-layout' },
       h('section', { class: 'panel player' }, frameRow, h('div', { class: 'canvas-wrap' }, canvas),
-        h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal),
+        h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn)),
         scrub),
       inspector),
     lookPanel,
@@ -763,8 +785,16 @@ async function timelineTab(body, project, { show }) {
       note);
   }
 
-  async function commit(message) {
+  async function commit(message, { history = false } = {}) {
     for (const t of tl.tracks) sortTrack(t);
+    const next = JSON.stringify(tl);
+    if (!history && next !== savedJson) {
+      undoStack.push(savedJson);
+      if (undoStack.length > 100) undoStack.shift();
+      redoStack.length = 0;
+    }
+    savedJson = next;
+    paintUndo();
     await saveTimeline(tl);
     await player.update(tl, amap);
     paintTracks();
@@ -788,6 +818,7 @@ async function timelineTab(body, project, { show }) {
           const res = await freshSoundtrack(await get('projects', project.id), { onProgress: (f, m) => st && (st.textContent = m) });
           if (!res || !document.body.contains(canvas)) return;
           tl = await getTimeline(project.id);
+          remember();
           amap = await assetsMap();
           await player.update(tl, amap);
           paintTracks();
@@ -1163,10 +1194,21 @@ async function timelineTab(body, project, { show }) {
     if (f) await player.seek(f.clip.start);
   }
   // Space plays and pauses, unless you're typing in a field or a button has focus.
+  // Ctrl+Z (Cmd+Z on a Mac) undoes, Ctrl+Shift+Z or Ctrl+Y redoes, unless you're typing.
   const onSpace = (e) => {
-    if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
-    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t instanceof HTMLButtonElement || t?.isContentEditable || document.querySelector('dialog[open]')) return;
+    const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable || document.querySelector('dialog[open]');
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') {
+        e.preventDefault();
+        if (k === 'y' || e.shiftKey) stepHistory(redoStack, undoStack, 'Redone');
+        else stepHistory(undoStack, redoStack, 'Undone');
+        return;
+      }
+    }
+    if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing || t instanceof HTMLButtonElement) return;
     e.preventDefault();
     playBtn.click();
   };

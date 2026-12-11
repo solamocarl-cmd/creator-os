@@ -935,3 +935,18 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .own-color input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 .own-color input[type="color"]::-webkit-color-swatch { border: none; border-radius: 50%; }
 #look-handle { max-width: 260px; }
+
+/* Safe and ready (Settings) and its Today card */
+.safe-list { display: grid; gap: 10px; margin: 12px 0; }
+.safe-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.safe-row h3 { margin: 0 0 2px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.safe-row p { margin: 0 0 8px; }
+.safe-mark { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-weight: 700; color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.safe-row.ok .safe-mark { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.safe-progress { margin: 8px 0; }
+.safe-card ul { margin: 6px 0 10px; padding-left: 18px; }
+.safe-card li { margin-bottom: 4px; }
+.undo-btns { display: inline-flex; gap: 6px; margin-left: auto; }
+.safe-text { min-width: 0; overflow-wrap: anywhere; }
+.safe-row .row-actions { flex-wrap: wrap; }
+.safe-row .btn { white-space: normal; max-width: 100%; }

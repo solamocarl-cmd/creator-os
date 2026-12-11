@@ -38,6 +38,9 @@ const SHELL = [
   './js/ai-local.js',
   './js/app.js',
   './js/autopilot.js',
+  './js/backup.js',
+  './js/safety.js',
+  './js/version.js',
   './js/blueprint.js',
   './js/editplan.js',
   './js/goals.js',
@@ -89,6 +92,7 @@ const SHELL = [
   './js/screens/recorder.js',
   './js/screens/reference.js',
   './js/screens/render.js',
+  './js/screens/safe.js',
   './js/screens/settings.js',
   './js/screens/studio.js',
   './js/screens/tapper.js',
@@ -103,6 +107,13 @@ const SHELL = [
 // fetched the first time a timeline uses it, then kept by the same handler.
 // The converter engines (vendor/ffmpeg, ~31 MB each) are not precached: they are fetched the
 // first time a video needs converting, then kept by the fetch handler below.
+// Settings → Get ready for offline fetches all of them (and the AI models) at once.
+//
+// Those big files live in RUNTIME, a cache that survives app updates, so an update never
+// makes you download 100 MB again before working offline. Only the old shell caches are
+// removed on update; the AI models' own cache (transformers-cache) is never touched.
+const RUNTIME = 'creator-os-runtime';
+const BIG = /\/(js\/vendor\/(ffmpeg|ort)\/|assets\/addons\/)/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -111,7 +122,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('creator-os-v') && k !== VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -125,9 +136,9 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(req)
       .then((res) => {
-        if (res.ok && res.type === 'basic') {
+        if (res.ok && res.type === 'basic' && res.status === 200) {
           const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(req, copy));
+          caches.open(BIG.test(url.pathname) ? RUNTIME : VERSION).then((c) => c.put(req, copy));
         }
         return res;
       })

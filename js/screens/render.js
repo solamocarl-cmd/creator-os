@@ -97,7 +97,7 @@ export async function renderRenderQueue(view, { rerender }) {
     list,
     h('section', { class: 'panel' },
       h('h2', { class: 'panel-title' }, 'Workspace backup'),
-      h('p', { class: 'muted small' }, 'Projects, timelines, blueprints, Editing DNA and history as one JSON file. Video files aren’t included; keep your originals.'),
+      h('p', { class: 'muted small' }, 'Projects, timelines, blueprints, Editing DNA and history as one small JSON file, without videos. For a backup with every video in it, use ', h('a', { href: '#settings' }, 'Settings → Safe and ready'), '.'),
       h('div', { class: 'actions' },
         h('button', { class: 'btn', onclick: async () => {
           const data = await exportBackup();

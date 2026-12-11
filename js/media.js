@@ -167,10 +167,22 @@ async function probeAudio(blob, name) {
 }
 
 // Store a file, read its metadata, and save a few thumbnails.
+// Stops before saving a file there's no room for, with a clear message, instead of failing
+// halfway. Also asks the browser to keep your files (once there are any).
+async function roomFor(bytes) {
+  const { storageStatus, protectStorage } = await import('./safety.js');
+  protectStorage().catch(() => {});
+  const st = await storageStatus().catch(() => null);
+  if (st?.free != null && bytes + 2e8 > st.free) {
+    throw new Error(`Not enough storage for this file (${(bytes / 1e9).toFixed(1)} GB; ${(st.free / 1e9).toFixed(1)} GB free). Back up and remove old footage in Settings → Safe and ready, then try again.`);
+  }
+}
+
 export async function importFile(file, { role = 'broll', title, tags = [], description = '' } = {}, onProgress = () => {}) {
   const kind = isAudioFile(file) ? 'audio' : 'video';
   const id = uid('asset');
   const blobId = uid('blob');
+  await roomFor(file.size);
   onProgress(5, 'Reading metadata');
   const asset = {
     id,
