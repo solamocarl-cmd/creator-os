@@ -244,7 +244,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     const role = it.role || 'caption';
     if (role === 'addon') {
       ctx.globalAlpha = 1;
-      drawAddon(ctx, W, H, it);
+      drawAddon(ctx, W, H, it, L.accent);
       continue;
     }
     const m = motion(role, L.captionStyle, t, dur);

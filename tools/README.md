@@ -30,16 +30,19 @@ Remotion is free for individuals and small teams; larger companies need a licenc
 
 The Creator OS animations (Follow tap, Like heart, Arrow, Confetti…) are Remotion compositions in
 `remotion-starter/src/addons` (`Addons.tsx`, with their sizes, timing, default place and trigger words in
-`addons.json`). The app can't run Remotion, so each is rendered once to transparent PNG frames and packed into a
-WebP sheet the app draws frame by frame:
+`addons.json`). The app can't run Remotion, so each is rendered once to transparent PNG frames and packed into
+WebP sheets the app draws frame by frame. Each is rendered in three layers (the `layer` prop): `under`, `accent`
+(the parts in the accent colour, drawn white; the app paints them in the project's accent) and `over` (outlines,
+shine and text on top). In `Addons.tsx`, wrap accent-coloured parts in `<Acc>` and top details in `<Over>`:
 
 ```bash
 cd tools/remotion-starter && ln -sfn /opt/remotion-starter/node_modules node_modules && cd ../..
-node tools/build-addons.mjs            # all of them (about 1.5 min)
+node tools/build-addons.mjs            # all of them (about 5 min)
 node tools/build-addons.mjs like wow   # just these
 ```
 
-It writes `assets/addons/<id>.webp`, the picker's stills (`assets/addons/thumbs.webp`) and `js/addon-sheets.js`.
+It writes `assets/addons/<id>.webp` (under), `<id>.accent.webp` and `<id>.over.webp` (an empty layer is left
+out), the picker's stills (`assets/addons/thumbs*.webp`) and `js/addon-sheets.js`.
 Preview one in the Studio with `npx remotion studio` (folder Addons). To add an animation: a component in
 `Addons.tsx`, an entry in `addons.json` (frames, `end`: hold, loop from `loopFrom`, or once), then build.
 

@@ -4,7 +4,7 @@ const fs = require('fs');
 const { execFileSync } = require('child_process');
 // Add-on animations (made with Remotion, baked into picture sheets), end to end:
 // 1. The Timeline has an Animations track and, in Look & sound, a picker of every animation;
-//    hovering one plays it.
+//    hovering one plays it. They take the project's accent colour (picker and preview).
 // 2. Tapping one adds it at the playhead and the preview shows it where it belongs.
 // 3. Drag it on the preview to move it; the inspector places, resizes, mirrors and swaps it.
 // 4. “Place them for me” puts a heart on “love” and a Follow tap with the call to action.
@@ -63,6 +63,8 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
     const p = await store.createProject({ title: 'Animated', aspect: '9:16', rate: a.rate });
     p.sourceAssetId = a.id;
     p.sound = { music: 'none', sfx: false, musicVolume: 0.25 };
+    // Pink, so the animations stand out from the fixture's yellow colour bar.
+    p.look = { accent: '#FF4D8D' };
     await store.saveProject(p);
     const tl = await store.getTimeline(p.id);
     const n = Math.round((300 * a.rate.num) / a.rate.den / 30);
@@ -84,13 +86,21 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
   check(labels.includes('Animations'), `the timeline has an Animations track (${labels.join(', ')})`);
   const buttons = await page.$$eval('.addon-btn', (b) => b.map((x) => x.dataset.addon));
   check(buttons.length === 14, `the picker offers 14 animations (${buttons.join(', ')})`);
-  const thumbsOk = await page.evaluate(async () => {
-    const bg = getComputedStyle(document.querySelector('.addon-still')).backgroundImage;
-    const url = bg.match(/url\("?(.*?)"?\)/)?.[1];
-    const res = url ? await fetch(url) : null;
-    return { url, ok: !!res?.ok, type: res?.headers.get('content-type') };
+  // The still of an animation in the picker, as its mean colour where it is painted.
+  const stillColour = (id) => page.$eval(`[data-addon="${id}"] canvas.addon-still`, (c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const m = [0, 0, 0];
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { for (let k = 0; k < 3; k++) m[k] += d[i + k]; n++; }
+    return { n, rgb: m.map((v) => v / Math.max(1, n)) };
   });
-  check(thumbsOk.ok && /thumbs\.webp/.test(thumbsOk.url), `each button shows a still of its animation (${thumbsOk.type})`);
+  await page.waitForFunction(() => [...document.querySelectorAll('canvas.addon-still')].every((c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    for (let i = 3; i < d.length; i += 4 * 17) if (d[i] > 200) return true;
+    return false;
+  }), null, { timeout: 10000 }).catch(() => {});
+  const likeStill = await stillColour('like');
+  check(likeStill.n > 1000 && likeStill.rgb[0] > likeStill.rgb[2] + 60, `each button shows a still of its animation, in the accent colour (heart ${likeStill.rgb.map(Math.round)})`);
   await page.hover('[data-addon="wow"]');
   await page.waitForSelector('[data-addon="wow"].playing', { timeout: 5000 }).catch(() => {});
   check(await page.$('[data-addon="wow"].playing') !== null, 'hovering one plays it');
@@ -100,7 +110,7 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
   // 2. Add a heart at the playhead.
   await page.$eval('.scrub', (s) => { s.value = '60'; s.dispatchEvent(new Event('input')); });
   await settle(page);
-  const spots = [[0.76, 0.4], [0.3, 0.25], [0.76, 0.68], [0.5, 0.6]];
+  const spots = [[0.76, 0.4], [0.3, 0.25], [0.76, 0.68], [0.37, 0.6]];
   const base = {};
   for (const [x, y] of spots) base[`${x},${y}`] = await colour(page, x, y);
   const changed = async (x, y, half) => diff(await colour(page, x, y, half), base[`${x},${y}`]);
@@ -115,6 +125,19 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
   check(r0 >= 0 && r0 < 900, `adding one brings the preview into view (top at ${Math.round(r0)} px)`);
   check(await page.$eval('.inspector h2', (e) => e.textContent) === 'Animations clip', 'its clip is selected in the inspector');
   await page.screenshot({ path: path.join(S, 'timeline-heart.png'), fullPage: true });
+
+  // 2b. The animation takes the accent colour: pick Blue and the heart (and its still) turn blue.
+  const heartPink = await colour(page, 0.76, 0.42, 0.012);
+  await page.click('.swatch[aria-label="Blue"]');
+  await settle(page, 800);
+  const heartBlue = await colour(page, 0.76, 0.42, 0.012);
+  check(heartPink[0] > heartPink[2] + 60 && heartBlue[2] > heartBlue[0] + 60, `the heart follows the accent colour (pink ${heartPink.map(Math.round)} → blue ${heartBlue.map(Math.round)})`);
+  const blueStill = await stillColour('like');
+  check(blueStill.rgb[2] > blueStill.rgb[0] + 60, `and so does its still in the picker (${blueStill.rgb.map(Math.round)})`);
+  await page.$eval('.preview-canvas', (c) => c.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: path.join(S, 'timeline-heart-blue.png') });
+  await page.click('.swatch[aria-label="Pink"]');
+  await settle(page, 800);
 
   // 3. Drag it, then place, resize, mirror and swap it from the inspector.
   await page.$eval('.preview-canvas', (c) => c.scrollIntoView({ block: 'center' }));
@@ -153,14 +176,16 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
   const loveAt = Math.round(0.3 * fps);
   check(fx.length === 2 && fx[0].addon === 'like' && fx[0].start === loveAt && fx[1].addon === 'follow' && fx[1].start === 200, `“Place them for me”: a heart on “love”, a Follow tap with the call to action (${fx.map((c) => `${c.addon}@${c.start}`).join(', ')})`);
   log('note:', await page.textContent('#fx-status'));
-  await page.$eval('.scrub', (s) => { s.value = '228'; s.dispatchEvent(new Event('input')); });
+  await page.$eval('.scrub', (s) => { s.value = '215'; s.dispatchEvent(new Event('input')); });
   await settle(page, 1200);
-  check(await changed(0.5, 0.6, 0.02) > 40, 'the preview shows the Follow button with the call to action');
+  check(await changed(0.37, 0.6, 0.02) > 40, 'the preview shows the Follow button with the call to action');
   await page.screenshot({ path: path.join(S, 'timeline-follow.png'), fullPage: true });
 
   // 5a. In-browser render.
   const tHeart = (loveAt + 0.8 * fps) / fps;
-  const tFollow = (200 + 0.8 * fps) / fps;
+  // Before the tap, while the button is in the accent colour; sampled over its left half, which
+  // sits on the fixture's blue bar.
+  const tFollow = (200 + 0.5 * fps) / fps;
   const rendered = await page.evaluate(async ({ projectId, tHeart, tFollow }) => {
     const store = await import('./js/store.js');
     const { renderInBrowser } = await import('./js/render-browser.js');
@@ -178,7 +203,7 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
     };
     const dif = (a, b) => (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / 3;
     // Against the same place at 5 s, when no animation is up (the picture there doesn't move).
-    const res = { verified: out.report.verified, heart: dif(await col(tHeart, 0.76, 0.4, 4, 4), await col(5.0, 0.76, 0.4, 4, 4)), follow: dif(await col(tFollow, 0.5, 0.6, 10, 2), await col(5.0, 0.5, 0.6, 10, 2)) };
+    const res = { verified: out.report.verified, heart: dif(await col(tHeart, 0.76, 0.4, 4, 4), await col(5.0, 0.76, 0.4, 4, 4)), follow: dif(await col(tFollow, 0.37, 0.6, 5, 2), await col(5.0, 0.37, 0.6, 5, 2)) };
     input.dispose();
     return res;
   }, { projectId, tHeart, tFollow });
@@ -203,7 +228,7 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
   const mp4 = path.join(folder, 'renders', fs.readdirSync(path.join(folder, 'renders')).find((f) => f.endsWith('.mp4')));
   const w = {
     heart: diff(rawColour(mp4, tHeart, 108, 192, 78, 73, 8, 8), rawColour(mp4, 5.0, 108, 192, 78, 73, 8, 8)),
-    follow: diff(rawColour(mp4, tFollow, 108, 192, 44, 113, 20, 4), rawColour(mp4, 5.0, 108, 192, 44, 113, 20, 4)),
+    follow: diff(rawColour(mp4, tFollow, 108, 192, 35, 113, 10, 4), rawColour(mp4, 5.0, 108, 192, 35, 113, 10, 4)),
   };
   log('worker render:', JSON.stringify(w));
   check(w.heart > 40 && w.follow > 40, `the FFmpeg worker's render shows them too (changed by ${w.heart.toFixed(0)} and ${w.follow.toFixed(0)})`);

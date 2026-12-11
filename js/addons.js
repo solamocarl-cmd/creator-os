@@ -1,5 +1,6 @@
 // Add-on animations: stickers made in Remotion (tools/remotion-starter/src/addons), baked into
-// one WebP sheet each (assets/addons, by tools/build-addons.mjs). A clip on the Animations
+// WebP sheets (assets/addons, by tools/build-addons.mjs), with their accent parts painted in the
+// project's accent colour. A clip on the Animations
 // track shows one: the preview, the in-browser render and the FFmpeg worker (through the baked
 // overlay pictures) all draw the same frame of the same sheet, so they match exactly.
 //
@@ -64,7 +65,13 @@ export function sheetCell(a, k) {
 
 // ---- Sheets (browser) ---------------------------------------------------------------------
 
-const sheets = new Map(); // id -> { image, promise, error }
+// Each animation comes in up to three sheets: `file` (under), `accentFile` (white, painted in the
+// project's accent colour) and `overFile` (on top: outlines, shine, text). So a heart, an arrow
+// or the Follow button is always in your colour; the tick stays green and the cross red.
+export const DEFAULT_ACCENT = '#FFD21F';
+const LAYER_KEYS = [['under', 'file'], ['accent', 'accentFile'], ['over', 'overFile']];
+
+const sheets = new Map(); // id -> { layers: { under, accent, over }, promise, error }
 const listeners = new Set();
 
 // Called with the id of each sheet that finishes loading (the preview draws again).
@@ -73,8 +80,26 @@ export function onAddonReady(fn) {
   return () => listeners.delete(fn);
 }
 
-export function addonUrl(a) {
-  return new URL(`../${a.file}`, import.meta.url).href;
+export function addonUrl(a, key = 'file') {
+  return a[key] ? new URL(`../${a[key]}`, import.meta.url).href : null;
+}
+
+async function loadImage(url, label) {
+  if (!url) return null;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`The “${label}” animation didn't load (${res.status}).`);
+  const blob = await res.blob();
+  if (typeof createImageBitmap === 'function') return createImageBitmap(blob);
+  const img = new Image();
+  img.src = URL.createObjectURL(blob);
+  await img.decode();
+  return img;
+}
+
+// Loads all the layers of a set of sheets (an animation, or the picker's stills).
+export async function loadLayers(entry, label) {
+  const imgs = await Promise.all(LAYER_KEYS.map(([, key]) => loadImage(addonUrl(entry, key), label)));
+  return Object.fromEntries(LAYER_KEYS.map(([name], i) => [name, imgs[i]]));
 }
 
 export function loadAddon(id) {
@@ -82,21 +107,12 @@ export function loadAddon(id) {
   if (!a) return Promise.resolve(null);
   let s = sheets.get(id);
   if (!s) {
-    s = { image: null, error: null, promise: null };
+    s = { layers: null, error: null, promise: null };
     sheets.set(id, s);
-    s.promise = (async () => {
-      const res = await fetch(addonUrl(a));
-      if (!res.ok) throw new Error(`The “${a.label}” animation didn't load (${res.status}).`);
-      const blob = await res.blob();
-      if (typeof createImageBitmap === 'function') return createImageBitmap(blob);
-      const img = new Image();
-      img.src = URL.createObjectURL(blob);
-      await img.decode();
-      return img;
-    })().then((image) => {
-      s.image = image;
+    s.promise = loadLayers(a, a.label).then((layers) => {
+      s.layers = layers;
       for (const fn of listeners) fn(id);
-      return image;
+      return layers;
     }, (e) => {
       s.error = e;
       sheets.delete(id); // try again next time
@@ -118,24 +134,57 @@ export async function preloadAddons(timeline) {
   await Promise.all(addonsIn(timeline).map(loadAddon));
 }
 
+let tintCanvas = null;
+function tintSurface(w, h) {
+  if (!tintCanvas) {
+    tintCanvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : document.createElement('canvas');
+  }
+  if (tintCanvas.width < w) tintCanvas.width = w;
+  if (tintCanvas.height < h) tintCanvas.height = h;
+  return tintCanvas;
+}
+
 /**
- * Draws an animation item (from overlaysAt: { addon, t, dur, x, y, size, flip }) at its frame.
- * Returns false when its sheet isn't loaded yet (it starts loading; onAddonReady says when).
+ * Draws one cell of layered sheets (from loadLayers) into ctx: under, then the accent layer
+ * painted in `accent`, then over. src = { sx, sy, sw, sh }, dst = { x, y, w, h }.
  */
-export function drawAddon(ctx, W, H, it) {
+export function drawLayers(ctx, layers, src, dst, accent = DEFAULT_ACCENT) {
+  const { sx, sy, sw, sh } = src;
+  if (layers.under) ctx.drawImage(layers.under, sx, sy, sw, sh, dst.x, dst.y, dst.w, dst.h);
+  if (layers.accent) {
+    const t = tintSurface(sw, sh);
+    const tc = t.getContext('2d');
+    tc.save();
+    tc.clearRect(0, 0, sw, sh);
+    tc.globalCompositeOperation = 'source-over';
+    tc.drawImage(layers.accent, sx, sy, sw, sh, 0, 0, sw, sh);
+    tc.globalCompositeOperation = 'source-in';
+    tc.fillStyle = accent || DEFAULT_ACCENT;
+    tc.fillRect(0, 0, sw, sh);
+    tc.restore();
+    ctx.drawImage(t, 0, 0, sw, sh, dst.x, dst.y, dst.w, dst.h);
+  }
+  if (layers.over) ctx.drawImage(layers.over, sx, sy, sw, sh, dst.x, dst.y, dst.w, dst.h);
+}
+
+/**
+ * Draws an animation item (from overlaysAt: { addon, t, dur, x, y, size, flip }) at its frame,
+ * with its accent parts in `accent`. Returns false when its sheets aren't loaded yet (they
+ * start loading; onAddonReady says when).
+ */
+export function drawAddon(ctx, W, H, it, accent = DEFAULT_ACCENT) {
   const a = addonById(it.addon);
   const k = addonFrame(a, it.t);
   if (k < 0) return true;
   const alpha = addonAlpha(it.t, it.dur ?? Infinity);
   if (alpha <= 0.001) return true;
   const s = sheets.get(a.id);
-  if (!s?.image) {
+  if (!s?.layers) {
     loadAddon(a.id).catch(() => {});
     return false;
   }
   const place = addonPlacement(it);
   const r = addonRect(a, place, W, H);
-  const c = sheetCell(a, k);
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.imageSmoothingEnabled = true;
@@ -145,7 +194,7 @@ export function drawAddon(ctx, W, H, it) {
     ctx.scale(-1, 1);
     ctx.translate(-(r.x + r.w / 2), 0);
   }
-  ctx.drawImage(s.image, c.sx, c.sy, c.sw, c.sh, r.x, r.y, r.w, r.h);
+  drawLayers(ctx, s.layers, sheetCell(a, k), r, accent);
   ctx.restore();
   return true;
 }

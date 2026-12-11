@@ -20,7 +20,7 @@ import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../s
 import { MOODS, themeFor } from '../soundtrack.js';
 import { CAPTION_STYLES, ACCENTS, lookOf } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
-import { ADDONS, ADDON_THUMBS, addonById, addonPlacement, addonFrame, sheetCell, loadAddon, suggestAddons } from '../addons.js';
+import { ADDONS, ADDON_THUMBS, DEFAULT_ACCENT, addonById, addonPlacement, addonFrame, sheetCell, loadAddon, loadLayers, drawLayers, suggestAddons } from '../addons.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
 import { state } from '../state.js';
 import { blackPicture, blackPictureNotice, conversionState, whileShown } from './convert-ui.js';
@@ -610,6 +610,7 @@ async function timelineTab(body, project, { show }) {
         onclick: async () => {
           await saveLook({ accent: hex });
           paintSwatches();
+          for (const g of document.querySelectorAll('.addon-grid')) g.repaint?.();
         },
       })));
     };
@@ -712,8 +713,8 @@ async function timelineTab(body, project, { show }) {
     } }, 'Place them for me');
     return h('div', { class: 'look-anim' },
       h('h3', { class: 'small strong' }, 'Animations'),
-      h('p', { class: 'small muted' }, 'Tap one to add it at the playhead. Hover or focus one to see it move. They play in the preview and in every render.'),
-      addonPicker((a) => addAnimation(a)),
+      h('p', { class: 'small muted' }, 'Tap one to add it at the playhead. Hover or focus one to see it move. They take your accent colour and play in the preview and in every render.'),
+      addonPicker((a) => addAnimation(a), () => lookOf(project).accent),
       h('div', { class: 'row-actions' }, autoBtn),
       note);
   }
@@ -1022,7 +1023,7 @@ async function timelineTab(body, project, { show }) {
       const picker = addonPicker((a) => {
         chosen = a;
         picker.closest('dialog')?.querySelector('.dlg-head .icon-btn')?.click();
-      });
+      }, () => lookOf(project).accent);
       await dialog({ title: 'Add an animation', body: h('div', { class: 'form' }, h('p', { class: 'small muted' }, `Added at the playhead (${formatTimecode(player.frame, r)}). Hover or focus one to see it move.`), picker), buttons: [], wide: true });
       if (chosen) await addAnimation(chosen);
       return;
@@ -1105,33 +1106,46 @@ async function timelineTab(body, project, { show }) {
   };
 }
 
-// A grid of the add-on animations: a still of each, which plays while you hover or focus it.
-function addonPicker(onPick) {
-  const thumbs = new URL(`../../${ADDON_THUMBS.file}`, import.meta.url).href;
+// A grid of the add-on animations: a still of each, which plays while you hover or focus it,
+// in the project's accent colour (accentOf() gives it; grid.repaint() after it changes).
+let thumbLayers = null;
+function addonPicker(onPick, accentOf = () => DEFAULT_ACCENT) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const n = ADDONS.length;
-  return h('div', { class: 'addon-grid' }, ADDONS.map((a, i) => {
-    const cv = h('canvas', { width: 96, height: 96, class: 'addon-anim', 'aria-hidden': 'true' });
+  const S = 128;
+  const T = ADDON_THUMBS.size;
+  const stills = [];
+  const grid = h('div', { class: 'addon-grid' }, ADDONS.map((a, i) => {
+    const cv = h('canvas', { width: S, height: S, class: 'addon-still', 'aria-hidden': 'true' });
+    const ctx = cv.getContext('2d');
     let raf = 0;
     let want = false;
+    const paintStill = async () => {
+      thumbLayers ||= loadLayers(ADDON_THUMBS, 'picture').catch((e) => {
+        thumbLayers = null;
+        throw e;
+      });
+      const layers = await thumbLayers.catch(() => null);
+      if (!layers || btn.classList.contains('playing')) return;
+      ctx.clearRect(0, 0, S, S);
+      drawLayers(ctx, layers, { sx: i * T, sy: 0, sw: T, sh: T }, { x: 0, y: 0, w: S, h: S }, accentOf());
+    };
+    stills.push(paintStill);
     const play = async () => {
       want = true;
       if (still) return;
-      const img = await loadAddon(a.id).catch(() => null);
-      if (!img || !want) return;
+      const layers = await loadAddon(a.id).catch(() => null);
+      if (!layers || !want) return;
       btn.classList.add('playing');
-      const ctx = cv.getContext('2d');
       const loop = Math.max(a.sec, a.frames / a.fps) + 0.4;
       const t0 = performance.now();
+      const accent = accentOf();
+      const sc = Math.min(S / a.w, S / a.h);
+      const dst = { x: (S - a.w * sc) / 2, y: (S - a.h * sc) / 2, w: a.w * sc, h: a.h * sc };
       cancelAnimationFrame(raf);
       const tick = (now) => {
         const k = addonFrame(a, ((now - t0) / 1000) % loop);
-        ctx.clearRect(0, 0, 96, 96);
-        if (k >= 0) {
-          const c = sheetCell(a, k);
-          const s = Math.min(96 / a.w, 96 / a.h);
-          ctx.drawImage(img, c.sx, c.sy, c.sw, c.sh, (96 - a.w * s) / 2, (96 - a.h * s) / 2, a.w * s, a.h * s);
-        }
+        ctx.clearRect(0, 0, S, S);
+        if (k >= 0) drawLayers(ctx, layers, sheetCell(a, k), dst, accent);
         raf = requestAnimationFrame(tick);
       };
       raf = requestAnimationFrame(tick);
@@ -1139,17 +1153,22 @@ function addonPicker(onPick) {
     const stop = () => {
       want = false;
       cancelAnimationFrame(raf);
-      btn.classList.remove('playing');
+      if (btn.classList.contains('playing')) {
+        btn.classList.remove('playing');
+        paintStill();
+      }
     };
     const btn = h('button', {
       type: 'button', class: 'addon-btn', title: a.hint, 'aria-label': `Add ${a.label}: ${a.hint}`, 'data-addon': a.id,
       onclick: () => onPick(a), onpointerenter: play, onpointerleave: stop, onfocus: play, onblur: stop,
     },
-    h('span', { class: 'addon-still', 'aria-hidden': 'true', style: { backgroundImage: `url("${thumbs}")`, backgroundSize: `${n * 100}% 100%`, backgroundPosition: `${(i / (n - 1)) * 100}% 0` } }),
     cv,
     h('span', { class: 'addon-name' }, a.label));
     return btn;
   }));
+  grid.repaint = () => stills.forEach((f) => f());
+  grid.repaint();
+  return grid;
 }
 
 // "2 sentences cut, 1 stumble trimmed, 2 punch-ins. "

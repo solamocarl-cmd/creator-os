@@ -1,6 +1,8 @@
 // Made by tools/build-addons.mjs from tools/remotion-starter/src/addons/addons.json. Don't edit.
 // Each sheet: frames of w×h, `cols` to a row with `pad` transparent pixels between them, at `fps`.
 // end: 'hold' stays on the last frame, 'loop' repeats from loopFrom, 'once' is gone after the last frame.
+// Drawn in three layers: file (under), accentFile (white: painted in the accent colour), overFile
+// (on top); a layer with nothing in it is null.
 export const ADDON_SHEETS = [
  {
   "id": "follow",
@@ -24,7 +26,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/follow.webp",
-  "bytes": 318990
+  "accentFile": "assets/addons/follow.accent.webp",
+  "overFile": "assets/addons/follow.over.webp",
+  "bytes": 366468
  },
  {
   "id": "like",
@@ -47,7 +51,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/like.webp",
-  "bytes": 545954
+  "accentFile": "assets/addons/like.accent.webp",
+  "overFile": "assets/addons/like.over.webp",
+  "bytes": 630808
  },
  {
   "id": "arrow",
@@ -70,7 +76,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/arrow.webp",
-  "bytes": 241676
+  "accentFile": "assets/addons/arrow.accent.webp",
+  "overFile": null,
+  "bytes": 205298
  },
  {
   "id": "circle",
@@ -93,7 +101,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/circle.webp",
-  "bytes": 129544
+  "accentFile": "assets/addons/circle.accent.webp",
+  "overFile": null,
+  "bytes": 66252
  },
  {
   "id": "confetti",
@@ -116,7 +126,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/confetti.webp",
-  "bytes": 548010
+  "accentFile": "assets/addons/confetti.accent.webp",
+  "overFile": null,
+  "bytes": 571068
  },
  {
   "id": "sparkle",
@@ -139,7 +151,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/sparkle.webp",
-  "bytes": 226932
+  "accentFile": "assets/addons/sparkle.accent.webp",
+  "overFile": null,
+  "bytes": 160734
  },
  {
   "id": "check",
@@ -162,7 +176,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/check.webp",
-  "bytes": 215874
+  "accentFile": "assets/addons/check.accent.webp",
+  "overFile": null,
+  "bytes": 186980
  },
  {
   "id": "cross",
@@ -185,7 +201,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/cross.webp",
-  "bytes": 251492
+  "accentFile": "assets/addons/cross.accent.webp",
+  "overFile": null,
+  "bytes": 225052
  },
  {
   "id": "linkbio",
@@ -208,7 +226,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/linkbio.webp",
-  "bytes": 272094
+  "accentFile": "assets/addons/linkbio.accent.webp",
+  "overFile": null,
+  "bytes": 237426
  },
  {
   "id": "countdown",
@@ -231,7 +251,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/countdown.webp",
-  "bytes": 515852
+  "accentFile": "assets/addons/countdown.accent.webp",
+  "overFile": null,
+  "bytes": 323018
  },
  {
   "id": "wow",
@@ -254,7 +276,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/wow.webp",
-  "bytes": 849692
+  "accentFile": "assets/addons/wow.accent.webp",
+  "overFile": "assets/addons/wow.over.webp",
+  "bytes": 1035662
  },
  {
   "id": "new",
@@ -277,7 +301,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/new.webp",
-  "bytes": 479666
+  "accentFile": "assets/addons/new.accent.webp",
+  "overFile": "assets/addons/new.over.webp",
+  "bytes": 559268
  },
  {
   "id": "comment",
@@ -300,7 +326,9 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/comment.webp",
-  "bytes": 120296
+  "accentFile": "assets/addons/comment.accent.webp",
+  "overFile": null,
+  "bytes": 126926
  },
  {
   "id": "bell",
@@ -323,9 +351,11 @@ export const ADDON_SHEETS = [
   "pad": 4,
   "fps": 30,
   "file": "assets/addons/bell.webp",
-  "bytes": 315344
+  "accentFile": "assets/addons/bell.accent.webp",
+  "overFile": "assets/addons/bell.over.webp",
+  "bytes": 395938
  }
 ];
 
-// A still of each (in the order above), 128 px square, side by side.
-export const ADDON_THUMBS = { file: 'assets/addons/thumbs.webp', size: 128, bytes: 49670 };
+// A still of each (in the order above), 128 px square, side by side, in the same three layers.
+export const ADDON_THUMBS = {"size":128,"file":"assets/addons/thumbs.webp","accentFile":"assets/addons/thumbs.accent.webp","overFile":"assets/addons/thumbs.over.webp"};

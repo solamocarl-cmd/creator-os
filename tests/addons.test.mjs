@@ -16,16 +16,20 @@ test('animation sheets: every one is built, fits a phone-safe image and matches 
   const json = JSON.parse(readFileSync(new URL('../tools/remotion-starter/src/addons/addons.json', import.meta.url)));
   assert.deepEqual(ADDONS.map((a) => a.id), json.map((a) => a.id));
   for (const a of ADDONS) {
-    const file = new URL(`../${a.file}`, import.meta.url);
-    assert.ok(existsSync(file), a.file);
-    assert.equal(statSync(file).size, a.bytes, `${a.id} sheet changed without rebuilding the manifest`);
+    // Three layers: under, accent (painted in the project's colour), over; under and accent
+    // are there for every animation, an empty over layer is left out.
+    assert.ok(a.file && a.accentFile, `${a.id} has its under and accent layers`);
+    const files = [a.file, a.accentFile, a.overFile].filter(Boolean);
+    for (const f of files) assert.ok(existsSync(new URL(`../${f}`, import.meta.url)), f);
+    const bytes = files.reduce((n, f) => n + statSync(new URL(`../${f}`, import.meta.url)).size, 0);
+    assert.equal(bytes, a.bytes, `${a.id} sheets changed without rebuilding the manifest`);
     assert.ok(a.cols * a.rows >= a.frames);
     assert.ok(a.cols * (a.w + a.pad) - a.pad <= 4096 && a.rows * (a.h + a.pad) - a.pad <= 4096, a.id);
     assert.ok(['hold', 'loop', 'once'].includes(a.end));
     if (a.end === 'loop') assert.ok(a.loopFrom >= 0 && a.loopFrom < a.frames);
     assert.ok(a.place.size > 0 && a.sec > 0);
   }
-  assert.ok(existsSync(new URL(`../${ADDON_THUMBS.file}`, import.meta.url)));
+  for (const f of [ADDON_THUMBS.file, ADDON_THUMBS.accentFile, ADDON_THUMBS.overFile]) assert.ok(existsSync(new URL(`../${f}`, import.meta.url)), f);
   // The WebP header says the sheet is as wide as the manifest says.
   const like = byId('like');
   const buf = readFileSync(new URL(`../${like.file}`, import.meta.url));

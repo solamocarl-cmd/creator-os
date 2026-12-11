@@ -24,7 +24,7 @@ export const RemotionRoot: React.FC = () => (
     ))}
     <Folder name="Addons">
       {addons.map((a) => (
-        <Composition key={a.id} id={`Addon-${a.id}`} component={ADDON_COMPONENTS[a.id]} durationInFrames={a.frames} fps={30} width={a.w} height={a.h} />
+        <Composition key={a.id} id={`Addon-${a.id}`} component={ADDON_COMPONENTS[a.id]} durationInFrames={a.frames} fps={30} width={a.w} height={a.h} defaultProps={{layer: 'all' as const}} />
       ))}
     </Folder>
   </>

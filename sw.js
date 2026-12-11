@@ -4,7 +4,7 @@
 // the first time you transcribe or index footage, then kept (WASM here, models in the
 // transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v3.6.0';
+const VERSION = 'creator-os-v3.6.1';
 
 // Cross-origin isolation, so the video converter can use every CPU core (about 3x faster).
 // GitHub Pages can't send these headers, so the worker adds them to the app's own responses.
@@ -44,6 +44,8 @@ const SHELL = [
   './js/addons.js',
   './js/addon-sheets.js',
   './assets/addons/thumbs.webp',
+  './assets/addons/thumbs.accent.webp',
+  './assets/addons/thumbs.over.webp',
   './js/overlay-bake.js',
   './js/soundtrack.js',
   './js/soundtrack-build.js',
@@ -96,7 +98,7 @@ const SHELL = [
   './js/vendor/supabase.js',
   './js/vendor/transformers.js',
 ];
-// The animation sheets (assets/addons, 4.8 MB in all) are not precached either: each is
+// The animation sheets (assets/addons, three layers each, 4.9 MB in all) are not precached either: each is
 // fetched the first time a timeline uses it, then kept by the same handler.
 // The converter engines (vendor/ffmpeg, ~31 MB each) are not precached: they are fetched the
 // first time a video needs converting, then kept by the fetch handler below.
