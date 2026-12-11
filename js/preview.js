@@ -4,7 +4,7 @@
 import { blobUrl } from './db.js';
 import { framesToSeconds, secondsToFrames, aspectSize, placeRect } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
-import { drawOverlays, overlaysAt, lookOf, loadLookFonts } from './look.js';
+import { drawOverlays, overlaysAt, lookFor, loadLookFonts } from './look.js';
 import { onAddonReady, preloadAddons } from './addons.js';
 
 export function wrapCaption(ctx, text, maxWidth) {
@@ -194,7 +194,7 @@ export class TimelinePlayer {
   draw(top, captions) {
     const v = top ? this.els.get(top.assetId)?.el : null;
     const shows = !!(v && v.videoWidth);
-    const look = { ...lookOf(this.project), progress: (this.planFrame ?? this.frame) / this.total };
+    const look = { ...lookFor(this.project, this.timeline, this.project?.look), progress: (this.planFrame ?? this.frame) / this.total };
     drawComposite(this.ctx, this.canvas.width, this.canvas.height, shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, clipFraming(this.project, top), captions, look);
     const msg = top && !shows ? this.statusFor(top.assetId) : null;
     if (msg) this.drawMessage(msg);

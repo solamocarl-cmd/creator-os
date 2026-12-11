@@ -19,7 +19,7 @@ import {
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../soundtrack-build.js';
 import { MOODS, themeFor } from '../soundtrack.js';
-import { CAPTION_STYLES, ACCENTS, lookOf, captionKeys } from '../look.js';
+import { CAPTION_STYLES, ACCENTS, lookOf, lookFor, captionKeys, KIND_MOOD } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
 import { ADDONS, ADDON_THUMBS, DEFAULT_ACCENT, addonById, addonPlacement, addonFrame, sheetCell, loadAddon, loadLayers, drawLayers, suggestAddons } from '../addons.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
@@ -636,11 +636,20 @@ async function timelineTab(body, project, { show }) {
       })));
     };
     paintSwatches();
+    // My brand: which of its looks this video gets, and why.
+    const kindNote = h('p', { class: 'small muted', id: 'look-kind', 'aria-live': 'polite' });
+    const paintKind = () => {
+      const L = lookFor(project, tl, project.look);
+      kindNote.hidden = !L.brandKind;
+      if (L.brandKind) kindNote.textContent = `This video: ${L.brandWhy} Music: ${KIND_MOOD[L.brandKind]}. Pick Fitness, Life advice or Motivation to choose yourself.`;
+    };
+    paintKind();
     styleSel.addEventListener('change', async () => {
-      // Fitness starts in Volt unless you already picked a colour of your own.
+      // Your brand's looks start in Volt unless you already picked a colour of your own.
       const patch = { captionStyle: styleSel.value };
-      if (styleSel.value === 'fitness' && lookOf(project).accent === '#FFD21F') patch.accent = '#C6FF00';
+      if (['brand', 'fitness', 'advice', 'motivation'].includes(styleSel.value) && lookOf(project).accent === '#FFD21F') patch.accent = '#C6FF00';
       await saveLook(patch);
+      paintKind();
       paintSwatches();
       for (const g of document.querySelectorAll('.addon-grid')) g.repaint?.();
     });
@@ -710,7 +719,7 @@ async function timelineTab(body, project, { show }) {
       h('div', { class: 'look-grid' },
         h('div', { class: 'look-col' },
           h('h3', { class: 'small strong' }, 'Captions and cards'),
-          h('label', { class: 'small', for: 'look-style' }, 'Style'), styleSel,
+          h('label', { class: 'small', for: 'look-style' }, 'Style'), styleSel, kindNote,
           h('span', { class: 'small' }, 'Colour'), h('div', { class: 'swatch-row' }, swatches, h('label', { class: 'own-color' }, ownColor, h('span', { class: 'small' }, 'Your colour'))),
           h('label', { class: 'small', for: 'look-handle' }, 'Your name or @handle on the video (optional)'), handle,
           h('label', { class: 'check' }, keyWords, ' Highlight the key words'),

@@ -4,7 +4,7 @@
 // draws over the video: the word-by-word highlight, the bouncing title, the emoji pops.
 // The progress bar is left to the worker (it moves every frame).
 
-import { overlaysAt, frameKey, drawOverlays, DEFAULT_LOOK, loadLookFonts } from './look.js';
+import { overlaysAt, frameKey, drawOverlays, lookFor, loadLookFonts } from './look.js';
 import { timelineDuration } from './timeline.js';
 import { preloadAddons } from './addons.js';
 
@@ -50,7 +50,7 @@ export async function bakeOverlays(snapshot, project, { onProgress = () => {} } 
   const rate = snapshot.rate || project.rate;
   const W = project.width;
   const H = project.height;
-  const look = { ...DEFAULT_LOOK, ...(snapshot.look || project.look || {}), progressBar: false };
+  const look = { ...lookFor(project, snapshot, snapshot.look || project.look), progressBar: false };
   const runs = overlayRuns(snapshot, rate, look);
   if (!runs.some((r) => r.key)) return null;
   await preloadAddons(snapshot);

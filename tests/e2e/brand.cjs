@@ -174,7 +174,50 @@ const shot = async (page, name) => page.screenshot({ path: path.join(S, name), c
   check(w.handle > 0.03 && w.none < 0.005 && w.caption > 0.03, `the FFmpeg worker's render shows them too (${pct(w.handle)}, ${pct(w.caption)} orange)`);
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', mp4, '-vf', 'fps=2,scale=180:-2,tile=10x2', '-frames:v', '1', path.join(S, 'worker-render-sheet.png')]);
 
-  // 5. Phone.
+  // 5. My brand: the look follows the video (fitness, life advice or motivation).
+  await page.evaluate((id) => import('./js/state.js').then(({ state }) => state.openProject(id, 'timeline')), projectId);
+  await page.waitForSelector('#look-style');
+  await page.selectOption('#look-style', 'brand');
+  await settle(page);
+  const kindFit = await page.textContent('#look-kind');
+  check(/^This video: Fitness, because you talk about .*“sets”/.test(kindFit), `“My brand” on a workout video picks the fitness look (${kindFit})`);
+  await page.evaluate(async ({ id, fps }) => {
+    const F = (sec) => Math.round(sec * fps);
+    const store = await import('./js/store.js');
+    const tl = await store.getTimeline(id);
+    const caps = tl.tracks.find((t) => t.id === 'captions');
+    caps.clips = [{ id: 'cap_m', title: 'Caption', text: 'discipline beats motivation every day', start: F(2), duration: F(2.5), auto: true, kw: 1,
+      words: [{ w: 'discipline', a: 0.6, b: 1.0, k: 1 }, { w: 'beats', a: 1.05, b: 1.3 }, { w: 'motivation', a: 1.35, b: 1.8 }, { w: 'every', a: 1.85, b: 2.0 }, { w: 'day', a: 2.05, b: 2.3 }] }];
+    await store.saveTimeline(tl);
+  }, { id: projectId, fps });
+  await page.evaluate((id) => import('./js/state.js').then(({ state }) => state.openProject(id, 'timeline')), projectId);
+  await page.waitForSelector('#look-kind');
+  await settle(page, 800);
+  const kindMot = await page.textContent('#look-kind');
+  check(/^This video: Motivation, because you talk about “discipline”, “motivation”.*Music: cinematic/.test(kindMot), `on a motivational video it picks the motivation look and cinematic music (${kindMot})`);
+  await page.$eval('.preview-canvas', (c) => c.scrollIntoView({ block: 'center' }));
+  await seek(2 + 0.3);
+  const early = await orangePreview(page, [0.04, 0.45, 0.96, 0.8]);
+  await seek(2 + 2.3);
+  const late = await orangePreview(page, [0.04, 0.45, 0.96, 0.8]);
+  await shot(page, 'motivation.png');
+  check(early < 0.002 && late > 0.02, `the motivation look builds as you speak: nothing before “discipline” is said, then it glows in your colour (${pct(early)} → ${pct(late)} orange)`);
+  const snd = await page.evaluate(async (id) => {
+    const store = await import('./js/store.js');
+    const { buildSoundtrack } = await import('./js/soundtrack-build.js');
+    const p = await store.get('projects', id);
+    const r = await buildSoundtrack(p, { sound: { music: 'auto', sfx: false, musicVolume: 0.25 } });
+    return { mood: r.mood, why: r.why };
+  }, projectId);
+  check(snd.mood === 'cinematic' && /motivation look/.test(snd.why), `the soundtrack goes with it (${snd.why})`);
+  // Choosing a look yourself: Life advice.
+  await page.selectOption('#look-style', 'advice');
+  await settle(page);
+  const adviceOn = await orangePreview(page, [0.04, 0.55, 0.96, 0.85]);
+  await shot(page, 'advice.png');
+  check(await page.isHidden('#look-kind') && adviceOn > 0.01, `picking Life advice yourself shows it: the key word in your colour, underlined (${pct(adviceOn)} orange)`);
+
+  // 6. Phone.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate((id) => import('./js/state.js').then(({ state }) => state.openProject(id, 'timeline')), projectId);
   await page.waitForSelector('#look-handle');

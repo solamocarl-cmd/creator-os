@@ -14,8 +14,18 @@ export const CAPTION_STYLES = [
   ['bold', 'Bold: word by word, the one being said highlighted'],
   ['boxed', 'Boxed: white text on a dark box'],
   ['clean', 'Clean: plain text with a soft shadow, no motion'],
+  ['brand', 'My brand: fitness, life advice or motivation, picked from what you say'],
   ['fitness', 'Fitness: bold slanted capitals, your colour on the key words'],
+  ['advice', 'Life advice: calm and clear, your colour underlines the key words'],
+  ['motivation', 'Motivation: big cinematic words that build as you say them'],
 ];
+
+// The three looks of "My brand": the same font, colour and @handle, a different energy.
+export const BRAND_KINDS = [['fitness', 'Fitness'], ['advice', 'Life advice'], ['motivation', 'Motivation']];
+const BRAND_STYLES = new Set(['fitness', 'advice', 'motivation']);
+const isBrandFace = (style) => BRAND_STYLES.has(style);
+// The music that goes with each (soundtrack.js moods).
+export const KIND_MOOD = { fitness: 'upbeat', advice: 'gentle', motivation: 'cinematic' };
 
 export const ACCENTS = [
   ['#FFD21F', 'Yellow'],
@@ -55,6 +65,59 @@ export function lookOf(project, dna = null) {
   return { ...DEFAULT_LOOK, ...(dna?.look || {}), ...(project?.look || {}) };
 }
 
+// ---- My brand: which look fits this video -----------------------------------------------
+
+const KIND_WORDS = {
+  fitness: /\b(gym|workouts?|exercis\w*|reps?|sets|squats?|deadlifts?|bench press|lift(?:s|ing|ed)?|muscles?|protein|calories|cardio|abs|core|glutes?|legs|leg day|arms|chest|fat|weight|weights|kg|lbs|stretch\w*|mobility|warm[- ]?ups?|push[- ]?ups?|pull[- ]?ups?|planks?|hiit|running|sweat\w*|trainer|training|fitness|diet|meals?|macros|bulk\w*|shred\w*|recovery|rest day|body ?weight|dumbbells?|barbell|kettlebells?|stamina|strength|toned?|workout)\b/gi,
+  advice: /\b(advice|lessons?|learned|learnt|wish i knew|habits?|relationships?|friends?|friendship|partner|family|boundar\w*|respect|trust|money|saving|budget|career|job|boss|decisions?|anxiety|stress\w*|therapy|mental health|peace|healing|patience|self[- ]?care|self[- ]?worth|your 20s|your twenties|your 30s|here's what|here is what|stop doing|red flags?|the truth is|life|lives|adult\w*|people who|toxic|apolog\w*|kindness|gratitude|grateful|journal\w*|routine)\b/gi,
+  motivation: /\b(dreams?|discipline|believe|give up|keep going|don't quit|never quit|grind\w*|hustle|purpose|pain|comfort zone|success|successful|winners?|champions?|legacy|unstoppable|fight\w*|rise|future you|nobody is coming|no excuses|excuses|mindset|focus|sacrifice\w*|hard work|work hard|level up|prove|limits|potential|greatness|motivat\w*|destiny|believe in yourself|never stop|keep pushing|winning|victory|warrior|beast|relentless|obsessed|commit\w*|consistency|consistent)\b/gi,
+};
+const GOAL_KIND = { story: 'motivation', opinion: 'advice', tidy: 'advice' };
+const KIND_LABEL = Object.fromEntries(BRAND_KINDS);
+
+/**
+ * Which brand look fits a video, from what is said in it, its brief and what it is for.
+ * Returns { kind: 'fitness' | 'advice' | 'motivation', why, scores }. Pure.
+ */
+export function kindFor({ text = '', brief = '', goal = null } = {}) {
+  const scores = { fitness: 0, advice: 0, motivation: 0 };
+  const hits = {};
+  const all = `${brief}\n${text}`;
+  for (const [kind, re] of Object.entries(KIND_WORDS)) {
+    const m = all.match(re) || [];
+    scores[kind] += m.length;
+    if (m.length) hits[kind] = [...new Set(m.map((x) => x.toLowerCase()))].slice(0, 3);
+  }
+  if (GOAL_KIND[goal]) scores[GOAL_KIND[goal]] += 1;
+  const best = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
+  const kind = best[1] > 0 ? best[0] : 'fitness';
+  const why = hits[kind] ? `you talk about ${hits[kind].map((w) => `“${w}”`).join(', ')}` : best[1] > 0 ? 'of what the video is for' : 'nothing points elsewhere, so your fitness look';
+  return { kind, why: `${KIND_LABEL[kind]}, because ${why}.`, scores };
+}
+
+// The words of a timeline that say what it is about: its captions, titles and end cards.
+function timelineText(tl) {
+  return (tl?.tracks || []).flatMap((t) => t.clips || []).map((c) => c.text).filter(Boolean).join('\n');
+}
+
+let lastKind = { key: null, res: null };
+/**
+ * A look ready to draw: "My brand" becomes the look that fits this video (fitness, life
+ * advice or motivation), with brandKind and brandWhy set. Other styles are left as they are.
+ */
+export function resolveLook(look, { text = '', brief = '', goal = null } = {}) {
+  const L = { ...DEFAULT_LOOK, ...(look || {}) };
+  if (L.captionStyle !== 'brand') return L;
+  const key = `${goal}\u0000${brief}\u0000${text}`;
+  if (lastKind.key !== key) lastKind = { key, res: kindFor({ text, brief, goal }) };
+  return { ...L, captionStyle: lastKind.res.kind, brandKind: lastKind.res.kind, brandWhy: lastKind.res.why };
+}
+
+// The look of a project's timeline (or a saved version of it), ready to draw.
+export function lookFor(project, timeline, look = null) {
+  return resolveLook(look || timeline?.look || project?.look, { text: `${project?.title || ''}\n${timelineText(timeline)}`, brief: project?.notes || '', goal: project?.goal?.id || null });
+}
+
 // ---- Easing -----------------------------------------------------------------------------
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -78,7 +141,15 @@ const EMOJI = [
   [/\b(time|minutes?|hours?|fast|quick|quickly|seconds?)\b/i, '⏱️'],
   [/\b(coffee|espresso|latte|cappuccino)\b/i, '☕'],
   [/\b(food|eat|eating|recipe|cook|cooking|dinner|lunch|breakfast)\b/i, '🍽️'],
-  [/\b(gym|workout|muscle|strong|lift|lifting|fitness)\b/i, '💪'],
+  [/\b(squats?|deadlifts?|bench|barbell|dumbbells?|weights)\b/i, '🏋️'],
+  [/\b(gym|workout|muscle|strong|stronger|strength|lift|lifting|fitness|reps)\b/i, '💪'],
+  [/\b(protein|meal|meals|diet|nutrition|macros|healthy)\b/i, '🥗'],
+  [/\b(mindset|brain|mental|mind)\b/i, '🧠'],
+  [/\b(champion|champions|winner|winners|trophy|victory)\b/i, '🏆'],
+  [/\b(discipline|consistency|consistent|every single day)\b/i, '💯'],
+  [/\b(dream|dreams|future|potential)\b/i, '🚀'],
+  [/\b(grateful|gratitude|thankful|blessed)\b/i, '🙏'],
+  [/\b(peace|calm|breathe|healing)\b/i, '🕊️'],
   [/\b(run|running|marathon|steps)\b/i, '🏃'],
   [/\b(sleep|tired|bed|night)\b/i, '🌙'],
   [/\b(sun|sunny|sunrise|sunset|summer|morning)\b/i, '☀️'],
@@ -215,6 +286,10 @@ export function motion(role, style, t, dur) {
     return { scale: pulse, alpha: Math.min(clamp01(t / 0.15), out), dy: (1 - ease.outCubic(t / 0.4)) * 0.12 };
   }
   if (style === 'clean') return { scale: 1, alpha: 1, dy: 0 };
+  // Life advice: rises gently into place, nothing bounces.
+  if (style === 'advice') return { scale: 1, alpha: clamp01(t / 0.25), dy: (1 - ease.outCubic(t / 0.35)) * 0.02 };
+  // Motivation: a slow push in, like a film.
+  if (style === 'motivation') return { scale: 1 + 0.05 * clamp01(t / Math.max(1, dur)), alpha: clamp01(t / 0.15), dy: 0 };
   // Fitness: snaps in from the left like the start of a rep.
   if (style === 'fitness') return { scale: 0.9 + 0.1 * ease.outBack(t / 0.2), alpha: clamp01(t / 0.08), dy: 0, dx: -(1 - ease.outCubic(t / 0.2)) * 0.06 };
   if (style === 'boxed') return { scale: 1, alpha: clamp01(t / 0.1), dy: (1 - ease.outCubic(t / 0.18)) * 0.01 };
@@ -239,7 +314,7 @@ export function emojiPop(it, t) {
  * sits still for a second is one picture, not thirty.
  */
 export function frameKey(items, look = DEFAULT_LOOK) {
-  const L = { ...DEFAULT_LOOK, ...(look || {}) };
+  const L = resolveLook(look);
   const q = (x, step) => Math.round(x / step);
   const parts = [];
   for (const it of items || []) {
@@ -257,7 +332,7 @@ export function frameKey(items, look = DEFAULT_LOOK) {
     const m = motion(role, L.captionStyle, t, it.dur ?? 20);
     if (m.alpha <= 0.001) continue;
     const punch = role === 'caption' && isPunch(it, L);
-    const word = role === 'caption' && (L.captionStyle === 'bold' || L.captionStyle === 'fitness' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
+    const word = role === 'caption' && (L.captionStyle === 'bold' || L.captionStyle === 'fitness' || L.captionStyle === 'motivation' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
     const e = L.emojis && role === 'caption' && !punch ? emojiPop(it, t) : null;
     let fx = '';
     if (punch) {
@@ -267,6 +342,8 @@ export function frameKey(items, look = DEFAULT_LOOK) {
       const timed = it.words?.some((w) => w.a > 0);
       fx = [...captionKeys(it)].map((i) => q(keyWipe(it.words[i], t, timed), 0.02)).join(',');
     }
+    // Motivation: the newest word fades in.
+    if (!punch && role === 'caption' && L.captionStyle === 'motivation' && word >= 0) fx += `R${q(revealOf(it.words[word], t), 0.05)}`;
     parts.push([role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), q(m.dx || 0, 0.0005), word,
       e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : '', fx].join('|'));
   }
@@ -321,7 +398,7 @@ export function inkOn(hex) {
  * look: { captionStyle, accent, emojis, progressBar, progress (0..1) }.
  */
 export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
-  const L = { ...DEFAULT_LOOK, ...(look || {}) };
+  const L = resolveLook(look);
   const base = Math.min(W, H);
   ctx.save();
   for (const it of items || []) {
@@ -343,6 +420,8 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     const punch = role === 'caption' && isPunch(it, L);
     if (punch) drawPunch(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'fitness') drawFitness(ctx, W, H, it, t, m, L, base);
+    else if (L.captionStyle === 'advice') drawAdvice(ctx, W, H, it, t, m, L, base);
+    else if (L.captionStyle === 'motivation') drawMotivation(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
     else drawSimple(ctx, W, H, it, m, L, base);
     if (L.emojis && role === 'caption' && !punch) {
@@ -487,7 +566,7 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   const key = words.slice(k0, k1 + 1);
   const after = words.slice(k1 + 1);
   const now = wordAt(words, t);
-  const fit = L.captionStyle === 'fitness';
+  const fit = isBrandFace(L.captionStyle);
   const face = fit ? BRAND_FACE : FONT;
   const weight = fit ? '400' : '900';
   const small = Math.round(base * (fit ? 0.08 : 0.066));
@@ -508,7 +587,7 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   const cy = H * 0.66 + m.dy * H;
   ctx.save();
   ctx.translate(W / 2, cy);
-  if (fit) ctx.transform(1, 0, -SLANT, 1, 0, 0);
+  if (L.captionStyle === 'fitness') ctx.transform(1, 0, -SLANT, 1, 0, 0);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.lineJoin = 'round';
@@ -631,16 +710,106 @@ function drawFitness(ctx, W, H, it, t, m, L, base) {
   ctx.restore();
 }
 
+// How far a word has faded in (0..1) at t, for words that appear as they are said.
+function revealOf(w, t) {
+  return clamp01((t - w.a + 0.02) / 0.12);
+}
+
+// Life advice: calm, upright and easy to read. White words with a soft shadow; the key words
+// in your colour with an underline of your colour that draws itself in as they are said.
+function drawAdvice(ctx, W, H, it, t, m, L, base) {
+  const size = Math.round(base * 0.082);
+  ctx.font = `400 ${size}px ${BRAND_FACE}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
+  const { lines, space } = wrapWords(ctx, src.map((w) => ({ ...w })), W * 0.84);
+  const lineH = size * 1.28;
+  const keys = L.keyWords ? captionKeys(it) : new Set();
+  const timed = it.words?.some((w) => w.a > 0);
+  const cap = ctx.measureText('H').actualBoundingBoxAscent || size * 0.72;
+  ctx.save();
+  ctx.translate(W / 2, H * 0.71 + m.dy * H);
+  let idx = 0;
+  lines.forEach((line, j) => {
+    let x = -line.width / 2;
+    const y = (j - (lines.length - 1) / 2) * lineH + cap / 2;
+    for (const w of line.words) {
+      const key = keys.has(idx);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.7)';
+      ctx.shadowBlur = size * 0.35;
+      ctx.shadowOffsetY = size * 0.05;
+      ctx.fillStyle = key ? L.accent : '#fff';
+      ctx.fillText(w.w, x, y);
+      if (key) {
+        const u = ease.outCubic(keyWipe(w, t, timed));
+        ctx.shadowBlur = size * 0.2;
+        ctx.fillRect(x, y + size * 0.1, w.width * u, Math.max(2, size * 0.085));
+      }
+      ctx.restore();
+      x += w.width + space;
+      idx++;
+    }
+  });
+  ctx.restore();
+}
+
+// Motivation: big capitals that build up word by word as you say them, the key words in
+// your colour with a glow, the whole line slowly pushing in.
+function drawMotivation(ctx, W, H, it, t, m, L, base) {
+  const size = Math.round(base * 0.115);
+  ctx.font = `400 ${size}px ${BRAND_FACE}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
+  const words = src.map((w) => ({ ...w, w: String(w.w).toUpperCase() }));
+  const { lines, space } = wrapWords(ctx, words, W * 0.82);
+  const lineH = size * 1.06;
+  const keys = L.keyWords ? captionKeys(it) : new Set();
+  const timed = it.words?.some((w) => w.a > 0);
+  ctx.save();
+  ctx.translate(W / 2, H * 0.62);
+  ctx.scale(m.scale, m.scale);
+  let idx = 0;
+  lines.forEach((line, j) => {
+    let x = -line.width / 2;
+    const y = (j - (lines.length - 1) / 2) * lineH;
+    for (const w of line.words) {
+      // Words not said yet keep their place, so the line never jumps.
+      const r = timed ? revealOf(w, t) : 1;
+      if (r > 0) {
+        const key = keys.has(idx);
+        ctx.save();
+        ctx.globalAlpha *= r;
+        ctx.translate(0, (1 - ease.outCubic(r)) * size * 0.25);
+        ctx.shadowColor = key ? L.accent : 'rgba(0,0,0,0.8)';
+        ctx.shadowBlur = size * (key ? 0.45 : 0.3);
+        ctx.fillStyle = key ? L.accent : '#fff';
+        ctx.fillText(w.w, x, y);
+        ctx.shadowColor = 'rgba(0,0,0,0.55)';
+        ctx.shadowBlur = size * 0.12;
+        ctx.shadowOffsetY = size * 0.04;
+        ctx.fillText(w.w, x, y);
+        ctx.restore();
+      }
+      x += w.width + space;
+      idx++;
+    }
+  });
+  ctx.restore();
+}
+
 // Your name or @handle, small at the top left of every frame, on a tag of your colour
 // (slanted in the Fitness style), below where the apps put their own buttons.
 function drawHandle(ctx, W, H, L, base) {
-  const fit = L.captionStyle === 'fitness';
+  const fit = isBrandFace(L.captionStyle);
   const size = Math.round(base * (fit ? 0.045 : 0.036));
   const text = String(L.handle).trim().slice(0, 40);
   ctx.save();
   ctx.globalAlpha = 0.95;
   ctx.font = fit ? `400 ${size}px ${BRAND_FACE}` : `800 ${size}px ${FONT}`;
-  ctx.textBaseline = 'middle';
+  ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   const label = fit ? text.toUpperCase() : text;
   const mt = ctx.measureText(label);
@@ -652,7 +821,7 @@ function drawHandle(ctx, W, H, L, base) {
   const x = W * 0.06;
   const y = H * 0.1;
   ctx.translate(x, y);
-  if (fit) ctx.transform(1, 0, -SLANT, 1, 0, 0);
+  if (L.captionStyle === 'fitness') ctx.transform(1, 0, -SLANT, 1, 0, 0);
   ctx.shadowColor = 'rgba(0,0,0,0.35)';
   ctx.shadowBlur = size * 0.3;
   ctx.shadowOffsetY = size * 0.08;
@@ -661,14 +830,13 @@ function drawHandle(ctx, W, H, L, base) {
   ctx.fill();
   ctx.shadowColor = 'transparent';
   ctx.fillStyle = inkOn(L.accent);
-  ctx.textBaseline = 'alphabetic';
   ctx.fillText(label, padX, mid);
   ctx.restore();
 }
 
 function drawCard(ctx, W, H, text, role, m, L, base) {
   const title = role === 'title';
-  const fit = L.captionStyle === 'fitness';
+  const fit = isBrandFace(L.captionStyle);
   const size = Math.round(base * (title ? 0.085 : 0.066) * (fit ? 1.15 : 1));
   ctx.font = fit ? `400 ${size}px ${BRAND_FACE}` : `900 ${size}px ${FONT}`;
   if (fit) text = String(text).toUpperCase();
@@ -682,12 +850,13 @@ function drawCard(ctx, W, H, text, role, m, L, base) {
   const padY = size * 0.45;
   const boxW = width + padX * 2;
   const boxH = lines.length * lineH + padY * 2 - (lineH - size);
-  const cy = (title ? H * 0.2 : H * 0.84) + m.dy * H;
+  // The title sits a little lower when your @handle tag is above it.
+  const cy = (title ? H * (String(L.handle || '').trim() ? 0.24 : 0.2) : H * 0.84) + m.dy * H;
   ctx.save();
   ctx.translate(W / 2, cy);
   ctx.scale(m.scale, m.scale);
-  if (fit) ctx.transform(1, 0, -SLANT, 1, 0, 0);
-  else if (title) ctx.rotate(-0.025);
+  if (L.captionStyle === 'fitness') ctx.transform(1, 0, -SLANT, 1, 0, 0);
+  else if (title && !fit) ctx.rotate(-0.025);
   ctx.shadowColor = 'rgba(0,0,0,0.35)';
   ctx.shadowBlur = size * 0.4;
   ctx.shadowOffsetY = size * 0.12;
@@ -696,6 +865,12 @@ function drawCard(ctx, W, H, text, role, m, L, base) {
   ctx.fill();
   ctx.shadowColor = 'transparent';
   ctx.fillStyle = inkOn(L.accent);
-  lines.forEach((line, j) => ctx.fillText(line.words.map((w) => w.w).join(' '), 0, (j - (lines.length - 1) / 2) * lineH));
+  // Anton's capitals sit high in their box: centre them on the capitals instead.
+  let off = 0;
+  if (fit) {
+    ctx.textBaseline = 'alphabetic';
+    off = (ctx.measureText('H').actualBoundingBoxAscent || size * 0.7) / 2;
+  }
+  lines.forEach((line, j) => ctx.fillText(line.words.map((w) => w.w).join(' '), 0, (j - (lines.length - 1) / 2) * lineH + off));
   ctx.restore();
 }

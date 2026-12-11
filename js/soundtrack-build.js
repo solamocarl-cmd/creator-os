@@ -8,7 +8,7 @@ import { getTimeline, saveTimeline, alignedTranscripts, assetsMap, activeDna } f
 import { importFile, deleteAsset } from './media.js';
 import { editDuration, getTrack, sortTrack, editSignature } from './timeline.js';
 import { addonById } from './addons.js';
-import { isPunch, captionKeys, lookOf } from './look.js';
+import { isPunch, captionKeys, lookFor, KIND_MOOD, BRAND_KINDS } from './look.js';
 import { framesToSeconds, secondsToFrames } from './time.js';
 import { cleanWords, sentences } from './words.js';
 import { lineKind } from './goals.js';
@@ -131,7 +131,8 @@ export async function buildSoundtrack(project, { sound = null, keep = null, onPr
   const amap = await assetsMap();
   const ids = [...new Set(getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean))];
   const transcripts = await alignedTranscripts(ids);
-  const facts = editFacts(tl, rate, amap, transcripts, lookOf(project));
+  const look = lookFor(project, tl, project.look);
+  const facts = editFacts(tl, rate, amap, transcripts, look);
   const analyses = new Map();
   for (const id of ids) analyses.set(id, await get('analyses', id));
   const voiceDb = voiceLevel(facts.voiceWindows, analyses);
@@ -141,7 +142,15 @@ export async function buildSoundtrack(project, { sound = null, keep = null, onPr
   let music = null;
   let musicTitle = null;
   let why = '';
-  const theme = themeFor({ goal: project.goal?.id || null, text: facts.text, brief: project.notes || '' });
+  let theme = themeFor({ goal: project.goal?.id || null, text: facts.text, brief: project.notes || '' });
+  // Your brand's looks come with their own music: fitness upbeat, life advice gentle,
+  // motivation cinematic.
+  const kind = KIND_MOOD[look.captionStyle] ? look.captionStyle : null;
+  if (kind) {
+    const label = MOODS.find((m) => m.id === KIND_MOOD[kind]).label;
+    const name = Object.fromEntries(BRAND_KINDS)[kind].toLowerCase();
+    theme = { ...theme, mood: KIND_MOOD[kind], why: `${label} music, to go with your ${name} look.` };
+  }
   if (s.music === 'auto' && keep?.mood) {
     // Made again for a new cut: the same mood as before, not a new guess from what's left.
     mood = keep.mood;
