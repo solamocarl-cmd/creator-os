@@ -163,7 +163,9 @@ async function waitForRun(page, timeout = 600000) {
   }
   const beforeClip = before.tracks.find((t) => t.id === 'audio').clips.find((x) => x.soundtrack);
   check(after && after.asset !== beforeClip.assetId && after.title === beforeClip.title && after.dur < beforeClip.duration, `after cutting a shot the soundtrack was made again for the new cut, same music (${after?.title}, ${beforeClip.duration} → ${after?.dur} frames)`);
-  check(/follows the cut/i.test(await page.textContent('#snd-status')), 'Look & sound says the soundtrack follows the cut');
+  // The panel repaints a moment after the new soundtrack is saved.
+  const follows = await page.waitForFunction(() => /follows the cut/i.test(document.querySelector('#snd-status')?.textContent || ''), null, { timeout: 15000 }).then(() => true, () => false);
+  check(follows, 'Look & sound says the soundtrack follows the cut');
   check(after && after.capsEnd <= after.mainEnd && after.dur === after.mainEnd, `no gap: the cut shot's captions went with it and the video ends with the last shot (${after?.mainEnd} frames)`);
 
   // 4. Two shorts from a longer recording.
