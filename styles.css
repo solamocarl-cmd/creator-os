@@ -927,3 +927,11 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .kw-chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--fg); font: inherit; font-size: 0.9rem; cursor: pointer; }
 .kw-chip.on { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 700; }
 .kw-chip:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* Your own colour next to the ready ones */
+.swatch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.own-color { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.own-color input[type="color"] { width: 34px; height: 34px; padding: 0; border: 2px solid var(--line); border-radius: 50%; background: none; cursor: pointer; }
+.own-color input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.own-color input[type="color"]::-webkit-color-swatch { border: none; border-radius: 50%; }
+#look-handle { max-width: 260px; }

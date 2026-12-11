@@ -14,6 +14,7 @@ export const CAPTION_STYLES = [
   ['bold', 'Bold: word by word, the one being said highlighted'],
   ['boxed', 'Boxed: white text on a dark box'],
   ['clean', 'Clean: plain text with a soft shadow, no motion'],
+  ['fitness', 'Fitness: bold slanted capitals, your colour on the key words'],
 ];
 
 export const ACCENTS = [
@@ -23,9 +24,32 @@ export const ACCENTS = [
   ['#4DA3FF', 'Blue'],
   ['#FF7A1A', 'Orange'],
   ['#FFFFFF', 'White'],
+  ['#C6FF00', 'Volt'],
 ];
 
-export const DEFAULT_LOOK = { captionStyle: 'bold', accent: '#FFD21F', emojis: true, progressBar: false, keyWords: true, punchText: true };
+// handle: your name or @handle, shown small at the top of every frame ('' for none).
+export const DEFAULT_LOOK = { captionStyle: 'bold', accent: '#FFD21F', emojis: true, progressBar: false, keyWords: true, punchText: true, handle: '' };
+
+// ---- Fonts ------------------------------------------------------------------------------
+// The Fitness style uses Anton (a condensed sports face, SIL Open Font License, in
+// assets/fonts). It is loaded before anything is drawn with it, so a render or the pictures
+// baked for the FFmpeg worker never fall back to another font.
+const BRAND_FACE = 'Anton, Impact, "Arial Narrow Bold", sans-serif';
+let fontLoad = null;
+export function loadLookFonts() {
+  if (typeof document === 'undefined' || !document.fonts || typeof FontFace !== 'function') return Promise.resolve(false);
+  fontLoad ||= (async () => {
+    if ([...document.fonts].some((f) => f.family.replace(/"/g, '') === 'Anton' && f.status === 'loaded')) return true;
+    const face = new FontFace('Anton', `url("${new URL('../assets/fonts/anton-400.woff2', import.meta.url).href}")`);
+    await face.load();
+    document.fonts.add(face);
+    return true;
+  })().catch(() => {
+    fontLoad = null;
+    return false;
+  });
+  return fontLoad;
+}
 
 export function lookOf(project, dna = null) {
   return { ...DEFAULT_LOOK, ...(dna?.look || {}), ...(project?.look || {}) };
@@ -191,6 +215,8 @@ export function motion(role, style, t, dur) {
     return { scale: pulse, alpha: Math.min(clamp01(t / 0.15), out), dy: (1 - ease.outCubic(t / 0.4)) * 0.12 };
   }
   if (style === 'clean') return { scale: 1, alpha: 1, dy: 0 };
+  // Fitness: snaps in from the left like the start of a rep.
+  if (style === 'fitness') return { scale: 0.9 + 0.1 * ease.outBack(t / 0.2), alpha: clamp01(t / 0.08), dy: 0, dx: -(1 - ease.outCubic(t / 0.2)) * 0.06 };
   if (style === 'boxed') return { scale: 1, alpha: clamp01(t / 0.1), dy: (1 - ease.outCubic(t / 0.18)) * 0.01 };
   return { scale: 0.82 + 0.18 * ease.outBack(t / 0.16), alpha: clamp01(t / 0.06), dy: 0 };
 }
@@ -231,7 +257,7 @@ export function frameKey(items, look = DEFAULT_LOOK) {
     const m = motion(role, L.captionStyle, t, it.dur ?? 20);
     if (m.alpha <= 0.001) continue;
     const punch = role === 'caption' && isPunch(it, L);
-    const word = role === 'caption' && (L.captionStyle === 'bold' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
+    const word = role === 'caption' && (L.captionStyle === 'bold' || L.captionStyle === 'fitness' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
     const e = L.emojis && role === 'caption' && !punch ? emojiPop(it, t) : null;
     let fx = '';
     if (punch) {
@@ -241,9 +267,11 @@ export function frameKey(items, look = DEFAULT_LOOK) {
       const timed = it.words?.some((w) => w.a > 0);
       fx = [...captionKeys(it)].map((i) => q(keyWipe(it.words[i], t, timed), 0.02)).join(',');
     }
-    parts.push([role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), word,
+    parts.push([role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), q(m.dx || 0, 0.0005), word,
       e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : '', fx].join('|'));
   }
+  const handle = String(L.handle || '').trim();
+  if (handle) parts.push(`@${handle}`);
   return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}#${parts.join('#')}` : '';
 }
 
@@ -314,6 +342,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     }
     const punch = role === 'caption' && isPunch(it, L);
     if (punch) drawPunch(ctx, W, H, it, t, m, L, base);
+    else if (L.captionStyle === 'fitness') drawFitness(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
     else drawSimple(ctx, W, H, it, m, L, base);
     if (L.emojis && role === 'caption' && !punch) {
@@ -333,6 +362,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     }
   }
   ctx.globalAlpha = 1;
+  if (String(L.handle || '').trim()) drawHandle(ctx, W, H, L, base);
   if (L.progressBar && Number.isFinite(look?.progress)) {
     const h = Math.max(3, Math.round(base * 0.008));
     ctx.fillStyle = 'rgba(255,255,255,0.25)';
@@ -457,16 +487,20 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   const key = words.slice(k0, k1 + 1);
   const after = words.slice(k1 + 1);
   const now = wordAt(words, t);
-  const small = Math.round(base * 0.066);
-  let big = Math.round(base * 0.17);
+  const fit = L.captionStyle === 'fitness';
+  const face = fit ? BRAND_FACE : FONT;
+  const weight = fit ? '400' : '900';
+  const small = Math.round(base * (fit ? 0.08 : 0.066));
+  let big = Math.round(base * (fit ? 0.2 : 0.17));
   const keyText = key.map((w) => w.w).join(' ').replace(/[,.;:!?…]+$/, '').toUpperCase();
-  ctx.font = `900 ${big}px ${FONT}`;
+  ctx.font = `${weight} ${big}px ${face}`;
   const kw = ctx.measureText(keyText).width;
   if (kw > W * 0.88) big = Math.floor((big * W * 0.88) / kw);
-  ctx.font = `900 ${small}px ${FONT}`;
+  ctx.font = `${weight} ${small}px ${face}`;
+  const shown = (ws) => (fit ? ws.map((w) => ({ ...w, w: String(w.w).toUpperCase() })) : ws);
   const wrap = (ws, off) => (ws.length ? wrapWords(ctx, ws.map((w, i) => ({ ...w, i: off + i })), W * 0.86).lines.slice(0, 2) : []);
-  const top = wrap(before, 0);
-  const bottom = wrap(after, k1 + 1);
+  const top = wrap(shown(before), 0);
+  const bottom = wrap(shown(after), k1 + 1);
   const space = ctx.measureText(' ').width + ctx.measureText('M').width * 0.18;
   const lineH = small * 1.15;
   const keyH = big * 1.02;
@@ -474,6 +508,7 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   const cy = H * 0.66 + m.dy * H;
   ctx.save();
   ctx.translate(W / 2, cy);
+  if (fit) ctx.transform(1, 0, -SLANT, 1, 0, 0);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.lineJoin = 'round';
@@ -503,7 +538,7 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
     ctx.globalAlpha *= pm.alpha;
     ctx.translate(pm.dx * base, keyY);
     ctx.scale(pm.scale, pm.scale);
-    ctx.font = `900 ${big}px ${FONT}`;
+    ctx.font = `${weight} ${big}px ${face}`;
     ctx.textAlign = 'center';
     ctx.shadowColor = 'rgba(0,0,0,0.5)';
     ctx.shadowBlur = big * 0.25;
@@ -518,7 +553,7 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   }
   ctx.save();
   ctx.scale(m.scale, m.scale);
-  ctx.font = `900 ${small}px ${FONT}`;
+  ctx.font = `${weight} ${small}px ${face}`;
   y = keyY + keyH / 2 + lineH / 2;
   for (const line of bottom) {
     smallLine(line, y);
@@ -528,10 +563,115 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   ctx.restore();
 }
 
+// Fitness: condensed capitals leaning forward, a hard shadow like a sticker, the word being
+// said in your colour, and key words on a slanted bar of your colour. Simple, fast, sporty.
+const SLANT = 0.17;
+function drawFitness(ctx, W, H, it, t, m, L, base) {
+  const size = Math.round(base * 0.1);
+  ctx.font = `400 ${size}px ${BRAND_FACE}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0, b: 0 }));
+  const words = src.map((w) => ({ ...w, w: String(w.w).toUpperCase() }));
+  const { lines, space } = wrapWords(ctx, words, W * 0.8);
+  const lineH = size * 1.08;
+  const now = it.words?.length ? wordAt(it.words, t) : -1;
+  const keys = L.keyWords ? captionKeys(it) : new Set();
+  const timed = it.words?.some((w) => w.a > 0);
+  ctx.save();
+  ctx.translate(W / 2 + (m.dx || 0) * W, H * 0.7 + m.dy * H);
+  ctx.scale(m.scale, m.scale);
+  ctx.transform(1, 0, -SLANT, 1, 0, 0);
+  const placed = [];
+  let idx = 0;
+  lines.forEach((line, j) => {
+    let x = -line.width / 2;
+    const y = (j - (lines.length - 1) / 2) * lineH;
+    line.words.forEach((w, n) => {
+      placed.push({ w, x, y, idx, first: n === 0, on: idx === now, wipe: keys.has(idx) ? keyWipe(w, t, timed) : 0 });
+      x += w.width + space;
+      idx++;
+    });
+  });
+  const pad = size * 0.16;
+  // The bar is centred on the capitals (this face's capitals sit high in their box).
+  const cap = ctx.measureText('H');
+  const capTop = -(cap.actualBoundingBoxAscent || size * 0.6);
+  const capBottom = cap.actualBoundingBoxDescent || 0;
+  const barTop = capTop - size * 0.13;
+  const barH = capBottom - capTop + size * 0.26;
+  for (const p of placed) {
+    if (p.wipe <= 0) continue;
+    const joined = !p.first && keys.has(p.idx - 1);
+    const x0 = joined ? p.x - space - pad : p.x - pad;
+    const wBar = (p.x + p.w.width + pad - x0) * ease.outCubic(p.wipe);
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    if (!joined) ctx.fillRect(x0 + size * 0.07, p.y + barTop + size * 0.08, wBar, barH);
+    ctx.fillStyle = L.accent;
+    ctx.fillRect(x0, p.y + barTop, wBar, barH);
+    ctx.restore();
+  }
+  for (const p of placed) {
+    const onBar = p.wipe >= 0.5;
+    ctx.save();
+    if (!onBar) {
+      // A hard shadow down and to the right, and a thin dark edge so it reads on anything.
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillText(p.w.w, p.x + size * 0.06, p.y + size * 0.07);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(1.5, size * 0.06);
+      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+      ctx.strokeText(p.w.w, p.x, p.y);
+    }
+    ctx.fillStyle = onBar ? inkOn(L.accent) : p.on ? L.accent : '#fff';
+    ctx.fillText(p.w.w, p.x, p.y);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Your name or @handle, small at the top left of every frame, on a tag of your colour
+// (slanted in the Fitness style), below where the apps put their own buttons.
+function drawHandle(ctx, W, H, L, base) {
+  const fit = L.captionStyle === 'fitness';
+  const size = Math.round(base * (fit ? 0.045 : 0.036));
+  const text = String(L.handle).trim().slice(0, 40);
+  ctx.save();
+  ctx.globalAlpha = 0.95;
+  ctx.font = fit ? `400 ${size}px ${BRAND_FACE}` : `800 ${size}px ${FONT}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const label = fit ? text.toUpperCase() : text;
+  const mt = ctx.measureText(label);
+  const w = mt.width;
+  // Centred on the letters themselves, whatever the face.
+  const mid = mt.actualBoundingBoxAscent ? (mt.actualBoundingBoxAscent - (mt.actualBoundingBoxDescent || 0)) / 2 : 0;
+  const padX = size * 0.5;
+  const h = size * 1.5;
+  const x = W * 0.06;
+  const y = H * 0.1;
+  ctx.translate(x, y);
+  if (fit) ctx.transform(1, 0, -SLANT, 1, 0, 0);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = size * 0.3;
+  ctx.shadowOffsetY = size * 0.08;
+  ctx.fillStyle = L.accent;
+  roundRect(ctx, 0, -h / 2, w + padX * 2, h, fit ? size * 0.1 : h / 2);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = inkOn(L.accent);
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(label, padX, mid);
+  ctx.restore();
+}
+
 function drawCard(ctx, W, H, text, role, m, L, base) {
   const title = role === 'title';
-  const size = Math.round(base * (title ? 0.085 : 0.066));
-  ctx.font = `900 ${size}px ${FONT}`;
+  const fit = L.captionStyle === 'fitness';
+  const size = Math.round(base * (title ? 0.085 : 0.066) * (fit ? 1.15 : 1));
+  ctx.font = fit ? `400 ${size}px ${BRAND_FACE}` : `900 ${size}px ${FONT}`;
+  if (fit) text = String(text).toUpperCase();
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   const label = !title && L.emojis ? `${text}  👉` : text;
@@ -546,12 +686,13 @@ function drawCard(ctx, W, H, text, role, m, L, base) {
   ctx.save();
   ctx.translate(W / 2, cy);
   ctx.scale(m.scale, m.scale);
-  if (title) ctx.rotate(-0.025);
+  if (fit) ctx.transform(1, 0, -SLANT, 1, 0, 0);
+  else if (title) ctx.rotate(-0.025);
   ctx.shadowColor = 'rgba(0,0,0,0.35)';
   ctx.shadowBlur = size * 0.4;
   ctx.shadowOffsetY = size * 0.12;
   ctx.fillStyle = L.accent;
-  roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, size * (title ? 0.3 : 0.6));
+  roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, fit ? size * 0.08 : size * (title ? 0.3 : 0.6));
   ctx.fill();
   ctx.shadowColor = 'transparent';
   ctx.fillStyle = inkOn(L.accent);

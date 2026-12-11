@@ -4,7 +4,7 @@
 import { blobUrl } from './db.js';
 import { framesToSeconds, secondsToFrames, aspectSize, placeRect } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
-import { drawOverlays, overlaysAt, lookOf } from './look.js';
+import { drawOverlays, overlaysAt, lookOf, loadLookFonts } from './look.js';
 import { onAddonReady, preloadAddons } from './addons.js';
 
 export function wrapCaption(ctx, text, maxWidth) {
@@ -88,6 +88,8 @@ export class TimelinePlayer {
     // An animation's picture sheet arrives after the first draw: draw again when it does.
     this.offAddon = onAddonReady(() => this.redraw());
     preloadAddons(timeline).catch(() => {});
+    // The Fitness style's font: draw again once it is in.
+    loadLookFonts().then((ok) => ok && this.redraw());
   }
 
   // The project's format or fit changed: resize the canvas and draw the frame again.

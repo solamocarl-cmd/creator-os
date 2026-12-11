@@ -121,6 +121,8 @@ export async function createProject({ title, aspect, rate, notes = '' }) {
     archived: false,
     createdAt: now(),
     updatedAt: now(),
+    // Your brand look (Look & sound → Use this look for all my new videos).
+    ...(dna.prefs.look && Object.keys(dna.prefs.look).length ? { look: { ...dna.prefs.look } } : {}),
   };
   await put('projects', p);
   await put('timelines', newTimeline(p.id));

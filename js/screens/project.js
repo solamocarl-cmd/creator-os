@@ -3,6 +3,7 @@ import {
   get, put, listAssets, assetsMap, saveProject, deleteProject, getTimeline, saveTimeline, listBlueprints,
   blueprintSuggestions, recordFeedback, createBlueprint, saveTimelineVersion, listTimelineVersions, projectStage, byIndex, alignedTranscripts,
   activeDna,
+  saveDnaVersion,
 } from '../store.js';
 import { applyAutoCaptions } from '../words.js';
 import { uid, frameUrl } from '../db.js';
@@ -604,8 +605,26 @@ async function timelineTab(body, project, { show }) {
       player.setProject(project);
       player.redraw();
     };
+    // Your own colour (a brand colour), besides the ready ones.
+    const ownColor = h('input', { type: 'color', id: 'look-color', value: look.accent, 'aria-label': 'Your own colour', title: 'Your own colour' });
+    ownColor.addEventListener('change', async () => {
+      await saveLook({ accent: ownColor.value.toUpperCase() });
+      paintSwatches();
+      for (const g of document.querySelectorAll('.addon-grid')) g.repaint?.();
+    });
+    const handle = h('input', { type: 'text', id: 'look-handle', value: look.handle || '', maxlength: 40, placeholder: '@yourname', autocomplete: 'off' });
+    handle.addEventListener('change', () => saveLook({ handle: handle.value.trim() }));
+    const brandNote = h('p', { class: 'small muted', id: 'look-brand-note', 'aria-live': 'polite' });
+    const brandBtn = h('button', { class: 'btn btn-small', type: 'button', id: 'look-brand', onclick: async () => {
+      const L = lookOf(project);
+      const brand = { captionStyle: L.captionStyle, accent: L.accent, handle: L.handle || '', emojis: L.emojis, keyWords: L.keyWords, punchText: L.punchText, progressBar: L.progressBar };
+      const cur = await activeDna();
+      await saveDnaVersion({ ...cur.prefs, look: brand }, 'Saved my caption look as my brand');
+      brandNote.textContent = 'Saved. Every new video starts with this look. You can still change it per video.';
+    } }, 'Use this look for all my new videos');
     const paintSwatches = () => {
       const cur = lookOf(project).accent;
+      ownColor.value = /^#[0-9a-f]{6}$/i.test(cur) ? cur.toLowerCase() : '#ffd21f';
       swatches.replaceChildren(...ACCENTS.map(([hex, name]) => h('button', {
         class: `swatch${hex === cur ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(hex === cur), 'aria-label': name, title: name,
         style: { background: hex },
@@ -617,7 +636,14 @@ async function timelineTab(body, project, { show }) {
       })));
     };
     paintSwatches();
-    styleSel.addEventListener('change', () => saveLook({ captionStyle: styleSel.value }));
+    styleSel.addEventListener('change', async () => {
+      // Fitness starts in Volt unless you already picked a colour of your own.
+      const patch = { captionStyle: styleSel.value };
+      if (styleSel.value === 'fitness' && lookOf(project).accent === '#FFD21F') patch.accent = '#C6FF00';
+      await saveLook(patch);
+      paintSwatches();
+      for (const g of document.querySelectorAll('.addon-grid')) g.repaint?.();
+    });
     emojis.addEventListener('change', () => saveLook({ emojis: emojis.checked }));
     progress.addEventListener('change', () => saveLook({ progressBar: progress.checked }));
     keyWords.addEventListener('change', () => saveLook({ keyWords: keyWords.checked }));
@@ -685,11 +711,14 @@ async function timelineTab(body, project, { show }) {
         h('div', { class: 'look-col' },
           h('h3', { class: 'small strong' }, 'Captions and cards'),
           h('label', { class: 'small', for: 'look-style' }, 'Style'), styleSel,
-          h('span', { class: 'small' }, 'Accent'), swatches,
+          h('span', { class: 'small' }, 'Colour'), h('div', { class: 'swatch-row' }, swatches, h('label', { class: 'own-color' }, ownColor, h('span', { class: 'small' }, 'Your colour'))),
+          h('label', { class: 'small', for: 'look-handle' }, 'Your name or @handle on the video (optional)'), handle,
           h('label', { class: 'check' }, keyWords, ' Highlight the key words'),
           h('label', { class: 'check' }, punchText, ' Big punch text on key lines'),
           h('label', { class: 'check' }, emojis, ' Emoji pops on key words'),
-          h('label', { class: 'check' }, progress, ' Progress bar along the top')),
+          h('label', { class: 'check' }, progress, ' Progress bar along the top'),
+          h('div', { class: 'row-actions' }, brandBtn),
+          brandNote),
         h('div', { class: 'look-col' },
           h('h3', { class: 'small strong' }, 'Music and sound effects'),
           h('label', { class: 'small', for: 'snd-music' }, 'Music'), musicSel,

@@ -8,7 +8,7 @@ import { get, uid, now, put } from './db.js';
 import { aspectSize, framesToSeconds, fps, rateLabel, visiblePart } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt, checkTimeline } from './timeline.js';
 import { drawComposite, clipFraming } from './preview.js';
-import { overlaysAt, lookOf } from './look.js';
+import { overlaysAt, lookOf, loadLookFonts } from './look.js';
 import { preloadAddons } from './addons.js';
 import { normalize } from './loudness.js';
 import { openVideo, closeVideo, seek } from './media.js';
@@ -220,6 +220,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
   // 3. Video, one run of frames at a time. Each run decodes its source sequentially.
   // Every animation's picture sheet first, so no frame is drawn without its animation.
   await preloadAddons(timeline);
+  await loadLookFonts();
   const captionsAt = (f) => overlaysAt(timeline, f, rate);
   const look = lookOf({ look: timeline.look || project.look });
   const frameDur = 1 / fps(rate);
