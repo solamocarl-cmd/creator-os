@@ -719,6 +719,7 @@ export function makeSfx(kind, seed = 7) {
  *   totalSec,
  *   main: [{ start, end (timeline s), zoom, isHook, speech: [[a, b]] (timeline s) | null }],
  *   broll: [{ start, end }], titleAt: s | null, ctaAt: s | null, ctaSpokenAt: s | null,
+ *   addons: [{ at, id, label }], punches: [{ at, text }] (punch text landing),
  * }
  * Returns { speech: [[a,b]], sfx: [{ kind, at, gain, why }] }.
  */
@@ -750,6 +751,8 @@ export function planSoundtrack(edit, { sfx = true, mood = 'chill' } = {}) {
       const kind = x.id === 'confetti' ? 'chime' : x.id === 'arrow' || x.id === 'circle' ? 'swish' : 'pop';
       want.push({ kind, at: x.at, prio: 2, why: `The ${x.label} animation appears.` });
     }
+    // Punch text lands with a whoosh.
+    for (const x of edit.punches || []) want.push({ kind: 'whoosh', at: Math.max(0, x.at - 0.12), prio: 2, why: `“${x.text}” slams in as big text.` });
     if (mood === 'cinematic' && edit.totalSec > 8) want.push({ kind: 'impact', at: Math.max(0, edit.totalSec - 1.6), prio: 1, why: 'A low hit under the ending.' });
     // Not too many: at least 1.2 s apart, about one every 3 s at most, the most important first.
     const cap = Math.max(2, Math.round((edit.totalSec || 0) / 3));

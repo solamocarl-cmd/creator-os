@@ -18,7 +18,7 @@ import {
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../soundtrack-build.js';
 import { MOODS, themeFor } from '../soundtrack.js';
-import { CAPTION_STYLES, ACCENTS, lookOf } from '../look.js';
+import { CAPTION_STYLES, ACCENTS, lookOf, captionKeys } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
 import { ADDONS, ADDON_THUMBS, DEFAULT_ACCENT, addonById, addonPlacement, addonFrame, sheetCell, loadAddon, loadLayers, drawLayers, suggestAddons } from '../addons.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
@@ -415,7 +415,7 @@ async function blueprintTab(body, project, { show }) {
     }
     await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
       const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
-      const captions = { projectRate: project.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids) };
+      const captions = { projectRate: project.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids), brief: project.notes || '', action: project.goal?.action || '' };
       let next = suggestionsToTimeline(project.id, suggestions, null, { captions });
       await saveTimeline(next);
       await put('blueprints', { ...current, status: 'applied' });
@@ -523,7 +523,7 @@ async function timelineTab(body, project, { show }) {
               toast('No transcript yet. Transcribe the recording in the Footage Library first.', 'error', 6000);
               return;
             }
-            const res = applyAutoCaptions(tl, r, amap, transcripts);
+            const res = applyAutoCaptions(tl, r, amap, transcripts, { brief: project.notes || '', action: project.goal?.action || '' });
             tl = res.timeline;
             await commit(`${res.added} captions from the transcript. Hand-made captions were kept.`);
           } }, 'Captions from transcript'))),
@@ -596,6 +596,8 @@ async function timelineTab(body, project, { show }) {
     const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Accent colour' });
     const emojis = h('input', { type: 'checkbox', id: 'look-emojis', checked: look.emojis });
     const progress = h('input', { type: 'checkbox', id: 'look-progress', checked: look.progressBar });
+    const keyWords = h('input', { type: 'checkbox', id: 'look-keys', checked: look.keyWords });
+    const punchText = h('input', { type: 'checkbox', id: 'look-punch', checked: look.punchText });
     const saveLook = async (patch) => {
       project.look = { ...(project.look || {}), ...patch };
       await saveProject(project);
@@ -618,6 +620,8 @@ async function timelineTab(body, project, { show }) {
     styleSel.addEventListener('change', () => saveLook({ captionStyle: styleSel.value }));
     emojis.addEventListener('change', () => saveLook({ emojis: emojis.checked }));
     progress.addEventListener('change', () => saveLook({ progressBar: progress.checked }));
+    keyWords.addEventListener('change', () => saveLook({ keyWords: keyWords.checked }));
+    punchText.addEventListener('change', () => saveLook({ punchText: punchText.checked }));
 
     // Sound.
     const snd = soundOf(project, dna.prefs);
@@ -682,6 +686,8 @@ async function timelineTab(body, project, { show }) {
           h('h3', { class: 'small strong' }, 'Captions and cards'),
           h('label', { class: 'small', for: 'look-style' }, 'Style'), styleSel,
           h('span', { class: 'small' }, 'Accent'), swatches,
+          h('label', { class: 'check' }, keyWords, ' Highlight the key words'),
+          h('label', { class: 'check' }, punchText, ' Big punch text on key lines'),
           h('label', { class: 'check' }, emojis, ' Emoji pops on key words'),
           h('label', { class: 'check' }, progress, ' Progress bar along the top')),
         h('div', { class: 'look-col' },
@@ -853,9 +859,36 @@ async function timelineTab(body, project, { show }) {
         } else set({ duration: Math.max(1, f) });
       }))));
     if (track.id === 'captions') {
-      const text = h('textarea', { rows: 3 }, clip.text || '');
-      text.addEventListener('change', () => set({ text: text.value }));
+      const text = h('textarea', { rows: 3, id: 'cap-text' }, clip.text || '');
+      text.addEventListener('change', () => {
+        // The words keep their timing when only their spelling changed; otherwise the caption
+        // shows the new text without word timing.
+        const next = text.value.trim().split(/\s+/).filter(Boolean);
+        const words = clip.words?.length === next.length ? clip.words.map((w, i) => ({ ...w, w: next[i] })) : null;
+        set({ text: text.value, words, ...(words ? {} : { kw: undefined }) });
+      });
       rows.push(field('Text', text));
+      const role = clip.role || (clip.title === 'Title card' ? 'title' : clip.title === 'Call to action' ? 'cta' : 'caption');
+      if (role === 'caption' && clip.words?.length) {
+        // Which words are highlighted, and whether the line is shown big.
+        const keys = captionKeys(clip);
+        const chips = h('div', { class: 'kw-chips', role: 'group', 'aria-label': 'Key words' }, clip.words.map((w, i) => h('button', {
+          type: 'button', class: `kw-chip${keys.has(i) ? ' on' : ''}`, 'aria-pressed': String(keys.has(i)), 'data-i': String(i),
+          onclick: () => {
+            const on = captionKeys(clip);
+            if (on.has(i)) on.delete(i);
+            else on.add(i);
+            set({ kw: 1, words: clip.words.map((x, k) => {
+              const { k: _drop, ...rest } = x;
+              return on.has(k) ? { ...rest, k: 1 } : rest;
+            }) });
+          },
+        }, w.w)));
+        rows.push(field('Key words (highlighted)', chips, 'Tap a word to highlight it or not.'));
+        const big = h('input', { type: 'checkbox', id: 'cap-punch', checked: !!clip.emph });
+        big.addEventListener('change', () => set({ emph: big.checked || undefined }));
+        rows.push(h('label', { class: 'check' }, big, ' Show big: the key word slams in (punch text)'));
+      }
     }
     if (track.id === 'fx') rows.push(...animationControls(clip, set));
     if (track.id === 'main' || track.id === 'broll') {

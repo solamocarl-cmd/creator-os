@@ -79,8 +79,14 @@ export function phrases(words, { maxWords = 4, maxSec = 1.8, gap = 0.35 } = {}) 
     if (cur.length) out.push({ start: cur[0].s, end: cur[cur.length - 1].e, text: joinWords(cur), words: cur });
     cur = [];
   };
+  // Words that belong with the next one: a caption doesn't end on "a" or "the", or split
+  // "200 | dollars".
+  const holds = (prev, next) => DANGLING.has(plain(prev.w)) || (/\d/.test(prev.w) && UNITS.has(plain(next.w)));
   for (let i = 0; i < w.length; i++) {
-    if (cur.length && (cur.length >= maxWords || w[i].e - cur[0].s > maxSec || w[i].s - cur[cur.length - 1].e > gap)) flush();
+    const last = cur[cur.length - 1];
+    const full = cur.length > 0 && (cur.length >= maxWords || w[i].e - cur[0].s > maxSec);
+    const keepGoing = full && last && cur.length < maxWords + 2 && w[i].e - cur[0].s <= maxSec + 0.7 && !/[.!?,;:…]$/.test(last.w) && holds(last, w[i]);
+    if (cur.length && ((full && !keepGoing) || w[i].s - last.e > gap)) flush();
     cur.push(w[i]);
     if (/[.!?,;:…]$/.test(w[i].w)) flush();
   }
@@ -94,7 +100,11 @@ export function phrases(words, { maxWords = 4, maxSec = 1.8, gap = 0.35 } = {}) 
  * that are already on the track (title cards, CTAs, hand-made captions), and stay on
  * screen until the next phrase or for at least minSec.
  */
-export function captionsFromTranscripts(timeline, projectRate, assets, transcripts, { minSec = 0.8 } = {}) {
+export function captionsFromTranscripts(timeline, projectRate, assets, transcripts, { minSec = 0.8, brief = '', action = '' } = {}) {
+  // The words that carry the message: highlighted in the captions (k: 1 on a word).
+  const allWords = [...transcripts.values()].flatMap((w) => cleanWords(w));
+  const keyCtx = { topic: topicWords(allWords), want: wantedWords(brief, action) };
+  const used = new Map();
   const main = timeline.tracks.find((t) => t.id === 'main')?.clips || [];
   const existing = (timeline.tracks.find((t) => t.id === 'captions')?.clips || []).filter((c) => !c.auto);
   const busy = existing.map((c) => [c.start, c.start + c.duration]);
@@ -117,19 +127,34 @@ export function captionsFromTranscripts(timeline, projectRate, assets, transcrip
       if (endF - startF < 2 || !free(startF, endF)) return;
       // When each word is said, in seconds from the caption's start (for the word highlight).
       const at0 = inSec + framesToSeconds(startF - c.start, projectRate);
-      const timed = p.words.map((x) => ({ w: x.w, a: Math.max(0, +(x.s - at0).toFixed(3)), b: Math.max(0, +(x.e - at0).toFixed(3)) }));
-      out.push({ id: `cap_${c.id}_${i}`, title: p.text.slice(0, 30), assetId: null, srcIn: null, srcOut: null, start: startF, duration: endF - startF, zoom: 1, text: p.text, volume: 1, auto: true, words: timed });
+      const { keys, score } = phraseKeys(p.words, keyCtx, used);
+      const timed = p.words.map((x, k) => ({ w: x.w, a: Math.max(0, +(x.s - at0).toFixed(3)), b: Math.max(0, +(x.e - at0).toFixed(3)), ...(keys.includes(k) ? { k: 1 } : {}) }));
+      out.push({ id: `cap_${c.id}_${i}`, title: p.text.slice(0, 30), assetId: null, srcIn: null, srcOut: null, start: startF, duration: endF - startF, zoom: 1, text: p.text, volume: 1, auto: true, kw: 1, words: timed, _score: score + (c.emph ? 2 : 0) });
     });
   }
+  // Punch lines: the captions that carry the strongest words (a number, a word of the brief,
+  // a strong word, a line Claude marked as key) are shown big. About one every 8 s, at least
+  // 4 s apart, so they stay special.
+  const fps = projectRate.num / projectRate.den;
+  const total = Math.max(0, ...main.map((c) => c.start + c.duration)) / fps;
+  const cap = Math.max(1, Math.round(total / 8));
+  const chosen = [];
+  for (const c of [...out].filter((x) => x._score >= 2.5 && x.words.length <= 5 && x.duration >= 0.6 * fps).sort((a, b) => b._score - a._score || a.start - b.start)) {
+    if (chosen.length >= cap) break;
+    if (chosen.some((x) => Math.abs(x.start - c.start) < 4 * fps)) continue;
+    c.emph = true;
+    chosen.push(c);
+  }
+  for (const c of out) delete c._score;
   return out;
 }
 
 // Replace auto captions on a timeline (hand-made captions are kept).
-export function applyAutoCaptions(timeline, projectRate, assets, transcripts) {
+export function applyAutoCaptions(timeline, projectRate, assets, transcripts, opts = {}) {
   const tl = JSON.parse(JSON.stringify(timeline));
   const track = tl.tracks.find((t) => t.id === 'captions');
   track.clips = track.clips.filter((c) => !c.auto);
-  const caps = captionsFromTranscripts(tl, projectRate, assets, transcripts);
+  const caps = captionsFromTranscripts(tl, projectRate, assets, transcripts, opts);
   track.clips.push(...caps);
   track.clips.sort((a, b) => a.start - b.start);
   return { timeline: tl, added: caps.length };
@@ -221,4 +246,189 @@ export function findRetakes(words, { lookahead = 2, maxGapSec = 10 } = {}) {
     }
   }
   return out;
+}
+
+// ---- Redundant words inside a sentence ------------------------------------------------------
+// What a careful editor trims from a line that stays: a stutter ("the the"), a phrase said
+// twice ("I think I think"), a false start the speaker corrects ("we went to the… we drove to
+// the store"), and filler phrases ("you know", "I mean", a ", like," set off by commas).
+// ws: the line's words ({ w, s, e }, in order). Returns [{ from, to (word indexes, to
+// exclusive), kind, why, text }], not overlapping, in order. Pure.
+
+const plain = (w) => String(w).toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9à-ɏ']/g, '');
+// Doubled on purpose ("very very", "no no", "bye bye") or grammatical ("that that", "had had").
+const DOUBLE_OK = new Set(['very', 'really', 'so', 'no', 'ha', 'haha', 'bye', 'yeah', 'yes', 'go', 'la', 'na', 'more', 'much', 'far', 'hey', 'oh', 'that', 'had', 'is', 'knock', 'tick', 'chop', 'step', 'again', 'over', 'round', 'on', 'out', 'blah', 'woo', 'wow']);
+const DANGLING = new Set(['the', 'a', 'an', 'to', 'of', 'my', 'your', 'our', 'their', 'his', 'her', 'and', 'in', 'on', 'at', 'for', 'with', 'is', 'was', 'are', 'were', 'be', 'that', 'this', 'some', 'it\'s', 'i\'m', 'we\'re', 'from', 'about', 'into', 'by', 'or', 'but', 'so', 'if', 'like', 'just', 'gonna', 'want', 'have', 'can', 'will', 'would', 'should', 'could', 'i', 'we', 'you', 'they']);
+const BREAK_AFTER = /[,—–…-]$|\.\.\.$/;
+const FILLER_PHRASES = [
+  // [words, when it is filler]
+  [['you', 'know'], (ws, i) => {
+    const next = plain(ws[i + 2]?.w || '');
+    const prev = plain(ws[i - 1]?.w || '');
+    // "you know what/how/that…" and "do you know", "if you know" are real questions or clauses.
+    if (['what', 'how', 'why', 'that', 'the', 'when', 'where', 'who', 'if', 'it', 'him', 'her', 'them', 'this', 'about', 'which', 'whether', 'me', 'my', 'your', 'a'].includes(next)) return false;
+    if (['do', 'did', 'don\'t', 'dont', 'if', 'as', 'would', 'will', 'should', 'might', 'all', 'now', 'already', 'probably', 'and', 'cause', 'because'].includes(prev)) return false;
+    return true;
+  }],
+  [['i', 'mean'], (ws, i) => i === 0 || BREAK_AFTER.test(ws[i - 1].w) || /,$/.test(ws[i + 1].w)],
+  [['like'], (ws, i) => i > 0 && /,$/.test(ws[i - 1].w) && /,$/.test(ws[i].w)],
+  [['basically'], (ws, i) => /,$/.test(ws[i].w) || (i > 0 && /,$/.test(ws[i - 1].w) && i === ws.length - 1)],
+  [['literally'], (ws, i) => /,$/.test(ws[i].w)],
+  [['honestly'], (ws, i) => i > 0 && /,$/.test(ws[i].w)],
+  [['or', 'whatever'], (ws, i) => i + 2 === ws.length],
+  [['or', 'something'], (ws, i) => i + 2 === ws.length && /,$/.test(ws[i - 1]?.w || ',')],
+  [['and', 'stuff'], (ws, i) => i + 2 === ws.length],
+  [['and', 'everything'], (ws, i) => i + 2 === ws.length],
+  [['like', 'i', 'said'], (ws, i) => i === 0 || BREAK_AFTER.test(ws[i - 1].w)],
+  [['as', 'i', 'said'], (ws, i) => i === 0 || BREAK_AFTER.test(ws[i - 1].w)],
+  [['like', 'i', 'mentioned'], (ws, i) => i === 0 || BREAK_AFTER.test(ws[i - 1].w)],
+  [['as', 'i', 'mentioned'], (ws, i) => i === 0 || BREAK_AFTER.test(ws[i - 1].w)],
+  [['you', 'see'], (ws, i) => /,$/.test(ws[i + 1].w) && (i === 0 || BREAK_AFTER.test(ws[i - 1].w))],
+  [['kind', 'of'], (ws, i) => /,$/.test(ws[i + 1].w)],
+  [['sort', 'of'], (ws, i) => /,$/.test(ws[i + 1].w)],
+];
+
+export function findRedundantWords(ws, { minGainSec = 0.15 } = {}) {
+  const n = ws.length;
+  const p = ws.map((x) => plain(x.w));
+  const found = [];
+  const say = (a, b) => joinWords(ws.slice(a, b));
+  const pauseBefore = (j) => (j > 0 ? ws[j].s - ws[j - 1].e : 0);
+  for (let i = 0; i < n; i++) {
+    if (!p[i]) continue;
+    // A phrase of 2–5 words said again right away, or after a few abandoned words: the
+    // earlier try goes, the last one stays ("we went to the… we drove to the store" keeps
+    // "we drove to the store" only when the restart begins with the same words).
+    let hit = null;
+    for (let L = Math.min(5, Math.floor((n - i) / 2)); L >= 2 && !hit; L--) {
+      for (let j = i + L; j <= Math.min(n - L, i + L + 3); j++) {
+        let same = true;
+        for (let k = 0; k < L && same; k++) same = p[i + k] && p[i + k] === p[j + k];
+        if (!same) continue;
+        // Abandoned words in between need a break (a pause, a dash, a comma) to be a restart.
+        if (j > i + L && !(pauseBefore(j) >= 0.2 || BREAK_AFTER.test(ws[j - 1].w))) continue;
+        hit = { from: i, to: j, kind: j === i + L ? 'repeat' : 'false-start' };
+        break;
+      }
+    }
+    // A fragment broken off and started again with the same first word, saying mostly the
+    // same thing: "we went to the, we drove to the store".
+    if (!hit && (i === 0 || BREAK_AFTER.test(ws[i - 1].w) || pauseBefore(i) >= 0.3)) {
+      for (let j = i + 2; j <= Math.min(n - 2, i + 5) && !hit; j++) {
+        if (p[j] !== p[i] || !(pauseBefore(j) >= 0.2 || BREAK_AFTER.test(ws[j - 1].w))) continue;
+        // Broken off unfinished ("…to the,") or with a dash or dots; "we tried it, we loved it" is two clauses.
+        if (!DANGLING.has(p[j - 1]) && !/[—–…-]$|\.\.\.$/.test(ws[j - 1].w)) continue;
+        const frag = p.slice(i, j);
+        const again = new Set(p.slice(j, j + frag.length + 2));
+        if (frag.filter((x) => again.has(x)).length / frag.length >= 0.6) hit = { from: i, to: j, kind: 'false-start' };
+      }
+    }
+    // One word said twice: a stutter.
+    if (!hit && i + 1 < n && p[i] === p[i + 1] && !DOUBLE_OK.has(p[i]) && !/^\d+$/.test(p[i]) && ws[i + 1].s - ws[i].e < 0.7) {
+      hit = { from: i, to: i + 1, kind: 'stutter' };
+    }
+    if (!hit) {
+      for (const [phrase, isFiller] of FILLER_PHRASES) {
+        if (i + phrase.length > n || !phrase.every((x, k) => p[i + k] === x)) continue;
+        if (phrase.length === n) continue; // never the whole line
+        if (isFiller(ws, i)) {
+          hit = { from: i, to: i + phrase.length, kind: 'filler' };
+          break;
+        }
+      }
+    }
+    if (!hit) continue;
+    // Worth a cut only when it saves time: a jump for a tenth of a second isn't.
+    const gain = (hit.to < n ? ws[hit.to].s : ws[hit.to - 1].e) - ws[hit.from].s;
+    if (gain < minGainSec && hit.kind !== 'stutter') continue;
+    const bareText = (t) => t.replace(/[,.;:!?—–…-]+$/, '');
+    const text = bareText(say(hit.from, hit.to));
+    const kept = bareText(say(hit.to, Math.min(n, hit.to + (hit.to - hit.from) + 2)));
+    hit.text = text;
+    hit.why = hit.kind === 'stutter' ? `A stutter: “${ws[hit.from].w} ${ws[hit.from + 1].w}”.`
+      : hit.kind === 'repeat' ? `Said twice: “${text}”; the second time stays.`
+        : hit.kind === 'false-start' ? `A false start: “${text}”, said again as “${kept}”.`
+          : `Filler: “${text}”.`;
+    found.push(hit);
+    i = hit.to - 1;
+  }
+  return found;
+}
+
+// ---- What matters: key words ---------------------------------------------------------------
+// The words that carry the message, for captions that highlight them and for judging which
+// lines are on topic: numbers, the words of the brief, the topic words the creator keeps
+// coming back to, and strong words ("never", "secret", "free", "mistake"…).
+
+const KEY_STOP = new Set(('the and for with that this from your you are was were have has had into over under about video clip shot make made more less very just like what when then than them they our out its not but can will i me my we us he she it is be been being do does did doing get got going gonna go goes know think want need really thing things something someone anyone people one ones there here also some any all much many way lot lots well good kind sort actually basically literally because would could should might said say says see look looking yeah okay ok right now today time times start started let lets let\'s maybe even still back down off his her him who which where while how why yes no too only both each other another such same own most few those these if or so as at by on in of to up an a am im i\'m it\'s that\'s there\'s don\'t can\'t didn\'t doesn\'t isn\'t won\'t you\'re we\'re they\'re i\'ve you\'ve i\'ll you\'ll come comes came put take took give gave try trying use using used little big new old first last next um uh like').split(' '));
+const NUMBER_WORDS = new Set(['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'fifteen', 'twenty', 'thirty', 'forty', 'fifty', 'hundred', 'thousand', 'million', 'billion', 'percent', 'half', 'double', 'triple', 'zero', 'dozen']);
+const POWER = new Set(['never', 'always', 'best', 'worst', 'biggest', 'secret', 'secrets', 'mistake', 'mistakes', 'free', 'easy', 'easiest', 'fast', 'faster', 'fastest', 'instantly', 'every', 'everyone', 'everything', 'nobody', 'nothing', 'must', 'stop', 'huge', 'massive', 'insane', 'crazy', 'simple', 'simplest', 'proven', 'exactly', 'important', 'key', 'truth', 'wrong', 'love', 'hate', 'problem', 'results', 'money', 'save', 'cheap', 'expensive', 'worth', 'perfect', 'game-changer', 'changed', 'change', 'forever', 'guaranteed', 'only', 'real', 'fake', 'hack', 'trick', 'tip', 'rule', 'win', 'lose', 'fail', 'failed', 'success', 'amazing', 'incredible', 'unbelievable', 'dangerous', 'warning', 'avoid', 'quit', 'finally', 'shocking', 'surprising', 'ultimate']);
+
+const UNITS = new Set(['dollars', 'dollar', 'bucks', 'euros', 'pounds', 'percent', 'k', 'grand', 'minutes', 'minute', 'hours', 'hour', 'days', 'day', 'weeks', 'week', 'months', 'month', 'years', 'year', 'seconds', 'times', 'steps', 'ways', 'tips', 'kilos', 'kg', 'pounds', 'miles', 'km', 'followers', 'views', 'subscribers', 'people']);
+const stem = (t) => (t.length > 4 && t.endsWith('ies') ? `${t.slice(0, -3)}y` : t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t);
+
+// How much a word carries the message (0 = not at all). topic: Map(stem -> count), want: Set.
+export function wordWeight(w, { topic = null, want = null } = {}) {
+  const raw = String(w).trim();
+  const t = plain(raw);
+  if (!t) return 0;
+  if (/\d/.test(raw) || /[$€£%]/.test(raw) || NUMBER_WORDS.has(t)) return 3;
+  if (KEY_STOP.has(t)) return 0;
+  const s = stem(t);
+  if (want && (want.has(t) || want.has(s))) return 3;
+  if (POWER.has(t)) return 2.5;
+  if (topic && (topic.get(s) || 0) >= 2) return 2;
+  return t.length >= 6 ? 0.5 : 0;
+}
+
+// The topic of a transcript: content words said in at least two different sentences.
+export function topicWords(words) {
+  const count = new Map();
+  for (const s of sentences(words)) {
+    const seen = new Set();
+    for (const x of s.words) {
+      const t = plain(x.w);
+      if (t.length < 3 || KEY_STOP.has(t) || /\d/.test(t)) continue;
+      seen.add(stem(t));
+    }
+    for (const t of seen) count.set(t, (count.get(t) || 0) + 1);
+  }
+  return count;
+}
+
+export function wantedWords(...texts) {
+  const out = new Set();
+  for (const text of texts) for (const t of String(text || '').toLowerCase().split(/[^a-z0-9à-ɏ']+/)) if (t.length >= 3 && !KEY_STOP.has(t)) out.add(stem(t));
+  return out;
+}
+
+/**
+ * The key words of a caption phrase: indexes of the 1–2 words that carry it (or none).
+ * used: Map(stem -> times already highlighted), so a topic word said in every line is
+ * highlighted the first couple of times only. Returns { keys: [index], score }.
+ */
+export function phraseKeys(ws, ctx = {}, used = null) {
+  const scored = ws.map((x, i) => {
+    let v = wordWeight(x.w, ctx);
+    const s = stem(plain(x.w));
+    if (v === 2 && used && (used.get(s) || 0) >= 2) v = 1; // a topic word, highlighted enough
+    return { i, v, s };
+  }).filter((x) => x.v >= 2).sort((a, b) => b.v - a.v || a.i - b.i);
+  if (!scored.length) return { keys: [], score: 0 };
+  const keys = [scored[0].i];
+  // A number goes with its unit ("50 dollars", "3 days").
+  if (scored[0].v === 3 && /\d|^(two|three|four|five|six|seven|eight|nine|ten|twenty|hundred|thousand|million)$/.test(plain(ws[scored[0].i].w))) {
+    const u = scored[0].i + 1;
+    if (u < ws.length && UNITS.has(plain(ws[u].w))) {
+      keys.push(u);
+      if (used) used.set(stem(plain(ws[scored[0].i].w)), (used.get(stem(plain(ws[scored[0].i].w))) || 0) + 1);
+      return { keys, score: 3.5 };
+    }
+  }
+  // A second word right next to the first when it belongs with it ("50 dollars", "biggest mistake").
+  const second = scored.slice(1).find((x) => Math.abs(x.i - scored[0].i) === 1 && x.v >= 2);
+  if (second) keys.push(second.i);
+  keys.sort((a, b) => a - b);
+  if (used) for (const k of keys) used.set(stem(plain(ws[k].w)), (used.get(stem(plain(ws[k].w))) || 0) + 1);
+  return { keys, score: scored[0].v + (second ? 0.5 : 0) };
 }

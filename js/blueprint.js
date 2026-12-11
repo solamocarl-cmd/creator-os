@@ -414,6 +414,8 @@ export function generateSuggestions(input) {
       start: cursor,
       duration,
       zoom: punch ? dna.punchInZoom : 1,
+      // A line Claude marked as key: its caption is shown big.
+      ...(aiEmphasis.some((e) => a < e.end - 0.1 && b > e.start + 0.1) ? { emph: true } : {}),
     });
     placed.push({ a, b, start: cursor, isHook: sh.isHook, words: sh.words || null });
     prevZoomed = punch;
@@ -578,7 +580,16 @@ export function generateSuggestions(input) {
     if (edit.hook) lines.push(`Opening: “${edit.hook.text}”. ${edit.hook.ai ? `Claude: ${edit.hook.why}` : edit.hook.why}`);
     else lines.push(`Opening: as recorded, on “${edit.kept[0]?.text || ''}”${goal?.noHook ? '' : '. No other line made a clearly stronger start'}.`);
     for (const d of edit.dropped) lines.push(`Left out “${d.text}” (${formatSeconds(d.start)}): ${d.why}`);
-    if (edit.cutWords.length) lines.push(`Inside kept lines, ${edit.cutWords.length} hesitation${edit.cutWords.length === 1 ? '' : 's'} cut (${edit.cutWords.slice(0, 6).map((c) => `“${c.text}”`).join(', ')}${edit.cutWords.length > 6 ? '…' : ''}).`);
+    if (edit.cutWords.length) {
+      const n = (kinds) => edit.cutWords.filter((c) => kinds.includes(c.kind || 'hesitation')).length;
+      const parts = [
+        [n(['hesitation']), 'hesitation', 'hesitations'],
+        [n(['stutter', 'repeat']), 'stutter or repeated phrase', 'stutters and repeated phrases'],
+        [n(['false-start']), 'false start', 'false starts'],
+        [n(['filler']), 'filler phrase', 'filler phrases'],
+      ].filter(([k]) => k).map(([k, one, many]) => `${k} ${k === 1 ? one : many}`);
+      lines.push(`Inside kept lines, cut: ${parts.join(', ')} (${edit.cutWords.slice(0, 6).map((c) => `“${c.text}”`).join(', ')}${edit.cutWords.length > 6 ? '…' : ''}).`);
+    }
     if (edit.endsOn) lines.push(`Ends on ${edit.endsOn.kind === 'cta' ? 'your call to action' : 'a finished sentence'}: “${edit.endsOn.text}”.`);
     push({
       order: order++,
@@ -734,13 +745,14 @@ export function suggestionsToTimeline(projectId, suggestions, existing = null, {
       instruction: s.instruction || '',
       suggestionId: s.id,
       ...(s.role ? { role: s.role } : {}),
+      ...(s.emph ? { emph: true } : {}),
     });
   }
   for (const t of tl.tracks) sortTrack(t);
   tl = rippleMain(tl);
   // captions = { projectRate, assets, transcripts } when an approved "Captions from transcript" exists.
   if (captions && suggestions.some((s) => s.action === 'captions' && (s.status === 'approved' || s.status === 'modified'))) {
-    tl = applyAutoCaptions(tl, captions.projectRate, captions.assets, captions.transcripts).timeline;
+    tl = applyAutoCaptions(tl, captions.projectRate, captions.assets, captions.transcripts, { brief: captions.brief || '', action: captions.action || '' }).timeline;
   }
   tl.updatedAt = new Date().toISOString();
   return tl;

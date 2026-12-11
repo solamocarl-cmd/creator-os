@@ -132,7 +132,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   let soundNote = '';
   const { version, timeline } = await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
     const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
-    const captions = { projectRate: proj.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids) };
+    const captions = { projectRate: proj.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids), brief: [brief, title].filter(Boolean).join(' '), action };
     let tl = suggestionsToTimeline(proj.id, suggestions, null, { captions });
     await saveTimeline(tl);
     await put('blueprints', { ...bp, status: 'applied' });

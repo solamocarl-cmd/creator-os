@@ -6,18 +6,22 @@
 // 3. Length: when the edit is longer than the target, the lines that add least go first,
 //    whole, together with lines that lean on them. Never a cut in the middle of a sentence.
 // 4. The ending: a spoken call to action goes last; the edit ends on a finished sentence.
-// 5. Inside kept lines: stumbles at the start ("So, um,"), lone "um"s and long pauses go.
+// 5. Inside kept lines: stumbles at the start ("So, um,"), lone "um"s, stutters ("the the"),
+//    phrases said twice, false starts the speaker corrects, filler phrases ("you know",
+//    "I mean") and long pauses go, as long as what is left plays long enough not to flash.
+//    A line that makes a point already made earlier in the video goes as a repeat.
 //    Each cut sits in the gap between words, with a little air kept around the words so no
 //    consonant is clipped, at the quietest moment of the gap when the sound level is known.
 // Pure: words in, segments of source time out (Node tests).
 
-import { sentences, cleanWords } from './words.js';
+import { sentences, cleanWords, findRedundantWords, topicWords, wantedWords } from './words.js';
 import { hookScore } from './posts.js';
 import { countCues, tokens, lineKind, leansOnPrevious, continuesSequence } from './goals.js';
 
 const LONE_FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'uhm', 'hmm', 'mm']);
 const LEAD_FILLER = new Set([...LONE_FILLER, 'so', 'okay', 'ok', 'well', 'like', 'basically', 'anyway', 'alright', 'right', 'now']);
 const bare = (w) => String(w).toLowerCase().replace(/[^a-z']/g, '');
+const RECAP = /^\W*(like i said|as i said|like i mentioned|as i mentioned|again|so again|once again|remember)\b[,:]?/i;
 const GREETING_WORDS = new Set(['welcome', 'back', 'channel', 'guys', 'everyone', 'everybody', 'video', 'today', 'hello', 'hey']);
 
 // Breathing room kept before a word and after it (seconds), capped by the gap to the
@@ -97,6 +101,38 @@ export function planCut(words, opts = {}) {
   }
   const want = new Set([...tokens(opts.brief), ...tokens(opts.action)]);
   const live = () => lines.filter((s) => !s.drop);
+  // A point made twice: a later line whose words are mostly those of an earlier kept line
+  // ("The light matters most." … "Like I said, light is what matters most."). The first
+  // time stays, unless the later one says it more fully.
+  if (!goal?.keepAll && opts.repeats !== false) {
+    const content = (s) => new Set(tokens(s.text.replace(RECAP, '')).map((t) => (t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t)));
+    const kept = [];
+    for (const s of live()) {
+      const b = content(s);
+      if (b.size >= 3 && s.kind !== 'cta') {
+        const twin = kept.find((x) => {
+          const shared = [...b].filter((t) => x.set.has(t)).length;
+          // "Like I said…", "Again,…": the speaker says outright it is a repeat.
+          const recap = RECAP.test(s.text);
+          return shared / b.size >= (recap ? 0.5 : 0.7) && shared / x.set.size >= (recap ? 0.5 : 0.6);
+        });
+        if (twin) {
+          const longer = b.size > twin.set.size + 1 && s.words.length > twin.line.words.length * 1.3;
+          const [goes, stays] = longer && !twin.line.drop ? [twin.line, s] : [s, twin.line];
+          drop(goes, 'repeat', `Makes the same point as “${stays.text.length > 60 ? `${stays.text.slice(0, 57)}…` : stays.text}” (${stays.start.toFixed(1)} s)${goes === twin.line ? ', which says it more fully' : ''}.`);
+          if (goes === twin.line) {
+            twin.line = s;
+            twin.set = b;
+          }
+          continue;
+        }
+      }
+      kept.push({ line: s, set: b });
+    }
+  }
+  // What the video is about, from what is said: words the creator keeps coming back to.
+  const topic = topicWords(all);
+  const brief = wantedWords(opts.brief, opts.action);
   for (const s of live()) {
     const t = tokens(s.text);
     const n = s.words.length;
@@ -107,6 +143,16 @@ export function planCut(words, opts = {}) {
     if (rel) {
       v += Math.min(4, rel * 1.5);
       why.push('on the topic of the brief');
+    }
+    // On the topic the recording keeps coming back to (when no brief says what it is).
+    const stems = t.map((x) => (x.length > 3 && x.endsWith('s') && !x.endsWith('ss') ? x.slice(0, -1) : x));
+    const onTopic = stems.filter((x) => (topic.get(x) || 0) >= 2 && !brief.has(x)).length;
+    if (onTopic) {
+      v += Math.min(1.5, onTopic * 0.5);
+      if (!rel) why.push('on the topic you keep coming back to');
+    } else if (!rel && !(goal && countCues(goal.cues, s.text)) && lines.length > 6) {
+      v -= 0.5;
+      why.push('off the main topic');
     }
     const cue = goal ? countCues(goal.cues, s.text) : 0;
     if (cue) {
@@ -241,15 +287,33 @@ export function planCut(words, opts = {}) {
     let ws = s.words.filter((w) => !trims.some((t) => w.s >= t.start - 0.02 && w.e <= t.end + 0.02));
     // A stumble at the start ("So, um, basically…").
     let k = 0;
-    while (k < ws.length - 3 && k < 3 && LEAD_FILLER.has(bare(ws[k].w))) k++;
+    // ("Like I said" is a phrase, left to the filler check below.)
+    while (k < ws.length - 3 && k < 3 && LEAD_FILLER.has(bare(ws[k].w)) && !(bare(ws[k].w) === 'like' && /^(i|we)$/.test(bare(ws[k + 1].w)))) k++;
     if (k) cutWords.push({ start: ws[0].s, end: ws[k - 1].e, text: ws.slice(0, k).map((w) => w.w).join(' '), why: 'A stumble at the start of the line.' });
     ws = ws.slice(k);
     // Lone "um"/"uh".
-    return ws.filter((w) => {
+    ws = ws.filter((w) => {
       if (!LONE_FILLER.has(bare(w.w))) return true;
       cutWords.push({ start: w.s, end: w.e, text: w.w, why: 'A hesitation.' });
       return false;
     });
+    if (opts.tighten === false) return ws;
+    // Stutters, phrases said twice, false starts, filler phrases. What stays between two cuts
+    // must play long enough to read as speech, not a flash: else that cut is skipped.
+    const MIN_RUN = 0.45;
+    const cuts = findRedundantWords(ws);
+    const gone = new Set();
+    let lastKeptStart = 0; // index where the current kept run begins
+    for (const c of cuts) {
+      const runSec = c.from > lastKeptStart ? ws[c.from - 1].e - ws[lastKeptStart].s : Infinity;
+      const isFirst = c.from === 0 || lastKeptStart === c.from;
+      if (!isFirst && runSec < MIN_RUN && gone.size) continue;
+      if (c.to >= ws.length && c.from === 0) continue; // never the whole line
+      for (let k = c.from; k < c.to; k++) gone.add(k);
+      cutWords.push({ start: ws[c.from].s, end: ws[c.to - 1].e, text: c.text, why: c.why, kind: c.kind });
+      lastKeptStart = c.to;
+    }
+    return gone.size ? ws.filter((_, k) => !gone.has(k)) : ws;
   };
 
   // 6. Segments of continuous source time, with handles inside the gaps between words.

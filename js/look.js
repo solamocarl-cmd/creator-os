@@ -1,12 +1,14 @@
 // How text and graphics look and move on the video: captions that pop in with the word being
 // said highlighted, a title card that bounces in, an end card that slides up, an emoji that
-// pops when you say a word it shows, an optional progress bar, and the add-on animations
+// pops when you say a word it shows, key words on a highlighter in the accent colour, key lines
+// as big punch text that slams in, an optional progress bar, and the add-on animations
 // (addons.js) under them. Drawn on a canvas by the
 // preview and the in-browser renderer from the same code, so what you see is what you get.
 
 import { framesToSeconds } from './time.js';
 import { activeClipsAt } from './timeline.js';
 import { addonById, addonFrame, addonAlpha, addonPlacement, drawAddon } from './addons.js';
+import { wordWeight } from './words.js';
 
 export const CAPTION_STYLES = [
   ['bold', 'Bold: word by word, the one being said highlighted'],
@@ -23,7 +25,7 @@ export const ACCENTS = [
   ['#FFFFFF', 'White'],
 ];
 
-export const DEFAULT_LOOK = { captionStyle: 'bold', accent: '#FFD21F', emojis: true, progressBar: false };
+export const DEFAULT_LOOK = { captionStyle: 'bold', accent: '#FFD21F', emojis: true, progressBar: false, keyWords: true, punchText: true };
 
 export function lookOf(project, dna = null) {
   return { ...DEFAULT_LOOK, ...(dna?.look || {}), ...(project?.look || {}) };
@@ -118,6 +120,8 @@ export function overlaysAt(timeline, f, rate) {
     role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : c.auto ? 'caption' : 'caption'),
     auto: !!c.auto,
     words: c.words || null,
+    emph: !!c.emph,
+    kw: !!c.kw,
     t: framesToSeconds(f - c.start, rate),
     dur: framesToSeconds(c.duration, rate),
   }))];
@@ -129,6 +133,51 @@ export function wordAt(words, t) {
   let k = -1;
   for (let i = 0; i < words.length; i++) if (t >= words[i].a - 0.02) k = i;
   return k;
+}
+
+// ---- Key words and punch text ---------------------------------------------------------------
+
+/**
+ * Indexes of a caption's key words (the words that carry the message). Captions made from the
+ * transcript have them marked (k: 1); for others, a number or a strong word ("never", "free",
+ * "mistake") is picked from the text. Returns a Set (empty for none).
+ */
+export function captionKeys(it) {
+  const ws = it.words?.length ? it.words : null;
+  if (!ws) return new Set();
+  if (ws.some((w) => w.k)) return new Set(ws.map((w, i) => (w.k ? i : -1)).filter((i) => i >= 0));
+  if (it.kw && !it.emph) return new Set(); // marked, and none of its words carries the line
+  let best = -1;
+  let bestV = 2.4;
+  ws.forEach((w, i) => {
+    const v = wordWeight(w.w);
+    if (v > bestV) {
+      best = i;
+      bestV = v;
+    }
+  });
+  // A line you chose to show big, with no strong word: its longest word.
+  if (best < 0 && it.emph) ws.forEach((w, i) => { if (String(w.w).replace(/\W/g, '').length >= 3 && (best < 0 || w.w.length > ws[best].w.length)) best = i; });
+  return new Set(best >= 0 ? [best] : []);
+}
+
+// Whether a caption is shown as punch text (big), with its key words.
+export function isPunch(it, L) {
+  return !!(L.punchText && it.emph && (it.role || 'caption') === 'caption' && it.words?.length && captionKeys(it).size);
+}
+
+// How far a key word's highlighter has come in (0..1) at t.
+export function keyWipe(w, t, timed) {
+  return timed ? clamp01((t - w.a + 0.03) / 0.14) : clamp01(t / 0.14);
+}
+
+// The punch text's key line at t: { show, scale, alpha, dx (fraction of the short side) }.
+export function punchMotion(t, keyAt) {
+  const p = (t - keyAt) / 0.2;
+  if (p < 0) return { show: false, scale: 1, alpha: 0, dx: 0 };
+  const s = t - keyAt - 0.2;
+  const dx = s > 0 && s < 0.3 ? Math.sin(s * 90) * 0.007 * (1 - s / 0.3) : 0;
+  return { show: true, scale: 1 + 1.1 * (1 - ease.outCubic(p)), alpha: clamp01(p * 2.5), dx };
 }
 
 // How a caption moves at t: { scale, alpha, dy (fraction of the frame height) }.
@@ -181,12 +230,21 @@ export function frameKey(items, look = DEFAULT_LOOK) {
     }
     const m = motion(role, L.captionStyle, t, it.dur ?? 20);
     if (m.alpha <= 0.001) continue;
-    const word = role === 'caption' && L.captionStyle === 'bold' && it.words?.length ? wordAt(it.words, t) : -1;
-    const e = L.emojis && role === 'caption' ? emojiPop(it, t) : null;
+    const punch = role === 'caption' && isPunch(it, L);
+    const word = role === 'caption' && (L.captionStyle === 'bold' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
+    const e = L.emojis && role === 'caption' && !punch ? emojiPop(it, t) : null;
+    let fx = '';
+    if (punch) {
+      const keyAt = it.words[Math.min(...captionKeys(it))].a;
+      fx = `P${q(Math.max(-0.05, Math.min(0.6, t - keyAt)), 1 / 120)}`;
+    } else if (role === 'caption' && L.keyWords) {
+      const timed = it.words?.some((w) => w.a > 0);
+      fx = [...captionKeys(it)].map((i) => q(keyWipe(it.words[i], t, timed), 0.02)).join(',');
+    }
     parts.push([role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), word,
-      e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : ''].join('|'));
+      e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : '', fx].join('|'));
   }
-  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}#${parts.join('#')}` : '';
+  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}#${parts.join('#')}` : '';
 }
 
 // ---- Drawing -----------------------------------------------------------------------------
@@ -254,9 +312,11 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
       drawCard(ctx, W, H, it.text, role, m, L, base);
       continue;
     }
-    if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
-    else drawSimple(ctx, W, H, it.text, m, L, base);
-    if (L.emojis && role === 'caption') {
+    const punch = role === 'caption' && isPunch(it, L);
+    if (punch) drawPunch(ctx, W, H, it, t, m, L, base);
+    else if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
+    else drawSimple(ctx, W, H, it, m, L, base);
+    if (L.emojis && role === 'caption' && !punch) {
       const e = emojiPop(it, t);
       if (e) {
         const size = Math.round(base * 0.13 * e.grow);
@@ -293,41 +353,72 @@ function drawBold(ctx, W, H, it, t, m, L, base) {
   const lineH = size * 1.18;
   const cy = H * 0.7 + m.dy * H;
   const now = it.words?.length ? wordAt(it.words, t) : -1;
+  const keys = L.keyWords ? captionKeys(it) : new Set();
+  const timed = it.words?.some((w) => w.a > 0);
   ctx.save();
   ctx.translate(W / 2, cy);
   ctx.scale(m.scale, m.scale);
+  // Where each word sits, then two passes: the highlighters behind, then the words.
+  const placed = [];
   let idx = 0;
   lines.forEach((line, j) => {
     let x = -line.width / 2;
     const y = (j - (lines.length - 1) / 2) * lineH;
-    for (const w of line.words) {
-      const on = idx === now;
-      ctx.save();
-      if (on) {
-        ctx.translate(x + w.width / 2, y);
-        ctx.scale(1.08, 1.08);
-        ctx.translate(-(x + w.width / 2), -y);
-      }
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = Math.max(2, size * 0.16);
-      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-      ctx.strokeText(w.w, x, y);
-      ctx.fillStyle = on ? L.accent : '#fff';
-      ctx.fillText(w.w, x, y);
-      ctx.restore();
+    line.words.forEach((w, n) => {
+      placed.push({ w, x, y, idx, first: n === 0, on: idx === now, wipe: keys.has(idx) ? keyWipe(w, t, timed) : 0 });
       x += w.width + space;
       idx++;
-    }
+    });
   });
+  const grow = (p) => {
+    const g = p.on ? 1.08 : 1 + 0.06 * p.wipe;
+    if (g === 1) return;
+    ctx.translate(p.x + p.w.width / 2, p.y);
+    ctx.scale(g, g);
+    ctx.translate(-(p.x + p.w.width / 2), -p.y);
+  };
+  const pad = size * 0.14;
+  for (const p of placed) {
+    if (p.wipe <= 0) continue;
+    // A highlighter in the accent colour sweeps in behind the key word as it is said; key
+    // words side by side ("biggest mistake") share one.
+    const joined = !p.first && keys.has(p.idx - 1);
+    const x0 = joined ? p.x - space - pad : p.x - pad;
+    ctx.save();
+    if (!joined) grow(p);
+    ctx.shadowColor = joined ? 'transparent' : 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = size * 0.2;
+    ctx.shadowOffsetY = size * 0.06;
+    ctx.fillStyle = L.accent;
+    roundRect(ctx, x0, p.y - size * 0.6, (p.x + p.w.width + pad - x0) * ease.outCubic(p.wipe), size * 1.16, size * 0.18);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.lineJoin = 'round';
+  for (const p of placed) {
+    ctx.save();
+    grow(p);
+    if (p.wipe < 0.5) {
+      ctx.lineWidth = Math.max(2, size * 0.16);
+      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.strokeText(p.w.w, p.x, p.y);
+    }
+    ctx.fillStyle = p.wipe >= 0.5 ? inkOn(L.accent) : p.on ? L.accent : '#fff';
+    ctx.fillText(p.w.w, p.x, p.y);
+    ctx.restore();
+  }
   ctx.restore();
 }
 
-function drawSimple(ctx, W, H, text, m, L, base) {
+function drawSimple(ctx, W, H, it, m, L, base) {
   const size = Math.round(base * 0.068);
   ctx.font = `700 ${size}px ${FONT}`;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
-  const { lines } = wrapWords(ctx, String(text).split(/\s+/).filter(Boolean).map((w) => ({ w })), W * 0.86);
+  // Key words in the accent colour.
+  const keys = L.keyWords ? captionKeys(it) : new Set();
+  const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w }));
+  const { lines } = wrapWords(ctx, src.map((w, i) => ({ w: w.w, key: keys.has(i) })), W * 0.86);
   const lineH = Math.round(size * 1.3);
   const pad = Math.round(size * 0.28);
   const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2 + m.dy * H);
@@ -344,10 +435,97 @@ function drawSimple(ctx, W, H, text, m, L, base) {
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(x - pad, y - pad, w + pad * 2, size + pad * 2);
     }
-    ctx.fillStyle = '#fff';
-    ctx.fillText(textLine, x, y);
+    let wx = x;
+    for (const word of line.words) {
+      ctx.fillStyle = word.key ? L.accent : '#fff';
+      ctx.fillText(word.w, wx, y);
+      wx += ctx.measureText(`${word.w} `).width;
+    }
     ctx.shadowColor = 'transparent';
   });
+}
+
+// Punch text: a key line shown big. The words around the key word sit small above and below
+// it; the key word itself slams in, in capitals and the accent colour, as it is said, with a
+// little shake as it lands.
+function drawPunch(ctx, W, H, it, t, m, L, base) {
+  const words = it.words;
+  const ks = [...captionKeys(it)].sort((a, b) => a - b);
+  const k0 = ks[0];
+  const k1 = ks[ks.length - 1];
+  const before = words.slice(0, k0);
+  const key = words.slice(k0, k1 + 1);
+  const after = words.slice(k1 + 1);
+  const now = wordAt(words, t);
+  const small = Math.round(base * 0.066);
+  let big = Math.round(base * 0.17);
+  const keyText = key.map((w) => w.w).join(' ').replace(/[,.;:!?…]+$/, '').toUpperCase();
+  ctx.font = `900 ${big}px ${FONT}`;
+  const kw = ctx.measureText(keyText).width;
+  if (kw > W * 0.88) big = Math.floor((big * W * 0.88) / kw);
+  ctx.font = `900 ${small}px ${FONT}`;
+  const wrap = (ws, off) => (ws.length ? wrapWords(ctx, ws.map((w, i) => ({ ...w, i: off + i })), W * 0.86).lines.slice(0, 2) : []);
+  const top = wrap(before, 0);
+  const bottom = wrap(after, k1 + 1);
+  const space = ctx.measureText(' ').width + ctx.measureText('M').width * 0.18;
+  const lineH = small * 1.15;
+  const keyH = big * 1.02;
+  const total = (top.length + bottom.length) * lineH + keyH;
+  const cy = H * 0.66 + m.dy * H;
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.lineJoin = 'round';
+  const smallLine = (line, y) => {
+    let x = -line.width / 2;
+    for (const w of line.words) {
+      ctx.lineWidth = Math.max(2, small * 0.16);
+      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.strokeText(w.w, x, y);
+      ctx.fillStyle = w.i === now ? L.accent : '#fff';
+      ctx.fillText(w.w, x, y);
+      x += w.width + space;
+    }
+  };
+  ctx.save();
+  ctx.scale(m.scale, m.scale);
+  let y = -total / 2 + lineH / 2;
+  for (const line of top) {
+    smallLine(line, y);
+    y += lineH;
+  }
+  ctx.restore();
+  const keyY = -total / 2 + top.length * lineH + keyH / 2;
+  const pm = punchMotion(t, key[0].a);
+  if (pm.show) {
+    ctx.save();
+    ctx.globalAlpha *= pm.alpha;
+    ctx.translate(pm.dx * base, keyY);
+    ctx.scale(pm.scale, pm.scale);
+    ctx.font = `900 ${big}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = big * 0.25;
+    ctx.shadowOffsetY = big * 0.08;
+    ctx.lineWidth = Math.max(3, big * 0.14);
+    ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+    ctx.strokeText(keyText, 0, 0);
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = L.accent;
+    ctx.fillText(keyText, 0, 0);
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.scale(m.scale, m.scale);
+  ctx.font = `900 ${small}px ${FONT}`;
+  y = keyY + keyH / 2 + lineH / 2;
+  for (const line of bottom) {
+    smallLine(line, y);
+    y += lineH;
+  }
+  ctx.restore();
+  ctx.restore();
 }
 
 function drawCard(ctx, W, H, text, role, m, L, base) {

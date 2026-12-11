@@ -8,6 +8,7 @@ import { getTimeline, saveTimeline, alignedTranscripts, assetsMap, activeDna } f
 import { importFile, deleteAsset } from './media.js';
 import { editDuration, getTrack, sortTrack, editSignature } from './timeline.js';
 import { addonById } from './addons.js';
+import { isPunch, captionKeys, lookOf } from './look.js';
 import { framesToSeconds, secondsToFrames } from './time.js';
 import { cleanWords, sentences } from './words.js';
 import { lineKind } from './goals.js';
@@ -24,7 +25,7 @@ export function soundOf(project, prefs = {}) {
  * What the sound follows, in timeline seconds. Pure apart from its inputs.
  * Returns { edit (for planSoundtrack), text (what is said), voiceWindows: [{assetId, a, b}] }.
  */
-export function editFacts(tl, rate, amap, transcripts) {
+export function editFacts(tl, rate, amap, transcripts, look = null) {
   const main = [...(tl.tracks.find((t) => t.id === 'main')?.clips || [])].sort((a, b) => a.start - b.start);
   const out = [];
   const said = [];
@@ -61,6 +62,11 @@ export function editFacts(tl, rate, amap, transcripts) {
       ctaAt: cta ? framesToSeconds(cta.start, rate) : null,
       ctaSpokenAt,
       addons: (tl.tracks.find((t) => t.id === 'fx')?.clips || []).filter((c) => addonById(c.addon)).map((c) => ({ at: framesToSeconds(c.start, rate), id: c.addon, label: addonById(c.addon).label })),
+      // Punch text: the moment its key word slams in.
+      punches: (look?.punchText ?? true) ? caps.filter((c) => !role(c) && isPunch({ ...c, role: 'caption' }, { punchText: true })).map((c) => {
+        const k = Math.min(...captionKeys(c));
+        return { at: framesToSeconds(c.start, rate) + (c.words[k]?.a || 0), text: c.words[k]?.w || '' };
+      }) : [],
     },
     text: said.join(' '),
     voiceWindows,
@@ -125,7 +131,7 @@ export async function buildSoundtrack(project, { sound = null, keep = null, onPr
   const amap = await assetsMap();
   const ids = [...new Set(getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean))];
   const transcripts = await alignedTranscripts(ids);
-  const facts = editFacts(tl, rate, amap, transcripts);
+  const facts = editFacts(tl, rate, amap, transcripts, lookOf(project));
   const analyses = new Map();
   for (const id of ids) analyses.set(id, await get('analyses', id));
   const voiceDb = voiceLevel(facts.voiceWindows, analyses);

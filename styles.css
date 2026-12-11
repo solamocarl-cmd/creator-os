@@ -921,3 +921,9 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .spot.on { border-color: var(--fx); }
 .spot.on span { background: var(--fx); }
 .preview-canvas.can-move { cursor: move; touch-action: none; }
+
+/* Key words of a caption, in the inspector */
+.kw-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw-chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--fg); font: inherit; font-size: 0.9rem; cursor: pointer; }
+.kw-chip.on { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 700; }
+.kw-chip:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }

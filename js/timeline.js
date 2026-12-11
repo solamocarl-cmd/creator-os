@@ -28,7 +28,9 @@ export function editSignature(tl) {
   const base = `${pick('main')}|${pick('broll')}|${(tl.tracks.find((t) => t.id === 'captions')?.clips || []).filter((c) => !c.auto).map((c) => c.start).join(',')}`;
   // Animations get a pop: added only when there are some, so older soundtracks still match.
   const fx = (tl.tracks.find((t) => t.id === 'fx')?.clips || []).map((c) => c.start).join(',');
-  return fx ? `${base}|fx:${fx}` : base;
+  // Punch text gets a whoosh: added the same way, only when there is some.
+  const big = (tl.tracks.find((t) => t.id === 'captions')?.clips || []).filter((c) => c.emph).map((c) => c.start).join(',');
+  return `${base}${fx ? `|fx:${fx}` : ''}${big ? `|big:${big}` : ''}`;
 }
 
 export function trackInfo(trackId) {
@@ -215,6 +217,8 @@ export function renderableSnapshot(timeline, project) {
           role: c.role || undefined,
           words: c.words?.length ? c.words : undefined,
           auto: c.auto || undefined,
+          emph: c.emph && t.id === 'captions' ? true : undefined,
+          kw: c.kw && t.id === 'captions' ? 1 : undefined,
           addon: c.addon || undefined,
           x: c.addon && Number.isFinite(c.x) ? c.x : undefined,
           y: c.addon && Number.isFinite(c.y) ? c.y : undefined,

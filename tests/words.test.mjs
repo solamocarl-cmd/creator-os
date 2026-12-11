@@ -41,9 +41,11 @@ test('cuts snap to the nearest word gap', () => {
 
 test('caption phrases', () => {
   const p = phrases(W);
-  assert.ok(p.every((x) => x.text.split(' ').length <= 4));
+  // Four words at most, or five when the fourth needs the next ("…are incredible.", "20 dollars").
+  assert.ok(p.every((x) => x.text.split(' ').length <= 5));
   assert.equal(p[0].text, 'Hi,');
-  assert.ok(p.some((x) => x.text === 'The lights downtown are'));
+  assert.ok(p.some((x) => x.text === 'The lights downtown are incredible.'));
+  assert.ok(!p.some((x) => /\b(the|a|are|of)$/i.test(x.text)), p.map((x) => x.text).join(' / '));
 });
 
 test('transcript search', () => {
@@ -72,7 +74,7 @@ test('blueprint with a transcript: sentence hook, word cuts, captions', () => {
   const tl = suggestionsToTimeline('p', suggestions, null, { captions: { projectRate: R, assets, transcripts: new Map([['s', words]]) } });
   const caps = tl.tracks.find((t) => t.id === 'captions').clips;
   assert.ok(caps.length >= 8, `captions ${caps.length}`);
-  assert.equal(caps[0].text, 'The lights downtown are');
+  assert.equal(caps[0].text, 'The lights downtown are incredible.');
   // A little air (about 0.12 s) is kept before the first word so it is not clipped.
   assert.ok(caps[0].start <= 6, `first caption at frame ${caps[0].start}`);
   // Captions never overlap each other.
