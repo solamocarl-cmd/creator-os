@@ -995,3 +995,21 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
   .review-note .review-fix { grid-column: 2; justify-self: start; }
   .fin-row { grid-template-columns: 5rem minmax(0, 1fr) 4.5rem; }
 }
+
+/* Editing style library (Reference Lab) and the editor's style picker */
+.style-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.style-tabs .style-tab { border-color: var(--line, #2c2f55); color: inherit; }
+.style-tabs .style-tab.on { background: var(--accent); color: #111; border-color: transparent; }
+.style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.style-card { border: 1px solid var(--line, #2c2f55); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.style-card.on { border-color: var(--accent, #ff4d8d); box-shadow: 0 0 0 1px var(--accent, #ff4d8d) inset; }
+.style-card h3 { margin: 0 0 2px; font-size: 1rem; }
+.style-card ul { margin: 0 0 4px; padding-left: 18px; }
+.style-sub { margin: 6px 0 0; font-weight: 600; }
+.style-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; align-items: center; }
+.style-actions select { max-width: 100%; min-width: 0; flex: 1 1 140px; }
+.style-match { margin: 12px 0; }
+.style-match-list { margin: 4px 0; padding-left: 20px; display: grid; gap: 6px; }
+.edit-style-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.edit-style-row select { min-width: 0; max-width: 100%; flex: 1 1 200px; }
+.edit-style-row p { flex-basis: 100%; margin: 0; }

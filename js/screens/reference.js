@@ -13,6 +13,7 @@ import { hasClaudeKey, directEdit, directorFrameTimes } from '../ai-claude.js';
 import { findRetakes } from '../words.js';
 import { addLinkReference, PLATFORMS } from '../links.js';
 import { openTapper } from './tapper.js';
+import { styleLibraryPanel, styleMatchBlock } from './styles-ui.js';
 
 const linkLabel = (a) => `${a.title} (${PLATFORMS[a.platform]?.name || 'link'} link)`;
 
@@ -124,6 +125,7 @@ export async function renderReference(view) {
         h('button', { class: 'btn', onclick: () => measure(true) }, 'Measure again'))),
     results,
     plan,
+    await styleLibraryPanel(),
   );
 
   const onUpload = (input, role, sel) => input.addEventListener('change', async () => {
@@ -261,6 +263,7 @@ export async function renderReference(view) {
           stat('First cut', refA.firstCutSec !== null ? `${refA.firstCutSec.toFixed(2)}s` : 'none'),
           isLink ? stat('Measured by', 'your taps', '±0.3 s per cut') : stat('Talking time', refA.activeRatio !== undefined ? `${Math.round(refA.activeRatio * 100)}%` : '–', 'share of time above the pause level'),
           isLink ? null : stat('Level', refA.rmsDb !== undefined ? `${refA.rmsDb} dBFS` : '–', 'RMS, not LUFS')) : null,
+        refA.avgShotSec ? styleMatchBlock(refA) : null,
         refA.shots ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Shot lengths'), shotStrip(refA)) : null,
         refA.energy?.length ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Audio level'), levelLine(refA)) : null,
         refA.evidence?.length ? h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence.length})`), await evidenceGrid(refA)) : null,

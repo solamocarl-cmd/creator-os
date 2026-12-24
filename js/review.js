@@ -10,6 +10,7 @@ import { getTrack, clipEnd, sortTrack, sourceDuration, checkTimeline, editDurati
 import { applyAutoCaptions } from './words.js';
 import { pictureOf, isNeutral, PICTURE_PRESETS, describePicture } from './picture.js';
 import { captionPlace } from './look.js';
+import { styleById, styleLook, punchTimes } from './edit-styles.js';
 
 export const AREAS = [
   ['hook', 'Hook'],
@@ -226,6 +227,10 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
   const sec = (f) => framesToSeconds(f, r);
   const frameAt = (s) => secondsToFrames(Math.max(0, s), r);
   const rateOf = (c) => assets.get(c.assetId)?.rate;
+  // Your editing style (edit-styles.js) sets the pace the edit is judged by.
+  const style = styleById(look?.editStyle);
+  const longSec = style ? style.recipe.maxShotSec + 0.25 : LONG_SHOT_SEC;
+  const pauseSec = style ? style.recipe.pauseSec : PAUSE_SEC;
 
   if (!main.length) {
     add('finish', 'fix', 'empty', 'There is nothing on the main track yet', 'Add your recording to the timeline (Blueprint → Send to timeline, or + Shot) and the review can start.');
@@ -260,17 +265,34 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
   const long = [];
   for (let i = 1; i < marks.length; i++) {
     const len = sec(marks[i] - marks[i - 1]);
-    if (len >= LONG_SHOT_SEC) long.push({ from: sec(marks[i - 1]), to: sec(marks[i]), len });
+    if (len >= longSec) long.push({ from: sec(marks[i - 1]), to: sec(marks[i]), len });
   }
   long.sort((a, b) => b.len - a.len);
-  for (const s of long.slice(0, 3)) {
+  if (style && long.length) {
+    // The style's pace: punch in on sentence breaks through every stretch that runs too long.
+    const every = style.recipe.punchSec || style.recipe.maxShotSec;
+    const ats = [];
+    for (const s of long) {
+      const inside = words.filter((w) => w.s >= s.from && w.e <= s.to).map((w) => ({ ...w, s: w.s - s.from, e: w.e - s.from }));
+      for (const t of punchTimes(inside, s.len, every, style.recipe.maxShotSec)) {
+        const at = round2(s.from + t);
+        const clip = main.find((c) => frameAt(at) > c.start + 2 && frameAt(at) < clipEnd(c) - 2);
+        if (clip && rateOf(clip)) ats.push(at);
+      }
+    }
+    const worst = long[0];
+    add('pacing', worst.len >= style.recipe.maxShotSec * 2 ? 'fix' : 'tip', 'style-pace', `${long.length} stretch${long.length === 1 ? '' : 'es'} run${long.length === 1 ? 's' : ''} past ${style.recipe.maxShotSec} s with the same picture`,
+      `${style.name} changes the picture at least every ${style.recipe.maxShotSec} s. The longest is ${worst.len.toFixed(1)} s (${tc(worst.from)}–${tc(worst.to)}).`,
+      { frame: frameAt(worst.from), fix: ats.length ? { kind: 'punches', label: `Punch in ${ats.length === 1 ? 'once' : `${ats.length} times`}, on sentence breaks`, atSecs: ats, zoom: style.recipe.zoom } : null });
+  }
+  for (const s of style ? [] : long.slice(0, 3)) {
     const at = splitPointNear(words, s.from, s.to, (s.from + s.to) / 2);
     const clip = main.find((c) => frameAt(at) > c.start && frameAt(at) < clipEnd(c));
     add('pacing', s.len >= 10 ? 'fix' : 'tip', `long-${Math.round(s.from * 10)}`, `${s.len.toFixed(0)} s with the same picture (${tc(s.from)}–${tc(s.to)})`,
       'On a phone, the picture should change every few seconds. A punch-in on a sentence break changes it without cutting a word.',
       { frame: frameAt(s.from), clipId: clip?.id, fix: clip && rateOf(clip) ? { kind: "split-punch", label: `Punch in at ${tc(at)}`, atSec: round2(at) } : null });
   }
-  if (!long.length && totalSec > 6) add('pacing', 'good', 'moving', 'The picture keeps changing', `No stretch runs ${LONG_SHOT_SEC} s or more without a cut, a cutaway or an animation.`);
+  if (!long.length && totalSec > 6) add('pacing', 'good', 'moving', 'The picture keeps changing', `No stretch runs ${style ? style.recipe.maxShotSec : LONG_SHOT_SEC} s or more without a cut, a cutaway or an animation${style ? `, the ${style.name} pace` : ''}.`);
 
   const pauses = [];
   for (let i = 1; i < words.length; i++) {
@@ -278,7 +300,7 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
     const b = words[i];
     if (a.clipId !== b.clipId) continue;
     const gap = b.s - a.e;
-    if (gap >= PAUSE_SEC) pauses.push({ clipId: a.clipId, fromSrc: round2(a.srcE + TAIL), toSrc: round2(b.srcS - LEAD), at: a.e, gap });
+    if (pauseSec !== null && gap >= pauseSec) pauses.push({ clipId: a.clipId, fromSrc: round2(a.srcE + TAIL), toSrc: round2(b.srcS - LEAD), at: a.e, gap });
   }
   const cuttable = pauses.filter((p) => p.toSrc - p.fromSrc >= 0.2);
   if (cuttable.length) {
@@ -287,7 +309,8 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
     add('pacing', lost >= 1.5 || cuttable.length >= 3 ? 'fix' : 'tip', 'pauses', `${cuttable.length} pause${cuttable.length === 1 ? '' : 's'} with nothing said (${lost.toFixed(1)} s)`,
       `The longest is ${worst.gap.toFixed(1)} s at ${tc(worst.at)}. Cutting them, with a breath left around each word, tightens the pace without losing anything you say.`,
       { frame: frameAt(worst.at), fix: { kind: 'cut-pauses', label: `Cut ${cuttable.length === 1 ? 'it' : 'them'} (−${lost.toFixed(1)} s)`, items: cuttable.map(({ clipId, fromSrc, toSrc }) => ({ clipId, fromSrc, toSrc })) } });
-  } else if (words.length > 10) add('pacing', 'good', 'no-dead-air', 'No dead air between your words', `Every pause is under ${PAUSE_SEC} s.`);
+  } else if (words.length > 10 && pauseSec === null) add('pacing', 'good', 'pauses-kept', 'Your pauses stay', `${style.name} lets moments breathe.`);
+  else if (words.length > 10) add('pacing', 'good', 'no-dead-air', 'No dead air between your words', `Every pause is under ${pauseSec} s.`);
   const target = Number(dna?.targetLengthSec) || 0;
   if (target && totalSec > target * 1.4 && totalSec - target > 10) {
     add('pacing', 'tip', 'long-edit', `It runs ${Math.round(totalSec)} s; your usual length is ${Math.round(target)} s`, 'Shorter videos are watched to the end more often. Look for a point you make twice, or a warm-up you can drop.');
@@ -295,13 +318,15 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
   if (words.length > 20) {
     const talk = words.reduce((s, w) => s + (w.e - w.s), 0);
     const wps = words.length / Math.max(1, totalSec);
-    if (wps < 1.8 && talk / Math.max(1, totalSec) < 0.6) add('pacing', 'tip', 'slow-talk', `About ${wps.toFixed(1)} words a second`, 'That is slow for short video. Cutting pauses and repeats brings it up.');
+    if (wps < 1.8 && talk / Math.max(1, totalSec) < 0.6 && pauseSec !== null) add('pacing', 'tip', 'slow-talk', `About ${wps.toFixed(1)} words a second`, 'That is slow for short video. Cutting pauses and repeats brings it up.');
   }
 
   // -- Captions.
   const spoken = caps.filter((c) => roleOf(c) === 'caption' && String(c.text || '').trim());
   const talkSec = words.reduce((s, w) => s + (w.e - w.s), 0);
-  if (words.length >= 4 && !spoken.length) {
+  if (style && !style.recipe.captions && !spoken.length) {
+    if (words.length >= 4) add('captions', 'good', 'few-words', 'Text kept to a minimum', `As ${style.name} wants.`);
+  } else if (words.length >= 4 && !spoken.length) {
     add('captions', 'fix', 'no-captions', 'Nothing you say is captioned', 'Captions keep people who watch with the sound off, and highlight what matters.', { fix: { kind: 'auto-captions', label: 'Add captions from the transcript' } });
   } else if (words.length >= 4) {
     let covered = 0;
@@ -321,7 +346,7 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
 
   // -- Sound.
   const music = audio.filter((c) => c.assetId);
-  if (!music.length && totalSec > 5) add('sound', 'tip', 'no-music', 'No music or sound effects', 'Quiet music under your voice and a pop on the key moments make a video feel finished.', { fix: { kind: 'soundtrack', label: 'Make a soundtrack' } });
+  if (!music.length && totalSec > 5) add('sound', 'tip', 'no-music', 'No music or sound effects', 'Quiet music under your voice and a pop on the key moments make a video feel finished.', { fix: { kind: 'soundtrack', label: style ? `Make ${/^[aeiou]/.test(style.recipe.mood) ? 'an' : 'a'} ${style.recipe.mood} soundtrack` : 'Make a soundtrack', mood: style?.recipe.mood || null } });
   else if (music.some((c) => c.soundtrack)) add('sound', 'good', 'soundtrack', 'Music follows the cut', 'It is made again when the edit changes, and dips under your voice.');
   const muted = main.filter((c) => (c.volume ?? 1) < 0.2 && words.some((w) => w.clipId === c.id));
   if (muted.length) add('sound', 'fix', 'muted', `${muted.length} shot${muted.length === 1 ? ' has' : 's have'} your voice turned almost off`, `From ${tc(sec(muted[0].start))}. If that wasn't on purpose, turn it back up.`, { frame: muted[0].start, clipId: muted[0].id, fix: { kind: 'volume', label: 'Turn your voice back up', clipIds: muted.map((c) => c.id), value: 1 } });
@@ -354,13 +379,34 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
     if (notes.filter((n) => n.area === 'finish').length >= 6) break;
   }
   const pic = pictureOf(look);
-  if (isNeutral(pic)) {
+  const wantLook = style && styleLook(style, look);
+  const offStyle = wantLook && Object.entries(wantLook).filter(([k, v]) => k !== 'editStyle' && JSON.stringify(k === 'picture' ? pic : look?.[k] ?? null) !== JSON.stringify(k === 'picture' ? pictureOf({ picture: v }) : v));
+  if (offStyle?.length) {
+    const what = [...new Set(offStyle.map(([k]) => (k === 'picture' ? 'the colour' : 'the captions')))].join(' and ');
+    add('finish', 'tip', 'style-look', `${what.charAt(0).toUpperCase()}${what.slice(1)} aren’t in the ${style.name} style yet`, `The style: ${describeStyleLook(wantLook)}.`, { fix: { kind: 'look', label: 'Use the style’s captions and colour', patch: wantLook } });
+  } else if (style) add('finish', 'good', 'style-look', `In the ${style.name} style`, describeStyleLook(wantLook));
+  else if (isNeutral(pic)) {
     const pop = PICTURE_PRESETS.find(([id]) => id === 'pop')[2];
     add('finish', 'tip', 'picture', 'The picture is as shot', 'A touch more contrast and colour makes phone footage look finished. You can tune it in Finishing touches.', { fix: { kind: 'look', label: 'Give it a little pop', patch: { picture: { ...pop } } } });
   } else add('finish', 'good', 'graded', 'The picture has a finish', describePicture(pic));
   if (!issues.length) add('finish', 'good', 'clean', 'No technical problems', 'No gaps, overlaps, missing footage or cuts in the middle of a word.');
 
-  return summarize(notes, { totalSec, words: words.length, talkSec, pauses: cuttable.length });
+  const out = summarize(notes, { totalSec, words: words.length, talkSec, pauses: cuttable.length });
+  if (style) {
+    // "Apply the style": everything the style asks of the edit, in one step Undo takes back.
+    // (Its music is its own note: making a soundtrack is a step of its own.)
+    const ids = ['style-look', 'pauses', 'style-pace', 'no-captions', 'caption-gaps'];
+    out.style = { id: style.id, name: style.name, fixes: notes.filter((n) => ids.includes(n.id) && n.fix && n.level !== 'good').map((n) => n.fix) };
+  }
+  return out;
+}
+
+function describeStyleLook(l) {
+  const parts = [`${l.captionStyle} captions`];
+  if (l.keyWords) parts.push('key words highlighted');
+  if (l.captionSize && l.captionSize !== 1) parts.push(`${Math.round(l.captionSize * 100)}% size`);
+  parts.push(describePicture(pictureOf(l)).toLowerCase());
+  return parts.join(', ');
 }
 
 function summarize(notes, stats) {
@@ -419,7 +465,9 @@ export function applyFix(fixes, { timeline, project, assets, transcripts = new M
   const assetOfClip = (id) => mainOf(src).find((c) => c.id === id)?.assetId || null;
   // 1. Pin every place to the footage.
   const list = [];
-  for (const fx of (Array.isArray(fixes) ? fixes : [fixes]).filter(Boolean)) {
+  const flat = (Array.isArray(fixes) ? fixes : [fixes]).filter(Boolean)
+    .flatMap((f) => (f.kind === 'punches' ? (f.atSecs || []).map((atSec) => ({ kind: 'split-punch', atSec, zoom: f.zoom })) : [f]));
+  for (const fx of flat) {
     const f = { ...fx };
     if (f.kind === 'cut-range') {
       const from = secondsToFrames(f.fromSec, r);
@@ -489,8 +537,11 @@ export function applyFix(fixes, { timeline, project, assets, transcripts = new M
         const c = aRate && holding(tl, at.assetId, at.srcSec, aRate);
         if (!c) break;
         const f = c.start + Math.round(((at.srcSec - framesToSeconds(c.srcIn, aRate)) * fps(r)));
+        // Right next to a cut (a pause cut there, say), the picture changes already.
+        const near = secondsToFrames(0.6, r);
+        if (f - c.start < near || clipEnd(c) - f < near) break;
         const before = mainOf(tl).length;
-        tl = splitPunch(tl, f, { assetRate: aRate, rate: r });
+        tl = splitPunch(tl, f, { assetRate: aRate, rate: r, zoom: fix.zoom || 1.12 });
         if (mainOf(tl).length > before) done.push(`punch-in at ${formatSeconds(framesToSeconds(f, r))}`);
         break;
       }

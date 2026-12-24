@@ -12,6 +12,8 @@ import { hasClaudeKey, reviewWithClaude } from '../ai-claude.js';
 import { formatSeconds, secondsToFrames, framesToSeconds } from '../time.js';
 import { editDuration } from '../timeline.js';
 import { lookFor, captionPlace, CAPTION_SIZE_RANGE, CAPTION_Y_RANGE } from '../look.js';
+import { styleChooser } from './styles-ui.js';
+import { styleById, styleLook } from '../edit-styles.js';
 import { pictureOf, isNeutral, PICTURE_PRESETS, PICTURE_RANGE, DEFAULT_PICTURE, describePicture } from '../picture.js';
 
 const MARK = { fix: '!', tip: '•', good: '✓' };
@@ -40,7 +42,25 @@ export function editorNotesPanel(ctx) {
     const tl = ctx.timeline();
     report = reviewEdit({ timeline: tl, project, assets: ctx.assets(), transcripts: await ctx.transcripts(), look: lookFor(project, tl, project.look), dna: ctx.dna() });
     paint();
+    chooser.paint();
   }
+
+  // Your editing style: the notes judge the edit by it; "Apply the style" does all it asks.
+  const chooser = styleChooser({
+    project: ctx.project,
+    report: () => report,
+    setStyle: async (id) => {
+      const s = styleById(id);
+      // Picking a style brings its captions and colour at once; "Apply the style" then does the
+      // edit (pause cuts, punch-ins, captions).
+      const look = ctx.project.look || {};
+      await ctx.apply(ctx.timeline(), s ? `Editing style: ${s.name}, with its captions and colour. The notes now judge the edit by it. Undo takes it back.` : 'No editing style. Undo takes it back.', s ? styleLook(s, look) : { editStyle: null });
+      await refresh();
+    },
+    applyStyle: async () => {
+      if (report?.style?.fixes?.length) await runFixes(report.style.fixes, document.getElementById('edit-style-apply'));
+    },
+  });
 
   function paint() {
     const fixes = report.notes.filter((n) => n.fix && n.level !== 'good');
@@ -169,6 +189,7 @@ export function editorNotesPanel(ctx) {
 
   const el = h('details', { class: 'panel editor-notes', id: 'editor-notes', open: true },
     h('summary', { class: 'panel-title' }, "Editor's notes"),
+    chooser.el,
     h('div', { class: 'review-head' }, scoreEl, h('div', { class: 'row-actions' }, fixAllBtn, h('label', { class: 'check small' }, showGood, ' Show what works'))),
     areasEl,
     listEl,

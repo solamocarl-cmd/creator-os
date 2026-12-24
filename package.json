@@ -25,6 +25,7 @@
     "e2e:brand": "node tests/e2e/brand.cjs",
     "e2e:safe": "node tests/e2e/safe.cjs",
     "e2e:editor": "node tests/e2e/editor.cjs",
+    "e2e:styles": "node tests/e2e/styles.cjs",
     "addons": "node tools/build-addons.mjs"
   },
   "engines": {
