@@ -52,7 +52,7 @@ const REVIEW_ANSWER = {
     { area: 'finish', level: 'good', title: 'Framing is steady', why: 'In every sampled frame.', atSec: -1 },
   ],
   actions: [
-    { type: 'punch_in', atSec: 4.2, toSec: -1, text: '', value: '', why: 'Change the picture on the second point.' },
+    { type: 'punch_in', atSec: 7.4, toSec: -1, text: '', value: '', why: 'Change the picture on the second point.' },
     { type: 'title_card', atSec: -1, toSec: -1, text: 'Stop ruining leg day', value: '', why: 'States the promise.' },
     { type: 'picture', atSec: -1, toSec: -1, text: '', value: 'warm', why: 'Warmer skin tones.' },
     { type: 'caption_style', atSec: -1, toSec: -1, text: '', value: 'not-a-style', why: 'Invalid: must be dropped.' },
