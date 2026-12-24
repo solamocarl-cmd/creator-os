@@ -29,6 +29,8 @@ import { goalFields } from './goal-ui.js';
 import { goalById } from '../goals.js';
 import { editorNotesPanel, finishingPanel } from './editor-ai.js';
 import { trimClip } from '../review.js';
+import { safeZonesBar, mixerPanel, revisionsPanel } from './editor-tools.js';
+import { importFiles } from './footage.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -553,31 +555,34 @@ async function timelineTab(body, project, { show }) {
       if (player.playing) playBtn.click();
       player.seek(f);
     },
-    apply: async (next, message, lookPatch) => {
-      tl = next;
-      if (lookPatch) {
-        project.look = { ...(project.look || {}), ...lookPatch };
-        await saveProject(project);
-        player.setProject(project);
-        await repaintLook();
-      }
-      await commit(message);
-    },
-    frames: async (times) => {
-      // Pictures of the edit as it plays here: footage, grade, captions and all.
-      if (player.playing) playBtn.click();
-      const keep = player.frame;
-      const out = [];
-      for (const sec of times) {
-        await player.seek(secondsToFrames(sec, r));
-        const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
-        if (blob) out.push({ sec, blob });
-      }
-      await player.seek(keep);
-      return out;
-    },
+    apply: (next, message, lookPatch) => applyEdit(next, message, lookPatch),
+    frames: (times) => framesAt(times),
     soundtrack: async (mood) => soundUi.make?.(mood),
   });
+  // One undoable step: a new timeline, and the look too when a fix changed it.
+  async function applyEdit(next, message, lookPatch) {
+    tl = next;
+    if (lookPatch) {
+      project.look = { ...(project.look || {}), ...lookPatch };
+      await saveProject(project);
+      player.setProject(project);
+      await repaintLook();
+    }
+    await commit(message);
+  }
+  async function framesAt(times) {
+    // Pictures of the edit as it plays here: footage, grade, captions and all.
+    if (player.playing) playBtn.click();
+    const keep = player.frame;
+    const out = [];
+    for (const sec of times) {
+      await player.seek(secondsToFrames(sec, r));
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
+      if (blob) out.push({ sec, blob });
+    }
+    await player.seek(keep);
+    return out;
+  }
   // Finishing touches: the picture and the captions' size and height.
   const finishing = finishingPanel({
     project,
@@ -599,18 +604,57 @@ async function timelineTab(body, project, { show }) {
     lookPanel.replaceWith(fresh);
     lookPanel = fresh;
     finishing.repaint();
+    safe.refresh();
   }
+  // Safe zones over the preview, the mixer by the tracks, and the revisions list.
+  const canvasWrap = h('div', { class: 'canvas-wrap' }, canvas);
+  const safe = safeZonesBar({
+    project,
+    timeline: () => tl,
+    canvas,
+    wrap: canvasWrap,
+    saveLook: async (patch, message) => {
+      project.look = { ...(project.look || {}), ...patch };
+      await saveProject(project);
+      player.setProject(project);
+      await repaintLook();
+      await commit(message);
+    },
+  });
+  const mixer = mixerPanel({ timeline: () => tl, apply: (next, message) => applyEdit(next, message) });
+  let markRange = null;
+  const revisions = revisionsPanel({
+    project,
+    rate: r,
+    timeline: () => tl,
+    assets: () => amap,
+    transcripts: transcriptsNow,
+    playhead: () => player.frame,
+    selected: () => (selected ? findClip(tl, selected)?.clip || null : null),
+    seek: (f) => {
+      if (player.playing) playBtn.click();
+      player.seek(f);
+    },
+    apply: (next, message, lookPatch) => applyEdit(next, message, lookPatch),
+    frames: (times) => framesAt(times),
+    saveProject: () => saveProject(project),
+    mark: (range) => {
+      markRange = range;
+      paintMark();
+    },
+  });
 
   body.append(
     h('div', { class: 'tl-layout' },
-      h('section', { class: 'panel player' }, frameRow, h('div', { class: 'canvas-wrap' }, canvas),
+      h('section', { class: 'panel player' }, frameRow, canvasWrap, safe.el,
         h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn)),
         scrub),
       inspector),
     notes.el,
+    revisions.el,
     lookPanel,
     finishing.el,
-    h('section', { class: 'panel' },
+    h('section', { class: 'panel tl-drop', id: 'tracks-panel', ondragover: onTracksDragOver, ondragleave: (e) => !e.currentTarget.contains(e.relatedTarget) && e.currentTarget.classList.remove('drag-over'), ondrop: onTracksDrop },
       h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Tracks'),
         h('div', { class: 'head-actions' },
           h('button', { class: 'btn btn-small', onclick: () => addClip('main') }, '+ Shot'),
@@ -633,7 +677,9 @@ async function timelineTab(body, project, { show }) {
             tl = res.timeline;
             await commit(`${res.added} captions from the transcript. Hand-made captions were kept.`);
           } }, 'Captions from transcript'))),
-      h('div', { class: 'tl-scroll' }, tracksEl)),
+      h('div', { class: 'tl-scroll' }, tracksEl),
+      h('p', { class: 'small muted tl-drop-hint' }, 'Drop videos or music here: on a track at the moment you want, or on the main track to add a shot at the end.'),
+      mixer.el),
     h('section', { class: 'panel' }, versionsEl),
   );
 
@@ -674,6 +720,7 @@ async function timelineTab(body, project, { show }) {
   });
   await player.load();
   notes.refresh().catch(() => {});
+  safe.refresh();
   player.onEnd = () => (playBtn.textContent = 'Play');
   playBtn.addEventListener('click', async () => {
     if (player.playing) {
@@ -893,13 +940,83 @@ async function timelineTab(body, project, { show }) {
     paintInspector();
     if (message) toast(message);
     if (soundtrackStale(tl)) followCut();
+    mixer.repaint();
     refreshNotes();
   }
   // The notes follow the edit, a moment after each change.
   let notesTimer = null;
   function refreshNotes() {
     clearTimeout(notesTimer);
-    notesTimer = setTimeout(() => document.body.contains(canvas) && notes.refresh().catch(() => {}), 250);
+    notesTimer = setTimeout(() => {
+      if (!document.body.contains(canvas)) return;
+      notes.refresh().catch(() => {});
+      safe.refresh();
+      revisions.refresh().catch(() => {});
+    }, 250);
+  }
+
+  // The marked part for a revision, over the tracks.
+  function paintMark() {
+    const lane = tracksEl.querySelector('.tl-lane-overlay');
+    if (!lane) return;
+    lane.querySelector('.tl-mark')?.remove();
+    if (!markRange) return;
+    const T = total();
+    const w = Math.max(0.4, ((markRange.to - markRange.from) / T) * 100);
+    lane.append(h('div', { class: 'tl-mark', id: 'tl-mark', style: { left: `${(markRange.from / T) * 100}%`, width: `${w}%` } }));
+  }
+
+  // Drag videos or music from your computer straight onto the tracks.
+  function dropTarget(e) {
+    const row = e.target.closest?.('.tl-row');
+    const idx = row ? [...tracksEl.querySelectorAll('.tl-row:not(.tl-ruler):not(.tl-overlay)')].indexOf(row) : -1;
+    const lane = row?.querySelector('.tl-lane');
+    let frame = player.frame;
+    if (lane) {
+      const rect = lane.getBoundingClientRect();
+      frame = Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))) * total());
+    }
+    return { trackId: idx >= 0 ? tl.tracks[idx]?.id : null, frame };
+  }
+  function onTracksDragOver(e) {
+    if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    e.currentTarget.classList.add('drag-over');
+  }
+  async function onTracksDrop(e) {
+    e.currentTarget.classList.remove('drag-over');
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => /^(video|audio)\//.test(f.type) || /\.(mp4|mov|m4v|webm|mkv|mp3|m4a|wav|aac|ogg)$/i.test(f.name));
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    if (!files.length) return toast('Drop video or audio files here.', 'error', 4000);
+    const target = dropTarget(e);
+    toast(`Importing ${files.length} file${files.length === 1 ? '' : 's'}…`, 'ok', 2500);
+    const added = [];
+    let at = target.frame;
+    for (const file of files) {
+      const audio = /^audio\//.test(file.type) || /\.(mp3|m4a|wav|aac|ogg)$/i.test(file.name);
+      let trackId = target.trackId;
+      if (!trackId || (audio && trackId !== 'audio') || (!audio && trackId === 'audio') || trackId === 'captions' || trackId === 'fx') trackId = audio ? 'audio' : 'broll';
+      const role = trackId === 'main' ? 'source' : audio ? 'music' : 'broll';
+      const [a] = await importFiles([file], role, (asset, err) => err && toast(`Couldn't import ${file.name}: ${err.message}`, 'error', 7000));
+      if (!a) continue;
+      assets.push(a);
+      amap.set(a.id, a);
+      const t = getTrack(tl, trackId);
+      const full = secondsToFrames(a.durationSec, a.rate, 'floor');
+      const len = trackId === 'main' || trackId === 'audio' ? full : Math.min(secondsToFrames(3, a.rate), full);
+      const start = trackId === 'main' ? Math.max(0, ...t.clips.map(clipEnd)) : at;
+      const c = { id: uid('c'), title: a.title, assetId: a.id, srcIn: 0, srcOut: Math.max(1, len), start, duration: sourceDuration(0, Math.max(1, len), a.rate, r), zoom: 1, text: '', volume: trackId === 'audio' ? 0.3 : 1 };
+      t.clips.push(c);
+      if (trackId !== 'main') at = start + c.duration;
+      added.push(`${a.title} on ${trackInfo(trackId).name}`);
+      selected = c.id;
+    }
+    if (added.length) {
+      await player.update(tl, amap);
+      await commit(`Added ${added.join(', ')}. Undo takes it back.`);
+    }
   }
 
   // The soundtrack follows the cut: a moment after an edit changes it, the music and sound
@@ -974,6 +1091,7 @@ async function timelineTab(body, project, { show }) {
     const ph = h('div', { class: 'playhead', 'aria-hidden': 'true' });
     ph.style.left = `${(player.frame / T) * 100}%`;
     tracksEl.append(h('div', { class: 'tl-row tl-overlay' }, h('div', { class: 'tl-label' }), h('div', { class: 'tl-lane-overlay' }, ph)));
+    paintMark();
   }
 
   function paintInspector() {
@@ -1321,6 +1439,13 @@ async function timelineTab(body, project, { show }) {
         else stepHistory(undoStack, redoStack, 'Undone');
         return;
       }
+    }
+    // I and O mark a part of the timeline for a revision.
+    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && (e.key === 'i' || e.key === 'o')) {
+      e.preventDefault();
+      if (e.key === 'i') revisions.markIn();
+      else revisions.markOut();
+      return;
     }
     if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (typing || t instanceof HTMLButtonElement) return;

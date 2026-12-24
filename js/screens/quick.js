@@ -16,9 +16,24 @@ import { blackPicture, blackPictureNotice } from './convert-ui.js';
 import { hasClaudeKey } from '../ai-claude.js';
 import { formatSeconds } from '../time.js';
 import { MOODS } from '../soundtrack.js';
+import { editLog, lengthChange } from '../edit-stats.js';
+
+// The crew: who does each step, as an editor would say it.
+const CREW = {
+  transcribe: ['Transcriber', 'Listens to every word'],
+  measure: ['Analyst', 'Measures pauses and loudness'],
+  edit: ['Cutter', 'Picks the hook, cuts retakes and pauses'],
+  assemble: ['Captions & sound', 'Captions, cards, music and effects'],
+  render: ['Renderer', 'Makes the MP4 and checks it'],
+  caption: ['Writer', 'Writes the post caption'],
+};
+const clock = (ms) => {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+};
 
 // The run in progress (it outlives the screen). listeners repaint whichever screen shows it.
-const run = { active: false, steps: new Map(), part: null, posts: [], error: null, listeners: new Set(), startedAt: 0 };
+const run = { active: false, steps: new Map(), part: null, posts: [], error: null, listeners: new Set(), startedAt: 0, log: [], stats: null };
 const emit = () => run.listeners.forEach((fn) => fn());
 export const quickRunning = () => run.active;
 
@@ -42,15 +57,31 @@ async function start(asset, opts) {
   run.posts = [];
   run.error = null;
   run.startedAt = Date.now();
+  run.log = [];
+  run.stats = null;
   emit();
-  const onStep = (id, st, message, fraction) => {
+  const say = (who, text) => run.log.push({ t: Date.now() - run.startedAt, who, text });
+  const onStep = (id, st, message, fraction, facts) => {
+    const was = run.steps.get(id)?.state;
     run.steps.set(id, { state: st, message: message || '', fraction });
+    const who = CREW[id]?.[0] || id;
+    // The log: each crew member starting and finishing, and what the edit did.
+    if (st !== was) {
+      if (st === 'running') say(who, message || 'Started');
+      else if (st === 'done' || st === 'skipped') say(who, message || 'Done');
+    }
+    if (facts) {
+      run.stats = facts;
+      for (const line of editLog(facts)) say('Editor', line);
+    }
     emit();
   };
   try {
     if (opts.shorts > 1) {
       run.posts = await makeShorts(asset, { count: opts.shorts, formatId: opts.formatId, lengthSec: opts.lengthSec, action: opts.action, useClaude: opts.useClaude, sound: opts.sound, onStep, onPart: (i, n, seg) => {
         run.part = { i, n, title: seg.title };
+        run.stats = null;
+        run.log.push({ t: Date.now() - run.startedAt, who: 'Planner', text: `Post ${i + 1} of ${n}: “${seg.title}”` });
         for (const id of ['edit', 'assemble', 'render', 'caption']) run.steps.set(id, { state: 'waiting', message: '' });
         emit();
       } });
@@ -68,8 +99,28 @@ async function start(asset, opts) {
     toast(e.message, 'error', 9000);
   } finally {
     run.active = false;
+    run.endedAt = Date.now();
     emit();
   }
+}
+
+// The counters: what the edit has done so far.
+function counters(st) {
+  const box = (id, n, label) => h('div', { class: 'crew-count', dataset: { count: id } }, h('strong', null, st ? String(n) : '–'), h('span', { class: 'small muted' }, label));
+  return h('div', { class: 'crew-counts', id: 'quick-counts' },
+    box('cuts', st?.cuts, 'cuts'), box('captions', st?.captions, 'captions'), box('sfx', st?.sfx, 'sound effects'), box('graphics', (st?.animations || 0) + (st?.cards || 0), 'graphics'));
+}
+
+// "Edit done": the recording's length and the post's, and what was done to get there.
+export function editDoneCard(post) {
+  const st = post.edit;
+  const len = lengthChange(st);
+  return h('section', { class: 'panel edit-done', dataset: { post: post.id } },
+    h('p', { class: 'eyebrow' }, 'Edit done'),
+    h('p', { class: 'edit-done-len' }, h('strong', { class: 'mono' }, len.text), len.shorter ? h('span', { class: 'small muted' }, ` · ${len.shorter}% shorter`) : null),
+    counters(st),
+    h('ul', { class: 'small edit-done-log' }, ...editLog(st).map((l) => h('li', null, l))),
+    h('div', { class: 'actions' }, h('button', { class: 'btn btn-small', onclick: () => state.openProject(post.projectId, 'timeline') }, 'Open the edit to fine-tune it')));
 }
 
 export async function renderQuick(view) {
@@ -193,24 +244,38 @@ export async function renderQuick(view) {
     progress.hidden = false;
     const total = STEPS.length;
     const doneN = [...run.steps.values()].filter((s) => s.state === 'done').length;
-    progress.replaceChildren(
+    // (replaceChildren would print a null as the word "null": leave the empty parts out.)
+    progress.replaceChildren(...[
       h('h2', { class: 'panel-title' }, run.active ? (run.part ? `Making post ${run.part.i + 1} of ${run.part.n}: “${run.part.title}”` : 'Making your video') : run.error ? 'Stopped' : 'Done'),
       h('div', { class: 'guide-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-valuenow': doneN }, h('span', { style: `width:${(doneN / total) * 100}%` })),
-      h('ol', { class: 'quick-steps' }, STEPS.map(([id, label]) => {
+      h('p', { class: 'small muted mono quick-clock', id: 'quick-clock' }, `${run.active ? 'Working' : 'Took'} ${clock((run.active ? Date.now() : run.endedAt || Date.now()) - run.startedAt)}`),
+      // The crew at work: each step is someone, with what they're doing right now.
+      h('ol', { class: 'quick-steps crew', id: 'quick-crew' }, STEPS.map(([id, label]) => {
         const s = run.steps.get(id) || { state: 'waiting' };
-        return h('li', { class: `quick-step is-${s.state}`, dataset: { step: id } },
-          h('span', { class: 'quick-dot', 'aria-hidden': 'true' }, s.state === 'done' ? '✓' : s.state === 'running' ? '…' : ''),
-          h('span', null, h('strong', null, label), s.message ? h('span', { class: 'muted small' }, ` ${s.message}${s.state === 'running' && s.fraction ? ` (${Math.round(s.fraction * 100)}%)` : ''}`) : null));
+        const [who, does] = CREW[id] || [label, ''];
+        return h('li', { class: `quick-step crew-card is-${s.state}`, dataset: { step: id } },
+          h('span', { class: 'quick-dot crew-avatar', 'aria-hidden': 'true' }, s.state === 'done' ? '✓' : who.charAt(0)),
+          h('span', { class: 'crew-text' },
+            h('strong', null, who), h('span', { class: 'small muted crew-does' }, ` · ${label}`),
+            h('span', { class: 'small crew-now' }, s.state === 'waiting' ? does : `${s.message || (s.state === 'done' ? 'Done' : 'Working')}${s.state === 'running' && s.fraction ? ` (${Math.round(s.fraction * 100)}%)` : ''}`),
+            s.state === 'running' && s.fraction ? h('span', { class: 'crew-bar' }, h('span', { style: `width:${Math.round(s.fraction * 100)}%` })) : null));
       })),
+      counters(run.stats),
+      run.log.length ? h('details', { class: 'quick-log', id: 'quick-log', open: true },
+        h('summary', { class: 'small' }, `What the editor did (${run.log.length})`),
+        h('ol', { class: 'small mono' }, ...run.log.slice(-40).map((l) => h('li', null, h('span', { class: 'muted' }, clock(l.t)), ' ', h('strong', null, l.who), ' ', l.text)))) : null,
       run.error ? h('div', { class: 'panel-inner' },
         h('p', { class: 'error-text' }, run.error.message),
-        run.error.projectId ? h('button', { class: 'btn btn-small', onclick: () => state.openProject(run.error.projectId, 'qa') }, 'Open the edit to fix it') : null) : null);
+        run.error.projectId ? h('button', { class: 'btn btn-small', onclick: () => state.openProject(run.error.projectId, 'qa') }, 'Open the edit to fix it') : null) : null,
+    ].filter(Boolean));
     goBtn.disabled = run.active || !chosen;
     if (!run.active && run.posts.length && !results.childElementCount) {
       results.append(h('h2', { class: 'section-title' }, run.posts.length > 1 ? 'Your posts' : 'Your post'));
       for (const post of run.posts) {
         const fresh = await get('posts', post.id);
-        if (fresh) results.append(await postCard(fresh, { onChange: () => state.go('today') }));
+        if (!fresh) continue;
+        if (fresh.edit) results.append(editDoneCard(fresh));
+        results.append(await postCard(fresh, { onChange: () => state.go('today') }));
       }
       results.append(h('div', { class: 'actions' },
         h('button', { class: 'btn', onclick: () => state.go('today') }, 'See all ready posts'),
@@ -254,7 +319,15 @@ export async function renderQuick(view) {
   paintRun();
   const listener = () => paintRun();
   run.listeners.add(listener);
+  // The clock ticks while it works.
+  const tick = setInterval(() => {
+    const c = view.querySelector('#quick-clock');
+    if (c && run.active) c.textContent = `Working ${clock(Date.now() - run.startedAt)}`;
+  }, 1000);
   if (p.shorts && chosen) shortsSel.value = String(Math.min(3, Math.max(1, shortsAvailable(chosen, lengthSec))));
   paintPicked();
-  return () => run.listeners.delete(listener);
+  return () => {
+    run.listeners.delete(listener);
+    clearInterval(tick);
+  };
 }

@@ -21,6 +21,7 @@ import { renderInBrowser, saveBrowserRender } from './render-browser.js';
 import { findRetakes, joinWords, cleanWords } from './words.js';
 import { formatById, formatDna, localCaption, pickSegments, shortTitle } from './posts.js';
 import { slugify } from './ui.js';
+import { editStats } from './edit-stats.js';
 
 export const STEPS = [
   ['transcribe', 'Hear what you say'],
@@ -86,7 +87,8 @@ function autoApprove(s, goal = null) {
  * opts: { formatId, lengthSec, range: {start,end}|null, title, brief, action, useClaude, onStep, prepared, sound }
  * sound: false for no soundtrack, a mood id or 'asset:<id>' to choose the music, else as the blueprint says.
  * action: what viewers should do at the end (the end card), optional.
- * onStep(stepId, 'running'|'done'|'skipped', message, fraction).
+ * onStep(stepId, 'running'|'done'|'skipped', message, fraction, facts). facts, once the edit
+ * is put together: editStats (what the edit did), for the live view.
  */
 export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null, sound = null } = {}) {
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
@@ -94,7 +96,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   const format = formatById(formatId);
   // The format says what the video is for; the edit is cut toward that goal.
   const goal = format.goal ? { id: format.goal, action: format.goal === 'tidy' ? '' : String(action || '').trim(), audience: '' } : null;
-  const step = (id, st, msg, f) => onStep(id, st, msg, f);
+  const step = (id, st, msg, f, facts) => onStep(id, st, msg, f, facts);
   const { words, notes } = prepared || await prepare(asset, step);
   const notesOut = [...notes];
   const inRange = range && words ? words.filter((w) => w.s >= range.start - 0.05 && w.e <= range.end + 0.05) : words;
@@ -130,6 +132,8 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   }
   const proj = await get('projects', project.id);
   let soundNote = '';
+  let sfxCount = 0;
+  let moodLabel = '';
   const { version, timeline } = await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
     const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
     const captions = { projectRate: proj.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids), brief: [brief, title].filter(Boolean).join(' '), action };
@@ -143,6 +147,8 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
         step('assemble', 'running', 'Making the music and sound effects');
         const r = await buildSoundtrack(proj, { sound: { music: typeof sound === 'string' ? sound : st.music || 'auto', sfx: st.sfx !== false } });
         if (r.timeline) tl = r.timeline;
+        sfxCount = r.sfx?.length || 0;
+        moodLabel = r.mood ? MOODS.find((m) => m.id === r.mood)?.label || r.mood : r.musicTitle || '';
         if (!r.none) soundNote = `${r.mood ? `${MOODS.find((m) => m.id === r.mood)?.label || r.mood} music` : r.musicTitle ? `“${r.musicTitle}”` : 'Sound'}${r.sfx.length ? ` + ${r.sfx.length} sound effect${r.sfx.length === 1 ? '' : 's'}` : ''}`;
       } catch (e) {
         notesOut.push(`No soundtrack this time (${e.message}).`);
@@ -156,7 +162,8 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   const errors = issues.filter((i) => i.severity === 'error');
   if (errors.length) throw Object.assign(new Error(`The edit needs a fix before it can be made: ${errors[0].message}`), { projectId: proj.id });
   const capCount = timeline.tracks.find((t) => t.id === 'captions')?.clips.length || 0;
-  step('assemble', 'done', `${capCount ? `${capCount} captions` : 'No captions (no transcript)'}${soundNote ? `, ${soundNote}` : ''}`);
+  const stats = editStats(timeline, { rate: proj.rate, fromSec: range ? range.end - range.start : asset.durationSec, summary: bp.summary, sfx: sfxCount, mood: moodLabel });
+  step('assemble', 'done', `${capCount ? `${capCount} captions` : 'No captions (no transcript)'}${soundNote ? `, ${soundNote}` : ''}`, 1, stats);
 
   // Render.
   step('render', 'running', 'Starting');
@@ -215,6 +222,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
     sourceAssetId: asset.id,
     range,
     formatId,
+    edit: stats,
     status: 'ready',
     notes: notesOut,
     createdAt: now(),

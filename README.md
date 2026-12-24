@@ -1,4 +1,4 @@
-# Creator OS 4.0
+# Creator OS 4.1
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,17 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.1: finishing like a pro editor
+
+- **Safe zones** (under the preview): guides for **TikTok, Instagram Reels or YouTube Shorts** over the preview (the top bar, the button column, the description), and a check of every caption, card, animation and your handle against them, drawn the way the renders draw them. If something sits under the app's buttons, it says what and when, and one tap moves the captions clear (one Undo takes it back). Captions on vertical videos now stay clear of the button column by default, and a long caption takes another line instead of losing its last words.
+- **One word captions**: a new caption face, one word at a time on a white box that pops in, the key words in your colour. The same in the preview, the browser render and the FFmpeg worker.
+- **Revisions**: mark a part of the timeline (**I** and **O**, the Mark in / Mark out buttons, or the selected clip), say what to change, Add, and collect as many as you like. **Apply all revisions** does them in one step, one Undo. The app does the common ones itself, in English or Tagalog: cut this (*tanggalin*), cut the pauses here, zoom in, show this big, captions bigger, smaller, higher or lower (*palakihin*), one-word captions, music louder or quieter, warmer, cooler, moody, black and white, a title or end card in quotes, a #colour. Anything else goes to Claude with its time range, when you have your own key.
+- **Mixer** (under the tracks): **Voice**, **B-roll sound** and **Music & effects** levels, each moving every clip of its group together, as one undoable step. The music level carries over when the soundtrack is made again for a new cut.
+- **Drag and drop onto the timeline**: drop videos or music from your computer straight onto a track, at the moment you drop them (on the main track, a new shot at the end). They are imported to your library on the way.
+- **Copy an edit as your own style** (Reference Lab, under a measured reference): the app turns how the reference is cut (its pace, its pauses, its captions, its sound, its colour read from its frames) into a style of your own, with your name, colour, caption face and handle. It shows in the library under **My styles** and in the editor's Editing style; the editor's notes judge your edits by it, and a video keeps its style even if you delete it later.
+- **Quick Post, live**: the crew at work (Transcriber, Analyst, Cutter, Captions & sound, Renderer, Writer), each with what it is doing right now, counters for cuts, captions, sound effects and graphics, a log of what the editor did (“Removed 1 retake”, “Cut 7.3 s of pauses”, “Placed 3 sound effects”), a clock, and an **Edit done** card: the recording's length and the post's (“16.9 s → 9.6 s · 43% shorter”), and what was done. The facts stay with the post.
+- **Exported** card after **Render MP4 here**: the video to watch, its length, size, file size, sound and render time, whether it passed its checks, and Share (on phones), Download again and Back to editing.
 
 ## New in 4.0: your primary editor, anytime, anywhere
 
@@ -126,7 +137,7 @@ Host the folder on any HTTPS static host (GitHub Pages works), open it in Chrome
 npm test
 ```
 
-There are 153 unit tests: full backup and restore (the file layout, what is never in it, restoring on another device), the safety checks (storage, offline pack), the editor's notes (finding the problems, every fix applied together without one shifting another, cutting a stretch, frame-by-frame trim, punch-ins), the picture finish (the same in the preview and the FFmpeg worker), caption size and height, the editing style library (15 recipes that only use what the app has, matching a reference to styles, punch-ins between words, applying a style in one step, your brand captions kept), your brand (which look fits a video, the three looks' motion, the word-by-word build, topic key words and emoji, the handle on every frame), tighter cuts (stutters, phrases said twice, false starts, filler phrases, what only looks like them and stays, a point made twice), key words and punch text (which words, when, the frame key, the whoosh), add-on animations (sheets built and phone-safe, which frame shows when, placement, the Animations track, baking, QA, placing them from what you say), music, sound effects, ducking and the mix (every mood: length, no clipping; arranged around the edit with the beat dropping on the cut), magnetic shot removal, captions baked for the worker, the look (caption styles, timing, emoji), goal-driven editing (whole sentences, length, hooks per goal, no cut inside a word), time math, timeline QA, blueprints, render plan, container probing, loudness, word timing and captions, two-device sync, and pasted links (link parsing, tapped cuts, player messages).
+There are 161 unit tests: safe zones (what sits under each platform's buttons, the one-tap fix), one word captions (the word shown, its pop, the frame key), revisions (what the app understands in English and Tagalog, cuts only of a marked stretch, what goes to Claude), your own styles (from a reference's pace, talk and colour; travelling with the video; judged by in the review), what an automatic edit did (the counts, the log, the length change), full backup and restore (the file layout, what is never in it, restoring on another device), the safety checks (storage, offline pack), the editor's notes (finding the problems, every fix applied together without one shifting another, cutting a stretch, frame-by-frame trim, punch-ins), the picture finish (the same in the preview and the FFmpeg worker), caption size and height, the editing style library (15 recipes that only use what the app has, matching a reference to styles, punch-ins between words, applying a style in one step, your brand captions kept), your brand (which look fits a video, the three looks' motion, the word-by-word build, topic key words and emoji, the handle on every frame), tighter cuts (stutters, phrases said twice, false starts, filler phrases, what only looks like them and stays, a point made twice), key words and punch text (which words, when, the frame key, the whoosh), add-on animations (sheets built and phone-safe, which frame shows when, placement, the Animations track, baking, QA, placing them from what you say), music, sound effects, ducking and the mix (every mood: length, no clipping; arranged around the edit with the beat dropping on the cut), magnetic shot removal, captions baked for the worker, the look (caption styles, timing, emoji), goal-driven editing (whole sentences, length, hooks per goal, no cut inside a word), time math, timeline QA, blueprints, render plan, container probing, loudness, word timing and captions, two-device sync, and pasted links (link parsing, tapped cuts, player messages).
 
 Browser tests need Playwright with Chromium, FFmpeg and espeak-ng (for the speech fixture). Make the fixtures and start the server:
 
@@ -162,6 +173,12 @@ npm run e2e:editor
 
 ```bash
 npm run e2e:styles
+```
+
+And 4.1: safe zones (the guides over the preview, captions found under the buttons and fixed in one tap, Undo), one word captions in the preview, the mixer, revisions (I and O marks, three revisions, one only Claude can do with a recorded answer, applied in one step and undone in one), drag and drop onto the B-roll track, and the phone layout. The Quick Post live view and Edit done card are in `npm run e2e:quick`, the Exported card in `npm run e2e`, your own styles in `npm run e2e:styles`.
+
+```bash
+npm run e2e:tools
 ```
 
 And references from links: a stand-in TikTok player that reports its time, an Instagram reel on the manual clock, removing and undoing taps, a blueprint from the tapped pacing, library link cards, and the tap screen on a phone. Platform pages are stubbed, so nothing goes to TikTok, Instagram or Facebook.

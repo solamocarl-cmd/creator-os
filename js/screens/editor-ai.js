@@ -13,7 +13,7 @@ import { formatSeconds, secondsToFrames, framesToSeconds } from '../time.js';
 import { editDuration } from '../timeline.js';
 import { lookFor, captionPlace, CAPTION_SIZE_RANGE, CAPTION_Y_RANGE } from '../look.js';
 import { styleChooser } from './styles-ui.js';
-import { styleById, styleLook } from '../edit-styles.js';
+import { styleLook } from '../edit-styles.js';
 import { pictureOf, isNeutral, PICTURE_PRESETS, PICTURE_RANGE, DEFAULT_PICTURE, describePicture } from '../picture.js';
 
 const MARK = { fix: '!', tip: '•', good: '✓' };
@@ -49,12 +49,13 @@ export function editorNotesPanel(ctx) {
   const chooser = styleChooser({
     project: ctx.project,
     report: () => report,
+    myStyles: () => ctx.dna()?.myStyles || [],
     setStyle: async (id) => {
-      const s = styleById(id);
+      const s = chooser.find(id);
       // Picking a style brings its captions and colour at once; "Apply the style" then does the
       // edit (pause cuts, punch-ins, captions).
       const look = ctx.project.look || {};
-      await ctx.apply(ctx.timeline(), s ? `Editing style: ${s.name}, with its captions and colour. The notes now judge the edit by it. Undo takes it back.` : 'No editing style. Undo takes it back.', s ? styleLook(s, look) : { editStyle: null });
+      await ctx.apply(ctx.timeline(), s ? `Editing style: ${s.name}, with its captions and colour. The notes now judge the edit by it. Undo takes it back.` : 'No editing style. Undo takes it back.', s ? styleLook(s, look) : { editStyle: null, customStyle: null });
       await refresh();
     },
     applyStyle: async () => {
@@ -166,7 +167,7 @@ export function editorNotesPanel(ctx) {
       applyBtn.textContent = 'Applied';
       applyBtn.disabled = true;
     });
-    claudeEl.replaceChildren(
+    claudeEl.replaceChildren(...[
       h('div', { class: 'panel-head' },
         h('h3', { class: 'small strong' }, instruction ? `You asked: “${instruction}”` : `Claude's review · ${res.score}/100`),
         h('span', { class: 'small muted' }, res.model)),
@@ -179,7 +180,8 @@ export function editorNotesPanel(ctx) {
       actions.length ? h('div', { class: 'claude-actions' },
         h('p', { class: 'small strong' }, instruction ? 'What Claude will change:' : 'Changes Claude suggests:'),
         h('ul', { class: 'action-list' }, actions.map((a, i) => h('li', null, h('label', { class: 'check' }, checks[i], ` ${a.label}`), a.why ? h('span', { class: 'small muted' }, ` ${a.why}`) : null))),
-        h('div', { class: 'row-actions' }, applyBtn, h('span', { class: 'small muted' }, 'All in one step: Undo takes it back.'))) : h('p', { class: 'small muted' }, instruction ? 'Nothing to change for that.' : 'No changes suggested.'));
+        h('div', { class: 'row-actions' }, applyBtn, h('span', { class: 'small muted' }, 'All in one step: Undo takes it back.'))) : h('p', { class: 'small muted' }, instruction ? 'Nothing to change for that.' : 'No changes suggested.'),
+    ].filter(Boolean));
   }
   deepBtn.addEventListener('click', () => claude(''));
   askBtn.addEventListener('click', () => ask.value.trim() && claude(ask.value.trim()));

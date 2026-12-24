@@ -101,6 +101,27 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
   check(match[0] === 'fast-retention', `a reference with 1.5 s shots and talk all through matches Fast-paced first (${match.join(', ')})`);
   await page.locator('#style-match').screenshot({ path: path.join(S, 'match.png') });
 
+  // 2b. Copy the reference into a style of your own.
+  await page.click('#copy-style summary');
+  await page.fill('#copy-name', 'Leg day fast');
+  await page.selectOption('#copy-face', 'word');
+  await page.fill('#copy-handle', '@yourname');
+  await settle(page, 400);
+  const prev = await page.textContent('#copy-preview');
+  check(/Cuts every breath and pause/.test(prev) && /one-word captions/i.test(prev) && /@yourname/.test(prev), `the form says what your style will do (${prev.replace(/\s+/g, ' ').slice(0, 160)})`);
+  await page.locator('#copy-style').screenshot({ path: path.join(S, 'copy-style.png') });
+  await page.click('#copy-save');
+  await page.waitForFunction(() => /Saved/.test(document.querySelector('#copy-status')?.textContent || ''), null, { timeout: 8000 });
+  await settle(page, 600);
+  const saved = await page.evaluate(async () => {
+    const dna = await (await import('./js/store.js')).activeDna();
+    return { n: (dna.prefs.myStyles || []).length, mine: dna.prefs.myStyles?.[0], editStyle: dna.prefs.look?.editStyle };
+  });
+  check(saved.n === 1 && saved.mine.name === 'Leg day fast' && saved.mine.recipe.look.captionStyle === 'word' && saved.mine.recipe.look.handle === 'yourname' && saved.mine.recipe.maxShotSec <= 2.2, `saved in your Editing DNA, with the reference's pace (${JSON.stringify(saved.mine?.recipe).slice(0, 160)})`);
+  check(saved.editStyle === saved.mine.id, 'and new videos start in it');
+  check(await page.isVisible('#style-library [data-group="mine"].on') && await page.isVisible(`#style-library [data-style="${saved.mine.id}"]`), 'the library opens on My styles, with your card');
+  await page.locator('#style-library').screenshot({ path: path.join(S, 'my-styles.png') });
+
   // 3. Use on a video, then the editor.
   await page.click('#style-library [data-group="effects"]');
   const sel = card('speed-ramp').locator('select.style-use');
@@ -148,6 +169,26 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
   await settle(page, 500);
   const ids2 = await page.$$eval('#review-list .review-note', (e) => e.map((x) => x.dataset.id));
   check(!ids2.includes('pauses') && ids2.includes('pauses-kept') && !ids2.includes('no-captions'), `Silent vlog keeps your pauses and asks for no captions (${ids2.join(', ')})`);
+
+  // 5. Your own style in the editor.
+  const mineId = saved.mine.id;
+  check(await page.$$eval('#edit-style optgroup', (g) => g[0].label) === 'My styles', 'the editor lists your styles first');
+  await page.selectOption('#edit-style', mineId);
+  await page.waitForSelector('[data-id="style-pace"]');
+  await settle(page, 600);
+  const own = await st();
+  check(own.look.editStyle === mineId && own.look.customStyle?.name === 'Leg day fast' && own.look.captionStyle === 'word' && own.look.handle === 'yourname', 'picking it brings your captions, handle and colour; the style travels with the video');
+  check(/Leg day fast/.test(await page.textContent('#edit-style-what')) || /every breath/.test(await page.textContent('#edit-style-what')), 'it says what it does');
+  // Deleting it from the library: the video keeps it.
+  await page.evaluate(async () => {
+    const store = await import('./js/store.js');
+    const cur = await store.activeDna();
+    await store.saveDnaVersion({ ...cur.prefs, myStyles: [] }, 'test: delete');
+  });
+  await page.evaluate((id) => import('./js/state.js').then(({ state }) => state.openProject(id, 'timeline')), projectId);
+  await page.waitForSelector('#editor-notes .review-note', { timeout: 15000 });
+  await settle(page, 500);
+  check(await page.$eval('#edit-style', (s) => s.value) === mineId && await page.$('[data-id="style-pace"], [data-id="style-look"], [data-id="style-pace"].level-good') !== null, 'a video in a deleted style of yours keeps it, and the notes still use it');
 
   // Phone.
   await page.setViewportSize({ width: 390, height: 844 });

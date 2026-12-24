@@ -14,6 +14,7 @@ export const CAPTION_STYLES = [
   ['bold', 'Bold: word by word, the one being said highlighted'],
   ['boxed', 'Boxed: white text on a dark box'],
   ['clean', 'Clean: plain text with a soft shadow, no motion'],
+  ['word', 'One word: a word at a time on a white box, the key words in your colour'],
   ['brand', 'My brand: fitness, life advice or motivation, picked from what you say'],
   ['fitness', 'Fitness: bold slanted capitals, your colour on the key words'],
   ['advice', 'Life advice: calm and clear, your colour underlines the key words'],
@@ -303,6 +304,8 @@ export function motion(role, style, t, dur) {
   if (style === 'motivation') return { scale: 1 + 0.05 * clamp01(t / Math.max(1, dur)), alpha: clamp01(t / 0.15), dy: 0 };
   // Fitness: snaps in from the left like the start of a rep.
   if (style === 'fitness') return { scale: 0.9 + 0.1 * ease.outBack(t / 0.2), alpha: clamp01(t / 0.08), dy: 0, dx: -(1 - ease.outCubic(t / 0.2)) * 0.06 };
+  // One word: the caption itself is still; each word pops in its own box (drawWord).
+  if (style === 'word') return { scale: 1, alpha: Math.min(clamp01(t / 0.04), out), dy: 0 };
   if (style === 'boxed') return { scale: 1, alpha: clamp01(t / 0.1), dy: (1 - ease.outCubic(t / 0.18)) * 0.01 };
   return { scale: 0.82 + 0.18 * ease.outBack(t / 0.16), alpha: clamp01(t / 0.06), dy: 0 };
 }
@@ -343,7 +346,8 @@ export function frameKey(items, look = DEFAULT_LOOK) {
     const m = motion(role, L.captionStyle, t, it.dur ?? 20);
     if (m.alpha <= 0.001) continue;
     const punch = role === 'caption' && isPunch(it, L);
-    const word = role === 'caption' && (L.captionStyle === 'bold' || L.captionStyle === 'fitness' || L.captionStyle === 'motivation' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
+    const word = role === 'caption' && L.captionStyle === 'word' && !punch ? oneWord(it, t).k
+      : role === 'caption' && (L.captionStyle === 'bold' || L.captionStyle === 'fitness' || L.captionStyle === 'motivation' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
     const e = L.emojis && role === 'caption' && !punch ? emojiPop(it, t) : null;
     let fx = '';
     if (punch) {
@@ -353,6 +357,8 @@ export function frameKey(items, look = DEFAULT_LOOK) {
       const timed = it.words?.some((w) => w.a > 0);
       fx = [...captionKeys(it)].map((i) => q(keyWipe(it.words[i], t, timed), 0.02)).join(',');
     }
+    // One word: each word pops in.
+    if (!punch && role === 'caption' && L.captionStyle === 'word') fx += `W${q(oneWord(it, t).pop, 0.04)}`;
     // Motivation: the newest word fades in.
     if (!punch && role === 'caption' && L.captionStyle === 'motivation' && word >= 0) fx += `R${q(revealOf(it.words[word], t), 0.05)}`;
     parts.push([role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), q(m.dx || 0, 0.0005), word,
@@ -368,6 +374,12 @@ export function frameKey(items, look = DEFAULT_LOOK) {
 // ---- Drawing -----------------------------------------------------------------------------
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+// How wide a caption may be. On a vertical video, clear of the buttons TikTok, Reels and
+// Shorts put down the right side (safe-zones.js): centred, it ends at 86% of the width.
+function textWidth(W, H, share) {
+  return H > W * 1.4 ? W * Math.min(share, 0.72) : W * share;
+}
 
 function wrapWords(ctx, words, maxWidth) {
   const lines = [];
@@ -386,7 +398,8 @@ function wrapWords(ctx, words, maxWidth) {
     line.push({ ...w, width: ww });
   }
   if (line.length) lines.push({ words: line, width });
-  return { lines: lines.slice(0, 3), space };
+  // Every word stays: a long caption takes another line rather than losing its end.
+  return { lines, space };
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -444,6 +457,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     else if (L.captionStyle === 'advice') drawAdvice(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'motivation') drawMotivation(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
+    else if (L.captionStyle === 'word') drawWord(ctx, W, H, it, t, m, L, base);
     else drawSimple(ctx, W, H, it, m, L, base);
     if (L.emojis && role === 'caption' && !punch) {
       const e = emojiPop(it, t);
@@ -480,7 +494,7 @@ function drawBold(ctx, W, H, it, t, m, L, base) {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const words = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0, b: 0 }));
-  const { lines, space } = wrapWords(ctx, words, W * 0.84);
+  const { lines, space } = wrapWords(ctx, words, textWidth(W, H, 0.84));
   const lineH = size * 1.18;
   const cy = H * 0.7 + m.dy * H;
   const now = it.words?.length ? wordAt(it.words, t) : -1;
@@ -541,6 +555,57 @@ function drawBold(ctx, W, H, it, t, m, L, base) {
   ctx.restore();
 }
 
+/**
+ * One word: which word of a caption shows at t, and how far its pop-in is (0..1).
+ * With word timings, the word being said (the first until it is said); without, the caption's
+ * words spread evenly over its length. { k, w (the word), pop, key (a key word) }.
+ */
+export function oneWord(it, t) {
+  const words = it.words?.length ? it.words : String(it.text || '').split(/\s+/).filter(Boolean).map((w) => ({ w }));
+  if (!words.length) return { k: -1, w: '', pop: 1, key: false };
+  let k;
+  let since;
+  if (it.words?.some((w) => w.a > 0)) {
+    k = Math.max(0, wordAt(it.words, t));
+    since = t - (it.words[k].a || 0);
+  } else {
+    const per = Math.max(0.12, (it.dur ?? 2) / words.length);
+    k = Math.min(words.length - 1, Math.max(0, Math.floor(t / per)));
+    since = t - k * per;
+  }
+  return { k, w: words[k].w, pop: clamp01(since / 0.14), key: !!it.words?.length && captionKeys(it).has(k) };
+}
+
+function drawWord(ctx, W, H, it, t, m, L, base) {
+  const one = oneWord(it, t);
+  if (!one.w) return;
+  const size = Math.round(base * 0.088);
+  ctx.font = `900 ${size}px ${FONT}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  // Long words shrink to fit, never off the frame.
+  const width = ctx.measureText(one.w).width;
+  const fit = Math.min(1, (W * 0.8) / Math.max(1, width));
+  const padX = size * 0.34;
+  const boxW = width * fit + padX * 2;
+  const boxH = size * 1.32 * fit;
+  const grow = 0.84 + 0.16 * ease.outBack(one.pop);
+  const key = L.keyWords && one.key;
+  ctx.save();
+  ctx.translate(W / 2, H * 0.7 + m.dy * H);
+  ctx.scale(grow * fit, grow * fit);
+  ctx.shadowColor = 'rgba(0,0,0,0.4)';
+  ctx.shadowBlur = size * 0.25;
+  ctx.shadowOffsetY = size * 0.08;
+  ctx.fillStyle = key ? L.accent : '#fff';
+  roundRect(ctx, -boxW / fit / 2, -boxH / fit / 2, boxW / fit, boxH / fit, size * 0.22);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = key ? inkOn(L.accent) : '#111';
+  ctx.fillText(one.w, 0, size * 0.04);
+  ctx.restore();
+}
+
 function drawSimple(ctx, W, H, it, m, L, base) {
   const size = Math.round(base * 0.068);
   ctx.font = `700 ${size}px ${FONT}`;
@@ -549,7 +614,7 @@ function drawSimple(ctx, W, H, it, m, L, base) {
   // Key words in the accent colour.
   const keys = L.keyWords ? captionKeys(it) : new Set();
   const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w }));
-  const { lines } = wrapWords(ctx, src.map((w, i) => ({ w: w.w, key: keys.has(i) })), W * 0.86);
+  const { lines } = wrapWords(ctx, src.map((w, i) => ({ w: w.w, key: keys.has(i) })), textWidth(W, H, 0.86));
   const lineH = Math.round(size * 1.3);
   const pad = Math.round(size * 0.28);
   const blockTop = Math.round(H * 0.7 - (lines.length * lineH) / 2 + m.dy * H);
@@ -595,16 +660,30 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   let big = Math.round(base * (fit ? 0.2 : 0.17));
   const keyText = key.map((w) => w.w).join(' ').replace(/[,.;:!?…]+$/, '').toUpperCase();
   ctx.font = `${weight} ${big}px ${face}`;
-  const kw = ctx.measureText(keyText).width;
-  if (kw > W * 0.88) big = Math.floor((big * W * 0.88) / kw);
+  // Too wide for the frame (clear of the app buttons on a vertical video): two words or more
+  // stack on two lines at full size; only what still doesn't fit gets smaller.
+  const maxW = textWidth(W, H, 0.88);
+  let keyLines = [keyText];
+  if (ctx.measureText(keyText).width > maxW) {
+    const parts = keyText.split(/\s+/);
+    let best = null;
+    for (let i = 1; i < parts.length; i++) {
+      const pair = [parts.slice(0, i).join(' '), parts.slice(i).join(' ')];
+      const wide = Math.max(...pair.map((x) => ctx.measureText(x).width));
+      if (!best || wide < best.wide) best = { pair, wide };
+    }
+    if (best) keyLines = best.pair;
+  }
+  const kw = Math.max(...keyLines.map((x) => ctx.measureText(x).width));
+  if (kw > maxW) big = Math.floor((big * maxW) / kw);
   ctx.font = `${weight} ${small}px ${face}`;
   const shown = (ws) => (fit ? ws.map((w) => ({ ...w, w: String(w.w).toUpperCase() })) : ws);
-  const wrap = (ws, off) => (ws.length ? wrapWords(ctx, ws.map((w, i) => ({ ...w, i: off + i })), W * 0.86).lines.slice(0, 2) : []);
+  const wrap = (ws, off) => (ws.length ? wrapWords(ctx, ws.map((w, i) => ({ ...w, i: off + i })), textWidth(W, H, 0.86)).lines.slice(0, 2) : []);
   const top = wrap(shown(before), 0);
   const bottom = wrap(shown(after), k1 + 1);
   const space = ctx.measureText(' ').width + ctx.measureText('M').width * 0.18;
   const lineH = small * 1.15;
-  const keyH = big * 1.02;
+  const keyH = big * 1.02 * keyLines.length;
   const total = (top.length + bottom.length) * lineH + keyH;
   const cy = H * 0.66 + m.dy * H;
   ctx.save();
@@ -646,10 +725,14 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
     ctx.shadowOffsetY = big * 0.08;
     ctx.lineWidth = Math.max(3, big * 0.14);
     ctx.strokeStyle = 'rgba(0,0,0,0.95)';
-    ctx.strokeText(keyText, 0, 0);
-    ctx.shadowColor = 'transparent';
-    ctx.fillStyle = L.accent;
-    ctx.fillText(keyText, 0, 0);
+    keyLines.forEach((line, j) => {
+      const ly = (j - (keyLines.length - 1) / 2) * big * 1.02;
+      ctx.shadowColor = 'rgba(0,0,0,0.5)';
+      ctx.strokeText(line, 0, ly);
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = L.accent;
+      ctx.fillText(line, 0, ly);
+    });
     ctx.restore();
   }
   ctx.save();
@@ -745,7 +828,7 @@ function drawAdvice(ctx, W, H, it, t, m, L, base) {
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
-  const { lines, space } = wrapWords(ctx, src.map((w) => ({ ...w })), W * 0.84);
+  const { lines, space } = wrapWords(ctx, src.map((w) => ({ ...w })), textWidth(W, H, 0.84));
   const lineH = size * 1.28;
   const keys = L.keyWords ? captionKeys(it) : new Set();
   const timed = it.words?.some((w) => w.a > 0);
@@ -786,7 +869,7 @@ function drawMotivation(ctx, W, H, it, t, m, L, base) {
   ctx.textAlign = 'left';
   const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
   const words = src.map((w) => ({ ...w, w: String(w.w).toUpperCase() }));
-  const { lines, space } = wrapWords(ctx, words, W * 0.82);
+  const { lines, space } = wrapWords(ctx, words, textWidth(W, H, 0.82));
   const lineH = size * 1.06;
   const keys = L.keyWords ? captionKeys(it) : new Set();
   const timed = it.words?.some((w) => w.a > 0);

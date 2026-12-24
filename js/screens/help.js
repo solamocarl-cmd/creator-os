@@ -23,6 +23,7 @@ const HELP = {
       'Pick a format and a length. “Just tidy it” only cuts pauses, stumbles and retakes.',
       'Press Make my video. It transcribes, measures, edits, adds captions, renders and writes the caption. Claude directs it when you have a key.',
       'You can leave the screen while it works; the result goes on your Today shelf. Fine-tune opens the full editor.',
+      'While it works you see the crew (Transcriber, Analyst, Cutter, Captions & sound, Renderer, Writer) and a log of what the editor did. Edit done shows the recording’s length and the post’s, and every cut, caption and sound effect.',
     ],
   },
   studio: {
@@ -56,6 +57,10 @@ const HELP = {
       'Editor’s notes (under the timeline): a score for the hook, pacing, captions, sound, ending and finish, with a one-tap fix on most notes. Fix everything does them all in one step. With your Anthropic key, Ask the editor takes requests in your own words, and Deeper review with Claude looks at frames of the edit.',
       'Editing style (top of the editor’s notes): pick one of the 15 styles; its captions and colour come at once, the notes judge the edit by its pace, and Apply the style cuts and punches in to match.',
       'Finishing touches: a ready picture finish or Brightness, Contrast, Colour and Warmth; caption size and height. Select a clip for frame-by-frame trim buttons.',
+      'Safe zones (under the preview): pick TikTok, Reels or Shorts and Show guides to see where the app’s buttons and description go. The line next to it says if a caption, card or animation sits under them; one tap moves the captions clear.',
+      'Revisions: press I and O (or Mark in, Mark out) to mark a part, write what to change (“cut this”, “zoom in”, “captions bigger”, “warmer”, “title: …”, in English or Tagalog), Add, and collect them all. Apply all revisions does them in one step. With your key, Claude does the ones the app can’t.',
+      'Mixer (under the tracks): Voice, B-roll sound and Music & effects levels. Drop videos or music from your computer onto a track to add them right there.',
+      'One word (a caption face in Look & sound): one word at a time on a white box, the key words in your colour.',
     ],
   },
   reference: {
@@ -68,6 +73,7 @@ const HELP = {
       'Pick a creative direction (match, punchier or calmer) and press Create blueprint.',
       'No reference? That works too: the blueprint follows your Editing DNA.',
       'Editing style library (at the bottom): 15 styles, each with what the app does for it and what is yours to do. Make it my style starts every new video in it. A measured reference shows the styles it is closest to.',
+      'Copy this edit as my style (under a measured reference): its pace, pauses, captions, sound and colour become a style of your own, with your name, colour, caption face and handle. It is under My styles in the library and in the editor.',
     ],
   },
   footage: {
@@ -91,7 +97,7 @@ const HELP = {
     title: 'Render',
     what: 'Turn a project into an MP4.',
     steps: [
-      'Render MP4 here makes the video in this browser and downloads it, with a report.',
+      'Render MP4 here makes the video in this browser and downloads it, with a report. The Exported card then shows it, with Share, Download again and Back to editing.',
       'For very long videos or AAC audio everywhere, export a package and run the render worker on a computer.',
       'Download backup saves your projects and settings (not the video files).',
     ],

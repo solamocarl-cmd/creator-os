@@ -176,7 +176,7 @@ const dragKind = (e) => {
   if (!internalDrag && types.includes('text/uri-list')) return 'link';
   return null;
 };
-const ownDrop = (e) => !!e.target.closest?.('.studio-canvas, .dropzone, dialog');
+const ownDrop = (e) => !!e.target.closest?.('.studio-canvas, .dropzone, .tl-drop, dialog');
 function setupDropAnywhere() {
   document.addEventListener('dragstart', () => (internalDrag = true));
   document.addEventListener('dragend', () => (internalDrag = false));
