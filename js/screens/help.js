@@ -13,6 +13,8 @@ const HELP = {
       'Mark what you posted, so the weekly goal and streak stay right.',
       '“No time today?” lists the quickest options first: share something ready, turn an unused recording into a post, or record today\'s prompt.',
       'Save ideas (with a script for the teleprompter), set your goal and posting days, and add reminders to your phone\'s calendar.',
+      'Four steps at the top (Record, The app edits it, Watch it, Post it) show where you are; the big button always does the next one. Edits to watch lists edits waiting for your look.',
+      'After you post, open “How did it do?” under Posted and type the views, average watch time and likes from the app (1.2k is fine). After 4 posts, What works for you says which series, hooks, lengths and posting times get you the most views.',
     ],
   },
   quick: {
@@ -23,6 +25,8 @@ const HELP = {
       'Pick a format and a length. “Just tidy it” only cuts pauses, stumbles and retakes.',
       'Press Make my video. It transcribes, measures, edits, adds captions, renders and writes the caption. Claude directs it when you have a key.',
       'You can leave the screen while it works; the result goes on your Today shelf. Fine-tune opens the full editor.',
+      'Watch it first (on by default): the app stops before rendering and plays your edit. Looks good makes the video; Fine-tune opens the editor. The edit waits on Today until you come back.',
+      'Series: pick Fitness tip, Motivation or Life advice (or save your own) and every episode gets the same length, style, music and closing line, numbered “Episode 3 of …”. Style picks one of the editing styles for this post.',
       'While it works you see the crew (Transcriber, Analyst, Cutter, Captions & sound, Renderer, Writer) and a log of what the editor did. Edit done shows the recording’s length and the post’s, and every cut, caption and sound effect.',
     ],
   },
@@ -62,6 +66,10 @@ const HELP = {
       'Mixer (under the tracks): Voice, B-roll sound and Music & effects levels. Drop videos or music from your computer onto a track to add them right there.',
       'Quick Post edits in your style: the one in your Editing DNA, or else “Talking-head explainer”, measured from your reference videos (first word first, every breath cut, wide and close in turn, one word on a white box, a headline at the top).',
       'One word (a caption face in Look & sound): one word at a time on a white box, the key words in your colour.',
+      'Headline (above Revisions): three headlines from what you said, best first. Tap one to put it on the video, or type your own; with your key, Ask Claude writes three more.',
+      'Close shots aim at your face, and Slow push-in (on a selected shot) moves in gently while you talk.',
+      'Clean up my voice (in the Mixer): takes out rumble and hiss, makes the voice clearer and evens it out. On by default; untick it to hear the raw recording.',
+      'Split screen (on a selected B-roll clip, vertical videos): the B-roll on top and you below, with a line in your colour between.',
     ],
   },
   reference: {

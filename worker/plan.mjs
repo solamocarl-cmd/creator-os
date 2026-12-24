@@ -1,9 +1,10 @@
 // Turns an exported Creator OS package into an FFmpeg command. Pure: no file or process access.
 
-import { framesToSeconds, aspectSize, visiblePart } from '../js/time.js';
+import { framesToSeconds, aspectSize, visiblePart, shotFraming, isSplit, splitHeight, splitTop } from '../js/time.js';
 import { stableStringify } from '../js/timeline.js';
 import { DEFAULT_LOOK, inkOn, captionPlace } from '../js/look.js';
 import { pictureFilter } from '../js/picture.js';
+import { voiceClean, voiceFilters } from '../js/voice.js';
 import { createHash } from 'node:crypto';
 
 export const DEFAULT_SETTINGS = {
@@ -62,7 +63,10 @@ export function buildPlan(pkg, media, opts = {}) {
 
   // One clip's picture as a full W×H frame, placed like the app's preview: the visible part
   // of the source, scaled, on black (bars) or on a blurred copy of itself.
-  function clipPicture(input, timed, asset, framing, label) {
+  const FRAME = { W, H };
+  // dims: the area it fills (the whole frame, or the top half of a split screen).
+  function clipPicture(input, timed, asset, framing, label, clip = null, dims = null) {
+    const { W, H } = dims || FRAME;
     const sw = Number(asset.width) || 0;
     const sh = Number(asset.height) || 0;
     const z = Math.max(1, Number(framing.zoom) || 1);
@@ -78,6 +82,18 @@ export function buildPlan(pkg, media, opts = {}) {
     const y = Math.min(H - hh, Math.max(0, Math.round(p.rect.y / 2) * 2));
     // ffmpeg turns phone videos upright first, so crop in upright source pixels.
     const crop = `crop=${p.crop.width}:${p.crop.height}:${p.crop.left}:${p.crop.top},scale=${w}:${hh}`;
+    // The push-in (time.js pushScale/pushRect): closer about the person through the shot, on a
+    // picture that fills the frame. The frame grows each frame and is cut back to W×H around
+    // the point, so the face stays where it is and gets bigger, as in the app.
+    if (framing.push > 0 && clip && w === W && hh === H) {
+      const T0 = sec(clip.start, rate);
+      const D = Math.max(1e-3, Number(sec(clip.duration, rate)));
+      const p = `clip((t-${T0})/${D},0,1)`;
+      const S = `(1+${framing.push}*${p}*${p}*(3-2*${p}))`;
+      const px = framing.point?.x ?? 0.5;
+      const py = framing.point?.y ?? 0.5;
+      return [`[${input}]${timed},${crop},scale=w='2*trunc(${W}*${S}/2)':h='2*trunc(${H}*${S}/2)':eval=frame,crop=${W}:${H}:x='${px}*(iw-ow)':y='${py}*(ih-oh)',setsar=1[${label}]`];
+    }
     if (framing.fit !== 'blur' || (w === W && hh === H)) {
       return [`[${input}]${timed},${crop},pad=${W}:${H}:${x}:${y}:black[${label}]`];
     }
@@ -135,12 +151,32 @@ export function buildPlan(pkg, media, opts = {}) {
     const frames = Math.min(c.duration, totalFrames - c.start);
     const label = `v${step}`;
     const timed = `fps=${R},setsar=1,format=yuv420p,trim=end_frame=${frames},setpts=PTS-STARTPTS+(${c.start}*${rate.den}/${rate.num})/TB`;
-    filters.push(...clipPicture(`${idx}:v`, timed, a, { fit, zoom: c.zoom, panX: c.panX, panY: c.panY }, label));
     const next = `base${step + 1}`;
-    filters.push(`[${base}][${label}]overlay=eof_action=pass:x=0:y=0[${next}]`);
+    if (track === 'broll' && isSplit(c, W, H)) {
+      // Split screen (time.js): the B-roll fills the top half; you stay in the bottom half,
+      // your full-frame shot (already on the frame) cut to the half around your face.
+      const PH = splitHeight(H);
+      filters.push(...clipPicture(`${idx}:v`, timed, a, shotFraming('fill', c, a, W, PH), label, c, { W, H: PH }));
+      const end = c.start + frames;
+      const under = mainClips.filter((m) => m.assetId && assetById.get(m.assetId) && m.start < end && m.start + m.duration > c.start).sort((x, y) => x.start - y.start);
+      const topOf = (m) => splitTop(shotFraming(fit, m, assetById.get(m.assetId), W, H).point, H);
+      const yExpr = under.length ? under.slice(0, -1).reduceRight((acc, m) => `if(lt(t,${sec(m.start + m.duration, rate)}),${topOf(m)},${acc})`, String(topOf(under[under.length - 1]))) : String(splitTop(null, H));
+      const on = `gte(t,${sec(c.start, rate)})*lt(t,${sec(end, rate)})`;
+      const accent = `0x${String((pkg.timeline.look || pkg.project.look || {}).accent || DEFAULT_LOOK.accent).replace('#', '').toUpperCase()}`;
+      filters.push(
+        `[${base}]split=2[${label}k][${label}s]`,
+        `[${label}s]crop=w=${W}:h=${H - PH}:x=0:y='${yExpr}'[${label}u]`,
+        `[${label}k][${label}]overlay=eof_action=pass:x=0:y=0[${label}t]`,
+        `[${label}t][${label}u]overlay=x=0:y=${PH}:enable='${on}'[${label}y]`,
+        `[${label}y]drawbox=x=0:y=${PH - 3}:w=${W}:h=6:color=${accent}:t=fill:enable='${on}'[${next}]`,
+      );
+    } else {
+      filters.push(...clipPicture(`${idx}:v`, timed, a, shotFraming(fit, c, a, W, H), label, c));
+      filters.push(`[${base}][${label}]overlay=eof_action=pass:x=0:y=0[${next}]`);
+    }
     base = next;
     step++;
-    if (track === 'main' && m.hasAudio) audioLabels.push(audioChain(idx, c, rate, frames));
+    if (track === 'main' && m.hasAudio) audioLabels.push(audioChain(idx, c, rate, frames, voiceClean(pkg.timeline)));
   }
 
   for (const c of audioOnly) {
@@ -159,13 +195,13 @@ export function buildPlan(pkg, media, opts = {}) {
     audioLabels.push(audioChain(idx, c, rate, Math.min(c.duration, totalFrames - c.start)));
   }
 
-  function audioChain(idx, c, r, frames) {
+  function audioChain(idx, c, r, frames, voice = false) {
     const label = `a${audioLabels.length}`;
     const delayMs = Math.round((c.start * r.den * 1000) / r.num);
     const vol = Math.max(0, Math.min(2, Number(c.volume ?? 1)));
     filters.push(
       `[${idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
-      `atrim=end=${sec(frames, r)},asetpts=PTS-STARTPTS,volume=${vol},adelay=${delayMs}:all=1[${label}]`,
+      `atrim=end=${sec(frames, r)},asetpts=PTS-STARTPTS,${voice ? `${voiceFilters()},` : ''}volume=${vol},adelay=${delayMs}:all=1[${label}]`,
     );
     return label;
   }

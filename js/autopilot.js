@@ -8,7 +8,7 @@ import { get, put, uid, now, all } from './db.js';
 import { runJob } from './jobs.js';
 import {
   createProject, createBlueprint, blueprintSuggestions, alignedTranscript, saveTimeline,
-  saveTimelineVersion, assetsMap, getMeta, alignedTranscripts,
+  saveTimelineVersion, assetsMap, getMeta, alignedTranscripts, getTimeline,
 } from './store.js';
 import { suggestionsToTimeline } from './blueprint.js';
 import { buildSoundtrack } from './soundtrack-build.js';
@@ -16,13 +16,16 @@ import { MOODS } from './soundtrack.js';
 import { checkTimeline } from './timeline.js';
 import { analyzeAsset, grabFramesAt } from './media.js';
 import { transcribeAsset, ASR_MODELS } from './ai-local.js';
-import { hasClaudeKey, directEdit, directorFrameTimes, writePostCaption } from './ai-claude.js';
+import { hasClaudeKey, directEdit, directorFrameTimes, writePostCaption, writeHeadlines } from './ai-claude.js';
 import { renderInBrowser, saveBrowserRender } from './render-browser.js';
 import { findRetakes, joinWords, cleanWords } from './words.js';
 import { formatById, formatDna, localCaption, pickSegments, shortTitle } from './posts.js';
 import { slugify } from './ui.js';
 import { editStats } from './edit-stats.js';
-import { reviewEdit, applyFix } from './review.js';
+import { findFocus } from './face.js';
+import { reviewEdit, applyFix, spokenWords } from './review.js';
+import { headlineOptions } from './headlines.js';
+import { sentences } from './words.js';
 import { styleOf, styleById, styleLook, DEFAULT_STYLE } from './edit-styles.js';
 
 export const STEPS = [
@@ -41,6 +44,8 @@ async function usualTags() {
 // Transcript and measurements, made once per recording. step(id, state, message, pct).
 async function prepare(asset, step) {
   let notes = [];
+  let heard = null;
+  let failed = null;
   let words = await alignedTranscript(asset.id);
   if (!words && asset.hasAudio !== false) {
     step('transcribe', 'running', 'Listening (the speech model downloads once)');
@@ -50,12 +55,17 @@ async function prepare(asset, step) {
       await runJob({ station: 'script', type: 'transcribe', label: `Transcribe ${asset.title}` }, (u) => transcribeAsset(asset, { model, language }, (f, m) => {
         u(f * 100, m);
         step('transcribe', 'running', m, f);
-      }).then((t) => ({ summary: `Transcribed ${t.wordCount} words` })));
+      }).then((t) => {
+        heard = t.language;
+        return { summary: `Transcribed ${t.wordCount} words` };
+      }));
     } catch (e) {
+      failed = e.message;
       notes.push(`No transcript (${e.message}), so cuts follow the sound level and there are no captions.`);
     }
   }
-  step('transcribe', 'done', words ? 'Already transcribed' : notes.length ? 'Skipped' : 'Transcribed');
+  const LANG = { tl: 'Tagalog / Taglish', en: 'English', es: 'Spanish' };
+  step('transcribe', 'done', words ? 'Already transcribed' : failed ? `No captions this time: ${failed}` : `Transcribed${heard ? ` (heard ${LANG[heard] || heard})` : ''}`);
   if (!(await get('analyses', asset.id))) {
     step('measure', 'running', 'Measuring');
     try {
@@ -67,7 +77,17 @@ async function prepare(asset, step) {
       notes.push(`Not measured (${e.message}).`);
     }
   }
-  step('measure', 'done', 'Measured');
+  // Where you are in the picture, so close shots and push-ins aim at your face.
+  if (asset.focus === undefined) {
+    step('measure', 'running', 'Finding you in the picture');
+    try {
+      const focus = await findFocus(asset);
+      if (focus) asset.focus = focus;
+    } catch (e) {
+      notes.push(`Shots are centred: the face finder didn't load (${e.message}).`);
+    }
+  }
+  step('measure', 'done', asset.focus ? 'Measured, and found you in the picture' : 'Measured');
   words = await alignedTranscript(asset.id);
   return { words, notes };
 }
@@ -96,14 +116,27 @@ function autoApprove(s, goal = null) {
  * Puts a fresh Quick Post cut in an editing style and saves the style's look on the project.
  * Returns { timeline, style }.
  */
-async function finishInStyle(proj, tl, assets, transcripts) {
+async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false, brief = '' } = {}) {
   const chosen = styleOf(proj.look);
   const style = chosen || styleById(DEFAULT_STYLE);
   // A style you chose keeps your brand caption face; the default takes the reference look whole.
   const look = { ...(proj.look || {}), ...styleLook(style, chosen ? proj.look : null) };
   const project = { ...proj, look };
   const report = reviewEdit({ timeline: tl, project, assets, transcripts, look });
-  const fixes = report.style?.fixes || [];
+  // The headline: three choices from what is kept in the cut (Claude's when your key is set),
+  // the best one on the video, the others kept to switch to in the editor.
+  const heard = spokenWords(tl, proj.rate, assets, transcripts);
+  let headlines = headlineOptions(sentences(heard), { title: proj.title });
+  if (useClaude && heard.length >= 6 && (await hasClaudeKey())) {
+    try {
+      const mine = await writeHeadlines({ text: heard.map((w) => w.w).join(' '), title: proj.title, brief });
+      if (mine.length) headlines = [...mine, ...headlines].slice(0, 3);
+    } catch {}
+  }
+  // The opening title you typed is the headline.
+  const typed = String(brief || '').split('\n')[0].trim().replace(/[.…]+$/, '');
+  if (typed) headlines = [{ text: typed, why: 'yours' }, ...headlines.filter((x) => x.text.toLowerCase() !== typed.toLowerCase())].slice(0, 3);
+  const fixes = (report.style?.fixes || []).map((f) => (f.kind === 'add-title' && headlines[0] ? { ...f, text: headlines[0].text, label: `Add a title card: “${headlines[0].text}”` } : f));
   let out = tl;
   let patch = null;
   if (fixes.length) {
@@ -113,16 +146,33 @@ async function finishInStyle(proj, tl, assets, transcripts) {
       patch = res.lookPatch;
     }
   }
-  // Close shots as close as the style's (the cut's own punch-ins included).
-  if (style.recipe.zoom > 1) {
-    out = structuredClone(out);
-    for (const c of out.tracks.find((t) => t.id === 'main')?.clips || []) if ((c.zoom || 1) > 1) c.zoom = style.recipe.zoom;
+  // A title card the cut already had shows the best headline too (not a line cut off with “…”).
+  if (headlines[0]) {
+    const card = out.tracks.find((t) => t.id === 'captions')?.clips.find((c) => c.role === 'title');
+    if (card && card.text !== headlines[0].text) {
+      out = structuredClone(out);
+      out.tracks.find((t) => t.id === 'captions').clips.find((c) => c.id === card.id).text = headlines[0].text;
+    }
   }
-  await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) } });
-  return { timeline: out, style };
+  // Close shots as close as the style's (the cut's own punch-ins included), and its slow push-in.
+  if (style.recipe.zoom > 1 || style.recipe.push > 0) {
+    out = structuredClone(out);
+    for (const c of out.tracks.find((t) => t.id === 'main')?.clips || []) {
+      if (style.recipe.zoom > 1 && (c.zoom || 1) > 1) c.zoom = style.recipe.zoom;
+      if (style.recipe.push > 0 && c.assetId && c.push == null) c.push = style.recipe.push;
+    }
+  }
+  await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) }, headlines });
+  return { timeline: out, style, headlines };
 }
 
-export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null, sound = null } = {}) {
+/**
+ * A recording in, a post out: transcribe, measure, cut, caption and style it, then make the MP4
+ * and write the caption. watchFirst: stop once the edit is made (the project keeps a draft) so
+ * you can watch it; finishPost(projectId) makes the video when you say so. styleId: the editing
+ * style to cut in (else yours, else the default). seriesId: the series this post is part of.
+ */
+export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null, sound = null, watchFirst = false, styleId = null, seriesId = null } = {}) {
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
   const format = formatById(formatId);
@@ -136,7 +186,10 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   // Edit.
   step('edit', 'running', 'Choosing the hook and cuts');
   const project = await createProject({ title: title || shortTitle(inRange?.length ? joinWords(cleanWords(inRange).slice(0, 12)) : asset.title) || asset.title, rate: asset.rate });
-  await put('projects', { ...project, goal, quick: { formatId, lengthSec, range, createdAt: now() } });
+  // The series' style (or the one picked), on the project before the cut is styled.
+  const pickStyle = styleId ? styleById(styleId) : null;
+  const startLook = pickStyle ? { ...(project.look || {}), ...styleLook(pickStyle, project.look) } : project.look;
+  await put('projects', { ...project, look: startLook, goal, quick: { formatId, lengthSec, range, seriesId, createdAt: now() } });
   let ai = null;
   const dnaOverrides = formatDna(formatId, lengthSec);
   if (useClaude && inRange?.length >= 6 && (await hasClaudeKey())) {
@@ -167,6 +220,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   let sfxCount = 0;
   let moodLabel = '';
   let styleName = '';
+  let headlines = [];
   const { version, timeline } = await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
     const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
     const captions = { projectRate: proj.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids), brief: [brief, title].filter(Boolean).join(' '), action };
@@ -176,9 +230,10 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
     // word captions, a headline hook). Before the soundtrack, so the music follows this cut.
     try {
       step('assemble', 'running', 'Editing in your style');
-      const styled = await finishInStyle(proj, tl, captions.assets, captions.transcripts);
+      const styled = await finishInStyle(proj, tl, captions.assets, captions.transcripts, { useClaude, brief });
       tl = styled.timeline;
       styleName = styled.style.name;
+      headlines = styled.headlines || [];
       // The style's look is on the project now: the soundtrack and the render use it.
       proj = await get('projects', proj.id);
     } catch (e) {
@@ -210,7 +265,48 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   const capCount = timeline.tracks.find((t) => t.id === 'captions')?.clips.length || 0;
   const stats = editStats(timeline, { rate: proj.rate, fromSec: range ? range.end - range.start : asset.durationSec, summary: bp.summary, sfx: sfxCount, mood: moodLabel });
   stats.style = styleName;
+  const onVideo = timeline.tracks.find((t) => t.id === 'captions')?.clips.find((c) => c.role === 'title')?.text || null;
+  stats.headline = onVideo;
+  stats.headlines = headlines.map((x) => x.text).filter((x) => x !== onVideo).slice(0, 2);
   step('assemble', 'done', `${styleName ? `${styleName}. ` : ''}${capCount ? `${capCount} captions` : 'No captions (no transcript)'}${soundNote ? `, ${soundNote}` : ''}`, 1, stats);
+
+  const draft = { sourceAssetId: asset.id, range, formatId, title, useClaude, notes: notesOut, edit: stats, seriesId, createdAt: now() };
+  if (watchFirst) {
+    // Stop here: the edit is saved and you watch it before the video file is made.
+    await put('projects', { ...(await get('projects', proj.id)), quickDraft: draft });
+    step('render', 'waiting', 'Waiting for you to watch the edit');
+    return { draft: true, projectId: proj.id, edit: stats, title: proj.title };
+  }
+  return finishPost(proj.id, { onStep, draft });
+}
+
+/** The edits Quick Post made that are waiting for you to watch them (newest first). */
+export async function waitingDrafts() {
+  return (await all('projects')).filter((p) => p.quickDraft && !p.deletedAt).sort((a, b) => String(b.quickDraft.createdAt).localeCompare(String(a.quickDraft.createdAt)));
+}
+
+/**
+ * Makes the video of an edit Quick Post made (as it is now: with anything you fine-tuned),
+ * writes the caption and puts the post on your shelf.
+ */
+export async function finishPost(projectId, { onStep = () => {}, draft = null } = {}) {
+  const step = (id, st, msg, f, facts) => onStep(id, st, msg, f, facts);
+  let proj = await get('projects', projectId);
+  if (!proj) throw new Error('That edit is gone.');
+  draft ||= proj.quickDraft;
+  if (!draft) throw new Error('That edit was already made into a video.');
+  const asset = await get('assets', draft.sourceAssetId);
+  if (!asset) throw new Error('The recording for this edit is gone.');
+  const { range, formatId, title, useClaude, edit: stats } = draft;
+  const format = formatById(formatId);
+  const notesOut = [...(draft.notes || [])];
+  const words = await alignedTranscript(asset.id);
+  const inRange = range && words ? words.filter((w) => w.s >= range.start - 0.05 && w.e <= range.end + 0.05) : words;
+  const timeline = await getTimeline(proj.id);
+  const amap = await assetsMap();
+  const errors = checkTimeline(timeline, proj, amap).filter((i) => i.severity === 'error');
+  if (errors.length) throw Object.assign(new Error(`The edit needs a fix before it can be made: ${errors[0].message}`), { projectId: proj.id });
+  const { version } = await saveTimelineVersion(proj, timeline, 'Made by Quick Post');
 
   // Render.
   step('render', 'running', 'Starting');
@@ -269,6 +365,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
     sourceAssetId: asset.id,
     range,
     formatId,
+    seriesId: draft.seriesId || null,
     edit: stats,
     status: 'ready',
     notes: notesOut,
@@ -276,7 +373,8 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
     updatedAt: now(),
   };
   await put('posts', post);
-  if (cap.title && cap.title !== proj.title) await put('projects', { ...(await get('projects', proj.id)), title: cap.title, updatedAt: now() });
+  const { quickDraft: _done, ...rest } = await get('projects', proj.id);
+  await put('projects', { ...rest, ...(cap.title && cap.title !== proj.title ? { title: cap.title } : {}), updatedAt: now() });
   return post;
 }
 
@@ -284,7 +382,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
  * Several posts from one long recording: the strongest parts (whole sentences, no retakes),
  * each edited, captioned and rendered onto the shelf. onPart(i, n, seg) before each one.
  */
-export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec = 40, action = '', useClaude = true, sound = null, onStep = () => {}, onPart = () => {} } = {}) {
+export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec = 40, action = '', useClaude = true, sound = null, styleId = null, seriesId = null, onStep = () => {}, onPart = () => {} } = {}) {
   const prepared = await prepare(asset, onStep);
   if (!prepared.words?.length) throw new Error(`Making several shorts needs a transcript of “${asset.title}”, to find where each part starts and ends. ${prepared.notes[0] || ''}`.trim());
   const used = (await all('posts')).filter((p) => p.sourceAssetId === asset.id && p.range).map((p) => p.range);
@@ -294,7 +392,7 @@ export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec
   const posts = [];
   for (const [i, seg] of segs.entries()) {
     onPart(i, segs.length, seg);
-    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, action, useClaude, sound, onStep, prepared }));
+    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, action, useClaude, sound, styleId, seriesId, onStep, prepared }));
   }
   return posts;
 }

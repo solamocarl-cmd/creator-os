@@ -315,6 +315,29 @@ export async function writePostCaption({ title, text, usualTags = [], formatLabe
   return { title: String(res.data.title || title).slice(0, 80), caption: String(res.data.caption || '').trim(), hashtags, model: res.model };
 }
 
+const HEADLINE_SCHEMA = obj({ headlines: arr(obj({ text: str, why: str })) });
+
+/**
+ * Three headlines for the top of a short vertical video (the hook), in the creator's own
+ * language. Returns [{ text, why, by: 'claude' }].
+ */
+export async function writeHeadlines({ text, title = '', brief = '' }) {
+  const res = await askClaude({
+    system: 'You write the headline that sits at the top of a short vertical video for its first seconds (TikTok, Reels, Shorts): the hook. Write 3 different ones. Each 3 to 7 words, so it fits on two lines. Write in the same language the creator speaks in the video, mixing Tagalog and English the way they do if they do (Taglish), never translating them. True to what is said: no made-up claims, no clickbait the video does not deliver. Lead with a promise, a problem, a number or a warning. No emojis, hashtags or quote marks; no full stop at the end (a question mark is fine). For each, why it hooks, in a few words.',
+    content: [{ type: 'text', text: [
+      title ? `Working title: ${title}` : '',
+      brief ? `What the creator wants: ${brief}` : '',
+      `What is said in the video:\n${String(text).slice(0, 6000)}`,
+    ].filter(Boolean).join('\n\n') }],
+    schema: HEADLINE_SCHEMA,
+    effort: 'low',
+  });
+  return (res.data.headlines || [])
+    .map((x) => ({ text: String(x.text || '').trim().replace(/^["“']|["”']$/g, '').replace(/[.…]+$/, ''), why: String(x.why || '').trim(), by: 'claude' }))
+    .filter((x) => x.text && x.text.split(/\s+/).length <= 9)
+    .slice(0, 3);
+}
+
 // ---- Reviewing a finished edit, and taking instructions -------------------------------------
 
 const REVIEW_SCHEMA = obj({

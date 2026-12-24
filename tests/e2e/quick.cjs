@@ -46,7 +46,7 @@ async function waitForRun(page, timeout = 600000) {
   await page.waitForSelector('#quick-go:not([disabled])', { timeout: 30000 }).catch(() => {});
   await page.waitForFunction(() => {
     const t = document.querySelector('.quick-progress .panel-title')?.textContent || '';
-    return /^(Done|Stopped)$/.test(t);
+    return /^(Done|Stopped|Your edit is ready: watch it below)$/.test(t);
   }, null, { timeout });
   return page.textContent('.quick-progress .panel-title');
 }
@@ -57,7 +57,7 @@ async function waitForRun(page, timeout = 600000) {
   await ctx.route('https://api.anthropic.com/**', (r) => r.abort());
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errors.push(`console: ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|TensorFlow Lite XNNPACK/.test(m.text())) errors.push(`console: ${m.text()}`); });
 
   // 1. Today is home.
   await page.goto(URL);
@@ -66,6 +66,7 @@ async function waitForRun(page, timeout = 600000) {
   check(/0 of 3 posts this week/.test(await page.textContent('#week-line')), `week goal shown: "${await page.textContent('#week-line')}"`);
   check(await page.locator('#hard-day .hard-item[data-kind="prompt"]').count() === 1, 'with nothing made yet, the hard-day plan offers a prompt to record');
   check(await page.locator('.nav-item[data-nav="today"].active').count() === 1, 'Today is in the navigation and active');
+  check(await page.locator('#today-path .path-step').count() === 4 && await page.locator('#today-path .path-step.is-now[data-step="1"]').count() === 1 && /Record a video/.test(await page.textContent('#today-quick')), 'Today shows the four steps to a post, starting with Record');
   await page.selectOption('#goal', '2');
   await page.waitForSelector('#week-line:has-text("0 of 2")');
   await page.fill('#usual-tags', '#creator #dailyvlog');
@@ -101,6 +102,11 @@ async function waitForRun(page, timeout = 600000) {
   check(/0:0[3-6]/.test(take), 'the take is imported as the recording');
   await page.click('.choice[data-format="tidy"]');
   await page.click('.choice[data-length="15"]');
+  // Straight to the video (no watching first): the one-tap path.
+  check(await page.isChecked('#quick-watch'), '“watch the edit first” is on to start with');
+  await page.uncheck('#quick-watch');
+  await page.waitForFunction(() => document.querySelector('#quick-go')?.textContent === 'Make my video', null, { timeout: 5000 }).catch(() => {});
+  check((await page.textContent('#quick-go')) === 'Make my video', 'without watching first, the button makes the video');
   await page.click('#quick-go');
   let outcome = await waitForRun(page);
   check(outcome === 'Done', `one tap made a post from the take (${outcome}${outcome === 'Stopped' ? `: ${await page.textContent('.quick-progress .error-text')}` : ''})`);
@@ -113,12 +119,33 @@ async function waitForRun(page, timeout = 600000) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#quick-file')]);
   await chooser.setFiles(path.join(FIX, 'speech.mp4'));
   await page.waitForSelector('.quick-chosen:has-text("speech")', { timeout: 60000 });
-  await page.click('.choice[data-format="tip"]');
+  // A series sets everything in one tap.
+  await page.click('.choice[data-series="fitness"]');
+  await page.waitForFunction(() => /Episode/.test(document.querySelector('#quick-episode')?.textContent || '') && document.querySelector('.choice[data-series="fitness"]')?.classList.contains('is-on'), null, { timeout: 5000 }).catch(() => {});
+  check(await page.$eval('.choice[data-format="tip"]', (b) => b.classList.contains('is-on')) && await page.$eval('#quick-sound', (s) => s.value) === 'upbeat' && /fitness tips/i.test(await page.$eval('#quick-action', (i) => i.value)), 'the Fitness tip series sets the kind, the music and the ending');
+  check(/Episode 1 of “Fitness tip”/.test(await page.textContent('#quick-episode')), `it shows the episode (${await page.textContent('#quick-episode')})`);
   await page.click('.choice[data-length="15"]');
+  await page.check('#quick-watch');
+  await page.waitForFunction(() => document.querySelector('#quick-go')?.textContent === 'Make my edit', null, { timeout: 5000 }).catch(() => {});
+  check((await page.textContent('#quick-go')) === 'Make my edit', 'watching first, the button makes the edit');
   const t0 = Date.now();
   await page.click('#quick-go');
   await page.waitForSelector('.quick-step[data-step="transcribe"].is-running, .quick-step[data-step="transcribe"].is-done', { timeout: 30000 });
   await page.screenshot({ path: path.join(S, 'quick-running.png') });
+  outcome = await waitForRun(page);
+  // Watch it first: the edit plays in a player, nothing is made yet.
+  check(/Your edit is ready/.test(outcome), `the edit stops for you to watch it (${outcome}${outcome === 'Stopped' ? `: ${await page.textContent('.quick-progress .error-text')}` : ''})`);
+  await page.waitForSelector('#watch-canvas');
+  check(await page.evaluate(async () => (await (await import('./js/db.js')).all('posts')).length) === 1, 'no video is made until you say so');
+  await page.click('#watch-play');
+  await page.waitForTimeout(1500);
+  const playedTo = await page.textContent('#watch-time');
+  const lit = await page.$eval('#watch-canvas', (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2]; return s / (d.length / 4) / 3; });
+  check(!/^00:00:00:00/.test(playedTo) && lit > 10, `it plays (${playedTo}, brightness ${lit.toFixed(0)})`);
+  await page.screenshot({ path: path.join(S, 'quick-watch.png') });
+  // Today shows the edit waiting.
+  check(await page.evaluate(async () => (await (await import('./js/autopilot.js')).waitingDrafts()).length) === 1, 'the edit waits on Today as one to watch');
+  await page.click('#watch-make');
   outcome = await waitForRun(page);
   check(outcome === 'Done', `one tap made a post from speech.mp4 in ${((Date.now() - t0) / 1000).toFixed(0)} s (${outcome}${outcome === 'Stopped' ? `: ${await page.textContent('.quick-progress .error-text')}` : ''})`);
   check(await page.locator('.quick-step.is-done').count() === 6, 'all six steps are ticked');

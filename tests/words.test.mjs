@@ -116,3 +116,12 @@ test('blueprint follows Claude: hook, cut sentences and title, each explained', 
   const R2 = R.num / R.den;
   for (const s of shots) assert.ok(s.srcIn / R2 >= 2.0 || s.title === 'Hook', `shot ${s.title} starts at ${s.srcIn / R2}`);
 });
+
+test('cleanWords joins Tagalog hyphen pieces and stray punctuation to their word', async () => {
+  const { cleanWords } = await import('../js/words.js');
+  const w = cleanWords([{ w: 'i', s: 1, e: 1.1 }, { w: '-capit', s: 1.1, e: 1.4 }, { w: 'pa', s: 1.5, e: 1.6 }, { w: ',', s: 1.6, e: 1.62 }, { w: 'mag', s: 2, e: 2.1 }, { w: '-edit', s: 2.1, e: 2.4 }, { w: '-', s: 3, e: 3.1 }]);
+  assert.deepEqual(w.map((x) => x.w), ['i-capit', 'pa,', 'mag-edit', '-']);
+  assert.equal(w[0].e, 1.4);
+  // Far apart, a dash stays its own.
+  assert.deepEqual(cleanWords([{ w: 'go', s: 0, e: 0.2 }, { w: '-now', s: 1.5, e: 1.8 }]).map((x) => x.w), ['go', '-now']);
+});

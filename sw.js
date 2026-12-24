@@ -4,7 +4,7 @@
 // the first time you transcribe or index footage, then kept (WASM here, models in the
 // transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v4.2.0';
+const VERSION = 'creator-os-v4.3.0';
 
 // Cross-origin isolation, so the video converter can use every CPU core (about 3x faster).
 // GitHub Pages can't send these headers, so the worker adds them to the app's own responses.
@@ -45,6 +45,11 @@ const SHELL = [
   './js/safe-zones.js',
   './js/revisions.js',
   './js/edit-stats.js',
+  './js/face.js',
+  './js/headlines.js',
+  './js/voice.js',
+  './js/series.js',
+  './js/results.js',
   './js/safety.js',
   './js/version.js',
   './js/blueprint.js',
@@ -122,7 +127,7 @@ const SHELL = [
 // makes you download 100 MB again before working offline. Only the old shell caches are
 // removed on update; the AI models' own cache (transformers-cache) is never touched.
 const RUNTIME = 'creator-os-runtime';
-const BIG = /\/(js\/vendor\/(ffmpeg|ort)\/|assets\/addons\/)/;
+const BIG = /\/(js\/vendor\/(ffmpeg|ort|mediapipe)\/|assets\/addons\/)/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

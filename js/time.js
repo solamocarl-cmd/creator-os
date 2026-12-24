@@ -200,6 +200,76 @@ export function placeRect(srcW, srcH, W, H, { fit = 'fill', zoom = 1, panX = 0, 
   return { x: (W - w) / 2 - clamp(panX) * ox, y: (H - h) / 2 - clamp(panY) * oy, w, h };
 }
 
+// Where a face is put in the frame when a shot is aimed at it: centred across, a little above
+// the middle (headroom, like a camera operator frames a close shot).
+export const FOCUS_AT = { x: 0.5, y: 0.42 };
+
+/**
+ * Frames a picture on a person: the pan that puts the focus point (0..1 of the source, e.g.
+ * the face) at FOCUS_AT, as far as the picture reaches. A pan you set yourself is kept.
+ * Returns { fit, zoom, panX, panY }.
+ */
+export function aimFraming(srcW, srcH, W, H, framing, focus) {
+  const f = { fit: 'fill', zoom: 1, panX: 0, panY: 0, ...framing };
+  if (!focus || f.fit !== 'fill' || f.panX || f.panY || !srcW || !srcH) return f;
+  const r = placeRect(srcW, srcH, W, H, { ...f, panX: 0, panY: 0 });
+  const ox = Math.max(0, (r.w - W) / 2);
+  const oy = Math.max(0, (r.h - H) / 2);
+  const clamp = (v) => Math.max(-1, Math.min(1, v));
+  // x = (W - w)/2 - panX·ox, and the focus lands at x + fx·w.
+  const panX = ox > 0.5 ? clamp((r.x + focus.x * r.w - FOCUS_AT.x * W) / ox) : 0;
+  const panY = oy > 0.5 ? clamp((r.y + focus.y * r.h - FOCUS_AT.y * H) / oy) : 0;
+  return { ...f, panX: Math.round(panX * 1000) / 1000, panY: Math.round(panY * 1000) / 1000 };
+}
+
+/**
+ * A slow push-in: how much closer the shot is at a point through it (0..1), 1 → 1 + push.
+ * Eased so it starts and settles gently.
+ */
+export function pushScale(push, progress) {
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  const k = Math.max(0, Math.min(0.3, Number(push) || 0));
+  return 1 + k * (p * p * (3 - 2 * p));
+}
+
+/**
+ * A placed picture (a rect in frame pixels) pushed in by s about the focus point: the face
+ * stays where it is on screen and grows. Only for a picture that fills the frame (no bars).
+ * point: the frame pixel to push toward ({x, y}).
+ */
+export function pushRect(r, s, point) {
+  if (!(s > 1)) return r;
+  return { x: (r.x - point.x) * s + point.x, y: (r.y - point.y) * s + point.y, w: r.w * s, h: r.h * s };
+}
+
+/**
+ * How one shot sits in the W×H frame, the same in the preview, the browser render and the
+ * FFmpeg worker: the project's fit, the clip's punch-in, aimed at the person (asset.focus,
+ * found once per recording) unless you panned it yourself, and its push-in.
+ * Returns { fit, zoom, panX, panY, push, point } (point: the frame position, 0..1, that the
+ * push-in closes in on).
+ */
+export function shotFraming(fit, clip, asset, W, H) {
+  const base = { fit: fit || 'fill', zoom: clip?.zoom || 1, panX: clip?.panX || 0, panY: clip?.panY || 0 };
+  const sw = Number(asset?.width) || 0;
+  const sh = Number(asset?.height) || 0;
+  const focus = asset?.focus && Number.isFinite(asset.focus.x) && Number.isFinite(asset.focus.y) ? asset.focus : null;
+  const f = sw && sh ? aimFraming(sw, sh, W, H, base, focus) : base;
+  const push = f.fit === 'fill' ? Math.max(0, Math.min(0.3, Number(clip?.push) || 0)) : 0;
+  let point = { x: 0.5, y: 0.5 };
+  if (sw && sh && focus) {
+    const p = focusPoint(placeRect(sw, sh, W, H, f), W, H, focus);
+    point = { x: Math.round((p.x / W) * 1000) / 1000, y: Math.round((p.y / H) * 1000) / 1000 };
+  }
+  return { ...f, push, point };
+}
+
+/** Where the focus point lands in the frame for a placed picture (rect r), or the centre. */
+export function focusPoint(r, W, H, focus) {
+  if (!focus) return { x: W / 2, y: H / 2 };
+  return { x: Math.max(0, Math.min(W, r.x + focus.x * r.w)), y: Math.max(0, Math.min(H, r.y + focus.y * r.h)) };
+}
+
 /**
  * The part of a srcW×srcH picture that shows in the frame, for decoding no more than needed.
  * Returns { crop: {left, top, width, height} in source pixels, size: {width, height} to scale
@@ -224,3 +294,26 @@ export const FIT_MODES = [
   ['fit', 'Whole picture, black bars'],
   ['blur', 'Whole picture, blurred bars'],
 ];
+
+// ---- Split screen ---------------------------------------------------------------------------
+// A B-roll clip with layout 'split' shows in the top half while you stay in the bottom half: your
+// usual full-frame shot, cut to the half around your face (same size, so nothing jumps).
+// Only in a tall frame (9:16, 4:5), and only while there is a main clip under it.
+
+/** Height of the top (B-roll) half, even. */
+export function splitHeight(H) {
+  return Math.max(2, Math.round(H / 4) * 2);
+}
+
+/** Whether this B-roll clip shows as a split in a W×H frame. */
+export function isSplit(clip, W, H) {
+  return clip?.layout === 'split' && H > W * 1.1;
+}
+
+/** Where your half is cut from the full frame: the top edge, keeping your face centred in it. */
+export function splitTop(point, H) {
+  const PH = splitHeight(H);
+  const below = H - PH;
+  const y = (point?.y ?? FOCUS_AT.y) * H - below / 2;
+  return Math.round(Math.max(0, Math.min(H - below, y)) / 2) * 2;
+}

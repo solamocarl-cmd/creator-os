@@ -12,7 +12,7 @@ import {
   formatTimecode, parseTime, framesToSeconds, secondsToFrames, convertFrames, rateLabel, rateKey, parseRateKey, sameRate,
   FIT_MODES, aspectSize, placeRect,
 } from '../time.js';
-import { clipFraming } from '../preview.js';
+import { clipFraming, splitIn } from '../preview.js';
 import {
   TRACKS, trackInfo, withAllTracks, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack, removeMainClip,
 } from '../timeline.js';
@@ -29,8 +29,9 @@ import { goalFields } from './goal-ui.js';
 import { goalById } from '../goals.js';
 import { editorNotesPanel, finishingPanel } from './editor-ai.js';
 import { trimClip } from '../review.js';
-import { safeZonesBar, mixerPanel, revisionsPanel } from './editor-tools.js';
+import { safeZonesBar, mixerPanel, revisionsPanel, headlinePanel } from './editor-tools.js';
 import { importFiles } from './footage.js';
+import { findFocus } from '../face.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -623,6 +624,14 @@ async function timelineTab(body, project, { show }) {
   });
   const mixer = mixerPanel({ timeline: () => tl, apply: (next, message) => applyEdit(next, message) });
   let markRange = null;
+  const headline = headlinePanel({
+    project,
+    timeline: () => tl,
+    assets: () => amap,
+    transcripts: transcriptsNow,
+    apply: (next, message) => applyEdit(next, message),
+    saveProject: () => saveProject(project),
+  });
   const revisions = revisionsPanel({
     project,
     rate: r,
@@ -651,6 +660,7 @@ async function timelineTab(body, project, { show }) {
         scrub),
       inspector),
     notes.el,
+    headline.el,
     revisions.el,
     lookPanel,
     finishing.el,
@@ -721,6 +731,19 @@ async function timelineTab(body, project, { show }) {
   await player.load();
   notes.refresh().catch(() => {});
   safe.refresh();
+  // Recordings from before the face finder: find the person once, in the background, then
+  // close shots and push-ins aim at them.
+  (async () => {
+    const ids = [...new Set(tl.tracks.find((t) => t.id === 'main')?.clips.map((c) => c.assetId).filter(Boolean) || [])];
+    for (const id of ids) {
+      const a = amap.get(id);
+      if (!a || a.kind !== 'video' || a.focus !== undefined) continue;
+      const focus = await findFocus(a).catch(() => undefined);
+      if (focus === undefined || !document.body.contains(canvas)) return;
+      amap.set(id, { ...a, focus });
+      player.redraw();
+    }
+  })();
   player.onEnd = () => (playBtn.textContent = 'Play');
   playBtn.addEventListener('click', async () => {
     if (player.playing) {
@@ -951,6 +974,7 @@ async function timelineTab(body, project, { show }) {
       if (!document.body.contains(canvas)) return;
       notes.refresh().catch(() => {});
       safe.refresh();
+      headline.refresh().catch(() => {});
       revisions.refresh().catch(() => {});
     }, 250);
   }
@@ -1195,8 +1219,20 @@ async function timelineTab(body, project, { show }) {
     if (track.id === 'fx') rows.push(...animationControls(clip, set));
     if (track.id === 'main' || track.id === 'broll') {
       const z = h('input', { type: 'checkbox', checked: (clip.zoom || 1) > 1 });
-      z.addEventListener('change', () => set({ zoom: z.checked ? 1.12 : 1 }));
-      rows.push(h('label', { class: 'check' }, z, ' Punch in 12%'));
+      const was = (clip.zoom || 1) > 1 ? clip.zoom : 1.12;
+      z.addEventListener('change', () => set({ zoom: z.checked ? was : 1 }));
+      rows.push(h('label', { class: 'check' }, z, ` Close shot (${Math.round((was - 1) * 100)}% closer)`));
+      // A slow push-in through the shot, toward your face when the app found it.
+      const pi = h('input', { type: 'checkbox', id: 'clip-push', checked: (clip.push || 0) > 0 });
+      pi.addEventListener('change', () => set({ push: pi.checked ? 0.05 : 0 }));
+      rows.push(h('label', { class: 'check' }, pi, ` Slow push-in${a?.focus ? ' toward your face' : ''}`));
+      if (track.id === 'broll') {
+        // Split screen: this B-roll in the top half, you stay in the bottom half (tall formats).
+        const tall = splitIn(project, { layout: 'split' });
+        const sp = h('input', { type: 'checkbox', id: 'clip-split', checked: clip.layout === 'split', disabled: !tall });
+        sp.addEventListener('change', () => set({ layout: sp.checked ? 'split' : undefined }));
+        rows.push(h('label', { class: 'check' }, sp, ' Split screen: this on top, you below', tall ? '' : h('span', { class: 'small muted' }, ' (for tall formats: 9:16 or 4:5)')));
+      }
       if (a?.width && a?.height) {
         // Which part of the picture shows when it is cropped (Fill, or a punch-in).
         const { width: W, height: H } = aspectSize(project.aspect, 1080);

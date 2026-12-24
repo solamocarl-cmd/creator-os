@@ -161,3 +161,54 @@ test('plan: captions the app drew are laid over the video instead of drawtext', 
   assert.equal(plan.captionFiles.length, 0);
   assert.ok(!plan.warnings.some((w) => w.code === 'look-simplified'));
 });
+
+test('plan: a shot pushes in toward the face, like the app', () => {
+  const p = pkg();
+  p.assets[0].width = 1080;
+  p.assets[0].height = 1920;
+  p.assets[0].focus = { x: 0.4, y: 0.35 };
+  Object.assign(p.timeline.tracks[0].clips[0], { zoom: 1.2, push: 0.05 });
+  const fc = buildPlan(p, media, {}).args;
+  const v = fc[fc.indexOf('-filter_complex') + 1].split(';').map((f) => f.trim()).find((f) => f.startsWith('[0:v]'));
+  assert.match(v, /scale=w='2\*trunc\(540\*\(1\+0\.05\*clip\(/);
+  assert.match(v, /:eval=frame,crop=540:960:x='0\.\d+\*\(iw-ow\)':y='0\.\d+\*\(ih-oh\)'/);
+  // No push: the plain crop as before.
+  const q = pkg();
+  Object.assign(q.assets[0], { width: 1080, height: 1920 });
+  const fq = buildPlan(q, media, {}).args;
+  assert.doesNotMatch(fq[fq.indexOf('-filter_complex') + 1], /eval=frame/);
+});
+
+test('plan: your voice is cleaned (rumble, noise, EQ, compressor), unless turned off', () => {
+  const fcOf = (p) => { const a = buildPlan(p, media, {}).args; return a[a.indexOf('-filter_complex') + 1]; };
+  const on = fcOf(pkg());
+  assert.match(on, /\[\d+:a\]aresample=48000[^;]*highpass=f=80,afftdn=[^;]*acompressor=[^;]*volume=/);
+  const p = pkg();
+  p.timeline.voice = { clean: false };
+  assert.doesNotMatch(fcOf(p), /afftdn/);
+});
+
+test('plan: a split B-roll fills the top half and keeps you in the bottom half', () => {
+  const p = pkg();
+  p.timeline.tracks.find((t) => t.id === 'broll').clips[0].layout = 'split';
+  const a = buildPlan(p, media, {}).args;
+  const fc = a[a.indexOf('-filter_complex') + 1];
+  // The B-roll is made the size of the top half (540×480 here) …
+  assert.match(fc, /\[2:v\][^;]*scale=540:480[^;]*crop=540:480\[v2\]/);
+  // … your half is cut from the frame so far, around your face (centred here: no face found) …
+  assert.match(fc, /\[base2\]split=2\[v2k\]\[v2s\];\s*\[v2s\]crop=w=540:h=480:x=0:y='240'/);
+  // … and sits below it while the B-roll is on, with the accent line between.
+  assert.match(fc, /overlay=x=0:y=480:enable='gte\(t,1\)\*lt\(t,3\)'/);
+  assert.match(fc, /drawbox=x=0:y=477:w=540:h=6/);
+  // A B-roll over two of your shots: a cut point for each.
+  p.timeline.tracks.find((t) => t.id === 'broll').clips[0].duration = 90;
+  const a2 = buildPlan(p, media, {}).args;
+  assert.match(a2[a2.indexOf('-filter_complex') + 1], /y='if\(lt\(t,3\),240,240\)'/);
+  // Landscape: no split, the B-roll covers the frame as before.
+  const q = pkg();
+  q.project.aspect = q.timeline.aspect = '16:9';
+  q.project.width = 960; q.project.height = 540;
+  q.timeline.tracks.find((t) => t.id === 'broll').clips[0].layout = 'split';
+  const b = buildPlan(q, media, {}).args;
+  assert.doesNotMatch(b[b.indexOf('-filter_complex') + 1], /drawbox=x=0:y=/);
+});
