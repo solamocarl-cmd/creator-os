@@ -10,7 +10,7 @@ import { getTrack, clipEnd, sortTrack, sourceDuration, checkTimeline, editDurati
 import { applyAutoCaptions } from './words.js';
 import { pictureOf, isNeutral, PICTURE_PRESETS, describePicture } from './picture.js';
 import { captionPlace } from './look.js';
-import { styleById, styleLook, punchTimes } from './edit-styles.js';
+import { styleOf, styleLook, punchTimes } from './edit-styles.js';
 
 export const AREAS = [
   ['hook', 'Hook'],
@@ -228,7 +228,7 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
   const frameAt = (s) => secondsToFrames(Math.max(0, s), r);
   const rateOf = (c) => assets.get(c.assetId)?.rate;
   // Your editing style (edit-styles.js) sets the pace the edit is judged by.
-  const style = styleById(look?.editStyle);
+  const style = styleOf(look);
   const longSec = style ? style.recipe.maxShotSec + 0.25 : LONG_SHOT_SEC;
   const pauseSec = style ? style.recipe.pauseSec : PAUSE_SEC;
 
@@ -294,15 +294,7 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
   }
   if (!long.length && totalSec > 6) add('pacing', 'good', 'moving', 'The picture keeps changing', `No stretch runs ${style ? style.recipe.maxShotSec : LONG_SHOT_SEC} s or more without a cut, a cutaway or an animation${style ? `, the ${style.name} pace` : ''}.`);
 
-  const pauses = [];
-  for (let i = 1; i < words.length; i++) {
-    const a = words[i - 1];
-    const b = words[i];
-    if (a.clipId !== b.clipId) continue;
-    const gap = b.s - a.e;
-    if (pauseSec !== null && gap >= pauseSec) pauses.push({ clipId: a.clipId, fromSrc: round2(a.srcE + TAIL), toSrc: round2(b.srcS - LEAD), at: a.e, gap });
-  }
-  const cuttable = pauses.filter((p) => p.toSrc - p.fromSrc >= 0.2);
+  const cuttable = pauseSec === null ? [] : pausesIn(words, pauseSec);
   if (cuttable.length) {
     const lost = cuttable.reduce((s, p) => s + (p.toSrc - p.fromSrc), 0);
     const worst = [...cuttable].sort((a, b) => b.gap - a.gap)[0];
@@ -407,6 +399,25 @@ function describeStyleLook(l) {
   if (l.captionSize && l.captionSize !== 1) parts.push(`${Math.round(l.captionSize * 100)}% size`);
   parts.push(describePicture(pictureOf(l)).toLowerCase());
   return parts.join(', ');
+}
+
+// Pauses with nothing said, longer than `minSec`, that are worth cutting (a breath kept around
+// each word): [{ clipId, fromSrc, toSrc, at (edit seconds), gap }].
+function pausesIn(words, minSec) {
+  const out = [];
+  for (let i = 1; i < words.length; i++) {
+    const a = words[i - 1];
+    const b = words[i];
+    if (a.clipId !== b.clipId) continue;
+    const gap = b.s - a.e;
+    if (gap >= minSec) out.push({ clipId: a.clipId, fromSrc: round2(a.srcE + TAIL), toSrc: round2(b.srcS - LEAD), at: a.e, gap });
+  }
+  return out.filter((p) => p.toSrc - p.fromSrc >= 0.2);
+}
+
+/** The cuttable pauses of an edit (for revisions: "cut the pauses here"). */
+export function findPauses({ timeline, project, assets, transcripts = new Map(), minSec = PAUSE_SEC }) {
+  return pausesIn(spokenWords(timeline, project.rate, assets, transcripts), minSec);
 }
 
 function summarize(notes, stats) {
@@ -629,7 +640,7 @@ function holding(tl, assetId, srcSec, aRate) {
 // The things Claude may ask for. Each becomes one or more of the fixes above, so whatever it
 // suggests goes through the same checked edits and is undone with one Undo.
 export const ACTIONS = ['cut', 'punch_in', 'emphasis', 'title_card', 'end_card', 'remove_pauses', 'tighten_ends', 'captions_from_transcript', 'caption_style', 'caption_size', 'caption_position', 'accent', 'picture', 'soundtrack'];
-const STYLE_IDS = ['bold', 'boxed', 'clean', 'brand', 'fitness', 'advice', 'motivation'];
+const STYLE_IDS = ['bold', 'boxed', 'clean', 'word', 'brand', 'fitness', 'advice', 'motivation'];
 
 /**
  * Turns Claude's actions into fixes, dropping anything invalid. report: the local review (for

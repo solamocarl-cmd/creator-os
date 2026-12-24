@@ -141,6 +141,14 @@ const log = (...a) => console.log('•', ...a);
   ]).finally(() => clearInterval(watch));
   const mp4 = path.join(S, `browser-${mp4dl.suggestedFilename()}`);
   await mp4dl.saveAs(mp4);
+  // The Exported card: the video, its facts, what next.
+  await page.waitForSelector('#exported[open]', { timeout: 10000 }).catch(() => errors.push('no Exported card after the render'));
+  const card = await page.textContent('#exported').catch(() => '');
+  log('exported card:', card.replace(/\s+/g, ' ').slice(0, 200));
+  if (!/1080×1920/.test(card) || !/Checked/.test(card) || !/Back to editing/.test(card)) errors.push(`the Exported card is missing facts: ${card.slice(0, 200)}`);
+  await page.locator('#exported').screenshot({ path: path.join(SHOTS, 'exported.png') }).catch(() => {});
+  await page.click('#exported .btn-primary');
+  if (await page.isVisible('#exported')) errors.push('Done did not close the Exported card');
   const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames:format=duration', '-of', 'json', mp4]).toString());
   const ebu = require('child_process').spawnSync('ffmpeg', ['-nostats', '-i', mp4, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
   const I = Number((ebu.match(/I:\s+(-?[\d.]+) LUFS/g) || []).pop()?.match(/-?[\d.]+/)[0]);

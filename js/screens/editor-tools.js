@@ -1,0 +1,310 @@
+// Editor tools on the Timeline tab, next to the preview and the tracks:
+// - Safe zones: TikTok, Reels or Shorts guides over the preview, and a check that nothing
+//   (captions, cards, animations, your handle) sits under the app's buttons or description.
+// - Mixer: Voice, B-roll sound and Music & effects levels, as one step you can undo.
+// - Revisions: mark a part of the timeline, say what to change, collect them, apply them all
+//   in one step. The app does the common ones itself; Claude does the rest with your key.
+
+import { h, toast, select } from '../ui.js';
+import { PLATFORMS, zonesFor, checkSafeZones, describeHits, safeFix } from '../safe-zones.js';
+import { parseRevision, revisionsInstruction } from '../revisions.js';
+import { applyFix, findPauses, actionsToFixes, editSheet, reviewEdit } from '../review.js';
+import { hasClaudeKey, reviewWithClaude } from '../ai-claude.js';
+import { getTrack, editDuration } from '../timeline.js';
+import { framesToSeconds, secondsToFrames, formatSeconds } from '../time.js';
+import { lookFor } from '../look.js';
+import { uid } from '../db.js';
+
+const PLATFORM_KEY = 'creatorOs.safePlatform';
+const GUIDES_KEY = 'creatorOs.safeGuides';
+
+/**
+ * ctx: { project, timeline() → tl, canvas, wrap (the element around the canvas),
+ *   saveLook(patch, message) → Promise (one undoable step) }
+ * Returns { el, refresh() }.
+ */
+export function safeZonesBar(ctx) {
+  const platformSel = select(PLATFORMS, localStorage.getItem(PLATFORM_KEY) || 'tiktok', { id: 'safe-platform', 'aria-label': 'Platform for safe zones' });
+  const show = h('input', { type: 'checkbox', id: 'safe-guides' });
+  show.checked = localStorage.getItem(GUIDES_KEY) === '1';
+  const status = h('span', { class: 'small safe-status', id: 'safe-status', 'aria-live': 'polite' });
+  const fixBtn = h('button', { type: 'button', class: 'btn btn-small', id: 'safe-fix', hidden: true });
+  const guides = h('div', { class: 'safe-guides', 'aria-hidden': 'true' });
+  ctx.wrap.classList.add('has-guides');
+  ctx.wrap.append(guides);
+
+  function place() {
+    // Over the canvas exactly, wherever the layout puts it.
+    const c = ctx.canvas;
+    guides.style.left = `${c.offsetLeft}px`;
+    guides.style.top = `${c.offsetTop}px`;
+    guides.style.width = `${c.offsetWidth}px`;
+    guides.style.height = `${c.offsetHeight}px`;
+  }
+  function paintGuides() {
+    const vertical = (ctx.project.aspect || '9:16') === '9:16';
+    guides.hidden = !show.checked || !vertical;
+    guides.replaceChildren(...zonesFor(platformSel.value).map((z) => h('div', {
+      class: `safe-zone zone-${z.id}`,
+      style: { left: `${z.x * 100}%`, top: `${z.y * 100}%`, width: `${z.w * 100}%`, height: `${z.h * 100}%` },
+    }, h('span', null, z.label))));
+    place();
+  }
+  let last = null;
+  function refresh() {
+    const vertical = (ctx.project.aspect || '9:16') === '9:16';
+    if (!vertical) {
+      status.textContent = 'Safe zones are for 9:16 videos.';
+      fixBtn.hidden = true;
+      return;
+    }
+    const label = PLATFORMS.find(([id]) => id === platformSel.value)[1];
+    const tl = ctx.timeline();
+    const look = lookFor(ctx.project, tl, ctx.project.look);
+    last = checkSafeZones({ timeline: tl, project: ctx.project, platform: platformSel.value, look });
+    status.textContent = describeHits(last.hits, label);
+    status.classList.toggle('bad', last.hits.length > 0);
+    const fix = safeFix(last.hits, ctx.project.look);
+    fixBtn.hidden = !fix;
+    if (fix) {
+      fixBtn.textContent = fix.label;
+      fixBtn.onclick = async () => {
+        await ctx.saveLook(fix.patch, `${fix.label}, clear of ${label}'s buttons. Undo takes it back.`);
+        refresh();
+      };
+    }
+  }
+  platformSel.addEventListener('change', () => {
+    localStorage.setItem(PLATFORM_KEY, platformSel.value);
+    paintGuides();
+    refresh();
+  });
+  show.addEventListener('change', () => {
+    localStorage.setItem(GUIDES_KEY, show.checked ? '1' : '0');
+    paintGuides();
+  });
+  new ResizeObserver(place).observe(ctx.canvas);
+  paintGuides();
+  const el = h('div', { class: 'safe-row' },
+    h('label', { class: 'small', for: 'safe-platform' }, 'Safe zones'), platformSel,
+    h('label', { class: 'check small' }, show, ' Show guides'), fixBtn, status);
+  return { el, refresh: () => {
+    try {
+      refresh();
+    } catch (e) {
+      status.textContent = '';
+      console.warn('safe zones', e);
+    }
+  }, paintGuides };
+}
+
+// ---- Mixer ------------------------------------------------------------------------------
+
+export const MIX_GROUPS = [
+  ['voice', 'Voice', 'Your recording on the main track'],
+  ['broll', 'B-roll sound', 'Sound of the cutaways'],
+  ['music', 'Music & effects', 'The soundtrack or your music'],
+];
+const groupTrack = { voice: 'main', broll: 'broll', music: 'audio' };
+
+/** Sets a group's level: every clip's volume scales with it (a muted clip stays muted). Pure. */
+export function setMix(tl, group, level) {
+  const next = structuredClone(tl);
+  next.mix = { voice: 1, broll: 1, music: 1, ...(next.mix || {}) };
+  const old = next.mix[group] ?? 1;
+  const v = Math.max(0, Math.min(1.5, Math.round(level * 100) / 100));
+  for (const c of getTrack(next, groupTrack[group])?.clips || []) {
+    if (!c.assetId) continue;
+    const vol = c.volume ?? 1;
+    c.volume = old > 0 ? Math.max(0, Math.min(1.5, Math.round((vol * v) / old * 100) / 100)) : v;
+  }
+  next.mix[group] = v;
+  return next;
+}
+
+/** ctx: { timeline() → tl, apply(tl, message) → Promise }. Returns { el, repaint() }. */
+export function mixerPanel(ctx) {
+  const rows = h('div', { class: 'mixer-rows' });
+  function repaint() {
+    const tl = ctx.timeline();
+    const mix = { voice: 1, broll: 1, music: 1, ...(tl.mix || {}) };
+    rows.replaceChildren(...MIX_GROUPS.map(([id, label, hint]) => {
+      const n = (getTrack(tl, groupTrack[id])?.clips || []).filter((c) => c.assetId).length;
+      const out = h('output', { class: 'mono small' }, `${Math.round(mix[id] * 100)}%`);
+      const input = h('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: mix[id], id: `mix-${id}`, 'aria-label': label, disabled: !n });
+      input.addEventListener('input', () => (out.textContent = `${Math.round(Number(input.value) * 100)}%`));
+      input.addEventListener('change', () => ctx.apply(setMix(ctx.timeline(), id, Number(input.value)), `${label} at ${Math.round(Number(input.value) * 100)}%. Undo takes it back.`));
+      input.addEventListener('dblclick', () => ctx.apply(setMix(ctx.timeline(), id, 1), `${label} back to 100%.`));
+      return h('div', { class: 'mixer-row' }, h('label', { for: `mix-${id}`, title: hint }, label), input, out, h('span', { class: 'small muted' }, n ? `${n} clip${n === 1 ? '' : 's'}` : 'none'));
+    }));
+  }
+  repaint();
+  const el = h('div', { class: 'mixer', id: 'mixer' }, h('h3', { class: 'small strong' }, 'Mixer'), rows,
+    h('p', { class: 'small muted' }, 'Moves every clip of the group together; double-click a slider for 100%. Music still dips while you talk.'));
+  return { el, repaint };
+}
+
+// ---- Revisions --------------------------------------------------------------------------
+
+/**
+ * ctx: { project, rate, timeline(), assets(), transcripts() → Promise<Map>, playhead() → frame,
+ *   selected() → clip|null, seek(frame), apply(tl, message, lookPatch) → Promise,
+ *   frames(times) → Promise, mark(range|null) (draws the marked range on the tracks) }
+ */
+export function revisionsPanel(ctx) {
+  const project = ctx.project;
+  project.revisions ||= [];
+  let mark = { from: null, to: null };
+  const markText = h('span', { class: 'mono small', id: 'rev-mark' });
+  const note = h('textarea', { id: 'rev-note', rows: 2, placeholder: 'What should change here? “cut this”, “zoom in”, “captions bigger”, “warmer”, “title: …”, or anything (Claude)', 'aria-label': 'Revision' });
+  const list = h('ol', { class: 'rev-list', id: 'rev-list' });
+  const applyBtn = h('button', { class: 'btn btn-primary btn-small', type: 'button', id: 'rev-apply' }, 'Apply all revisions');
+  const status = h('p', { class: 'small muted', id: 'rev-status', 'aria-live': 'polite' });
+  const sec = (f) => framesToSeconds(f, ctx.rate);
+
+  function paintMark() {
+    const a = mark.from;
+    const b = mark.to;
+    markText.textContent = a === null ? 'Nothing marked: the revision is for the playhead.' : b === null || b <= a ? `At ${formatSeconds(sec(a))}` : `${formatSeconds(sec(a))}–${formatSeconds(sec(b))} (${(sec(b) - sec(a)).toFixed(1)} s)`;
+    ctx.mark(a === null ? null : { from: a, to: b !== null && b > a ? b : a });
+  }
+  const markIn = () => {
+    mark.from = ctx.playhead();
+    if (mark.to !== null && mark.to <= mark.from) mark.to = null;
+    paintMark();
+  };
+  const markOut = () => {
+    const f = ctx.playhead();
+    if (mark.from === null || f <= mark.from) {
+      mark = { from: mark.from === null ? 0 : mark.from, to: f };
+      if (mark.to <= mark.from) mark = { from: f, to: null };
+    } else mark.to = f;
+    paintMark();
+  };
+  const markClip = () => {
+    const c = ctx.selected();
+    if (!c) return toast('Select a clip on the tracks first.', 'error', 3000);
+    mark = { from: c.start, to: c.start + c.duration };
+    paintMark();
+  };
+  const clearMark = () => {
+    mark = { from: null, to: null };
+    paintMark();
+  };
+
+  async function context() {
+    const tl = ctx.timeline();
+    const look = project.look || {};
+    const pauses = findPauses({ timeline: tl, project, assets: ctx.assets(), transcripts: await ctx.transcripts(), minSec: 0.45 });
+    const musicClipIds = (getTrack(tl, 'audio')?.clips || []).filter((c) => c.assetId).map((c) => c.id);
+    return { look, totalSec: sec(editDuration(tl)), pauses, musicClipIds };
+  }
+
+  async function paintList() {
+    const c = await context();
+    list.replaceChildren(...project.revisions.map((r, i) => {
+      const p = parseRevision(r, c);
+      const how = p.needsRange ? p.label : p.needsClaude ? 'Claude will do this' : p.label;
+      return h('li', { class: `rev-item${p.needsClaude ? ' rev-claude' : ''}${p.needsRange ? ' rev-bad' : ''}`, dataset: { id: r.id } },
+        h('button', { type: 'button', class: 'linkish mono small', onclick: () => ctx.seek(secondsToFrames(r.fromSec, ctx.rate)), title: 'Show this moment' },
+          r.toSec - r.fromSec >= 0.2 ? `${formatSeconds(r.fromSec)}–${formatSeconds(r.toSec)}` : formatSeconds(r.fromSec)),
+        h('span', { class: 'rev-note' }, r.note),
+        h('span', { class: 'small muted rev-how' }, `→ ${how}`),
+        h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'aria-label': `Remove revision ${i + 1}`, onclick: () => remove(r.id) }, '×'));
+    }));
+    if (!project.revisions.length) list.append(h('li', { class: 'muted small' }, 'No revisions yet. Mark a part, say what to change, Add. Collect as many as you like, then apply them all at once.'));
+    applyBtn.hidden = !project.revisions.length;
+    applyBtn.textContent = `Apply all revisions (${project.revisions.length})`;
+  }
+  async function save() {
+    await ctx.saveProject();
+    await paintList();
+  }
+  async function add() {
+    const text = note.value.trim();
+    if (!text) {
+      note.focus();
+      return toast('Say what should change first.', 'error', 2500);
+    }
+    const from = mark.from ?? ctx.playhead();
+    const to = mark.to !== null && mark.to > from ? mark.to : from;
+    project.revisions.push({ id: uid('rev'), note: text, fromSec: Math.round(sec(from) * 100) / 100, toSec: Math.round(sec(to) * 100) / 100, at: Date.now() });
+    note.value = '';
+    clearMark();
+    await save();
+  }
+  async function remove(id) {
+    project.revisions = project.revisions.filter((r) => r.id !== id);
+    await save();
+  }
+
+  async function applyAll() {
+    if (!project.revisions.length) return;
+    applyBtn.disabled = true;
+    try {
+      const c = await context();
+      const parsed = project.revisions.map((r) => ({ r, p: parseRevision(r, c) }));
+      const local = parsed.filter((x) => x.p.fixes.length);
+      const claude = parsed.filter((x) => x.p.needsClaude);
+      const blocked = parsed.filter((x) => !x.p.fixes.length && !x.p.needsClaude);
+      let fixes = local.flatMap((x) => x.p.fixes);
+      let claudeNote = '';
+      if (claude.length) {
+        if (!(await hasClaudeKey())) {
+          claudeNote = ` ${claude.length} need${claude.length === 1 ? 's' : ''} Claude (add your Anthropic key in Settings), so ${claude.length === 1 ? 'it stays' : 'they stay'} in the list.`;
+        } else {
+          status.textContent = `Claude is reading ${claude.length} revision${claude.length === 1 ? '' : 's'}…`;
+          const tl = ctx.timeline();
+          const transcripts = await ctx.transcripts();
+          const report = reviewEdit({ timeline: tl, project, assets: ctx.assets(), transcripts, look: lookFor(project, tl, project.look) });
+          const sheet = editSheet({ timeline: tl, project, assets: ctx.assets(), transcripts, look: lookFor(project, tl, project.look), report });
+          const times = [...new Set(claude.flatMap(({ r }) => [r.fromSec, (r.fromSec + r.toSec) / 2]))].slice(0, 6);
+          const frames = await ctx.frames(times).catch(() => []);
+          const res = await reviewWithClaude({ sheet, goal: project.goal, brief: project.notes || '', title: project.title, frames, instruction: `Make these revisions, each at its time on the timeline, and nothing else:\n${revisionsInstruction(claude.map((x) => x.r))}` });
+          const extra = actionsToFixes(res.actions || [], { report, totalSec: c.totalSec }).map((x) => x.fix);
+          fixes = fixes.concat(extra);
+          claudeNote = extra.length ? ` Claude: ${res.reply || `${extra.length} change${extra.length === 1 ? '' : 's'}`}.` : ` Claude found nothing it could change for ${claude.length === 1 ? 'that one' : 'those'}${res.reply ? `: ${res.reply}` : ''}.`;
+          claude.forEach((x) => (x.done = true));
+        }
+      }
+      if (!fixes.length) {
+        status.textContent = `Nothing to apply.${claudeNote}${blocked.length ? ` ${blocked.map((x) => x.p.label).join('; ')}.` : ''}`;
+        return;
+      }
+      const res = applyFix(fixes, { timeline: ctx.timeline(), project, assets: ctx.assets(), transcripts: await ctx.transcripts() });
+      if (res.changed) {
+        const doneIds = new Set([...local, ...claude.filter((x) => x.done)].map((x) => x.r.id));
+        project.revisions = project.revisions.filter((r) => !doneIds.has(r.id));
+        await ctx.apply(res.timeline, `${res.message}. Undo takes it all back.`, res.lookPatch);
+        status.textContent = `Applied: ${res.message}.${claudeNote}`;
+      } else status.textContent = `${res.message || 'Nothing changed'}.${claudeNote}`;
+      await paintList();
+    } catch (e) {
+      status.textContent = `Couldn't apply the revisions: ${e.message}`;
+      toast(`Couldn't apply the revisions: ${e.message}`, 'error', 7000);
+    } finally {
+      applyBtn.disabled = false;
+    }
+  }
+  applyBtn.addEventListener('click', applyAll);
+  note.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      add();
+    }
+  });
+  paintMark();
+  paintList();
+  const el = h('details', { class: 'panel revisions', id: 'revisions', open: true },
+    h('summary', { class: 'panel-title' }, 'Revisions'),
+    h('p', { class: 'small muted' }, 'Mark a part of the timeline (I and O keys, or the buttons), say what to change, Add. Collect all your notes, then apply them all at once: one step, one Undo.'),
+    h('div', { class: 'rev-mark-row' },
+      h('button', { type: 'button', class: 'btn btn-small', id: 'rev-in', onclick: markIn, title: 'Mark in (I)' }, 'Mark in'),
+      h('button', { type: 'button', class: 'btn btn-small', id: 'rev-out', onclick: markOut, title: 'Mark out (O)' }, 'Mark out'),
+      h('button', { type: 'button', class: 'btn btn-small', id: 'rev-clip', onclick: markClip }, 'Mark the selected clip'),
+      h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: clearMark }, 'Clear'),
+      markText),
+    h('div', { class: 'rev-add-row' }, note, h('button', { type: 'button', class: 'btn btn-small', id: 'rev-add', onclick: add }, 'Add')),
+    list, h('div', { class: 'row-actions' }, applyBtn), status);
+  return { el, markIn, markOut, refresh: paintList };
+}

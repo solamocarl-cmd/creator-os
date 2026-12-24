@@ -111,7 +111,7 @@ export function dialog({ title, body, buttons = [{ label: 'OK', value: true, kin
         h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => close(null) }, '×')),
       h('div', { class: 'dlg-body' }, body),
       buttons.length ? h('div', { class: 'dlg-foot' }, buttons.map((b) =>
-        h('button', { class: `btn ${b.kind ? `btn-${b.kind}` : ''}`, onclick: () => close(typeof b.value === 'function' ? b.value() : b.value) }, b.label))) : null,
+        h('button', { class: `btn ${b.kind ? `btn-${b.kind}` : ''}`, onclick: () => close(typeof b.value === 'function' ? b.value() : b.value) }, b.label))) : '',
     );
     dlg.addEventListener('cancel', (e) => {
       e.preventDefault();

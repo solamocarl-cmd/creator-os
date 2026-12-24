@@ -135,6 +135,18 @@ async function waitForRun(page, timeout = 600000) {
   check(f.sound[0]?.sfx?.length >= 1, `with sound effects on the moments that carry it (${f.sound[0]?.sfx?.join(', ')})`);
   check(Math.abs((f.sound[0]?.wavSec || 0) - f.dur) < 0.6, `made to the length of the cut (${f.sound[0]?.wavSec?.toFixed(1)} s for ${f.dur.toFixed(1)} s)`);
   check(/music/i.test(await page.textContent('.quick-step[data-step="assemble"]')), 'the steps say music was added');
+  // The live view: the crew, the counters, the log, the Edit done card.
+  check(await page.locator('#quick-crew .crew-card').count() === 6 && /Cutter/.test(await page.textContent('#quick-crew')), 'six crew members, each a step');
+  const counts = await page.$$eval('#quick-counts .crew-count strong', (e) => e.map((x) => x.textContent));
+  check(counts.every((c) => /^\d+$/.test(c)) && Number(counts[1]) + f.post.edit?.cards === f.captions.length, `the counters show what was done (cuts ${counts[0]}, captions ${counts[1]}, sound effects ${counts[2]}, graphics ${counts[3]})`);
+  const logText = await page.textContent('#quick-log');
+  check(/Transcriber/.test(logText) && /Renderer/.test(logText) && /Wrote \d+ captions?/.test(logText) && /sound effect/.test(logText), `the log says what each one did (${logText.replace(/\s+/g, ' ').slice(0, 200)})`);
+  const done = await page.textContent('.edit-done');
+  check(/Edit done/.test(done) && /16\.\d s → \d+\.\d s/.test(done) && Number(counts[2]) === f.sound[0]?.sfx?.length, `“Edit done” shows the recording and the post's length (${done.replace(/\s+/g, ' ').slice(0, 120)})`);
+  check(/Took \d+:\d\d/.test(await page.textContent('#quick-clock')), 'and how long it took');
+  check(f.post.edit?.toSec > 6 && f.post.edit?.captions + f.post.edit?.cards === f.captions.length, 'the edit facts are kept with the post');
+  await page.locator('.edit-done').screenshot({ path: path.join(S, 'edit-done.png') });
+  await page.locator('.quick-progress').screenshot({ path: path.join(S, 'crew.png') });
 
   // Fine-tune: cut a shot on the timeline and the soundtrack follows the new cut by itself.
   await page.evaluate(async (id) => {

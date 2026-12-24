@@ -13,6 +13,8 @@ export const STYLE_GROUPS = [
   ['graphics', 'Graphics & motion'],
   ['effects', 'Look, transitions & effects'],
 ];
+// Styles you copied from a reference (Editing DNA prefs.myStyles), shown in their own tab.
+export const MINE = ['mine', 'My styles'];
 
 // recipe:
 //   maxShotSec  the longest the same picture may stay (punch-ins are added past it)
@@ -147,10 +149,20 @@ export const EDIT_STYLES = [
   },
 ];
 
-export const styleById = (id) => EDIT_STYLES.find((s) => s.id === id) || null;
-export const groupLabel = (id) => STYLE_GROUPS.find(([g]) => g === id)?.[1] || '';
+export const styleById = (id, mine = []) => EDIT_STYLES.find((s) => s.id === id) || (mine || []).find((s) => s.id === id) || null;
+export const groupLabel = (id) => (id === MINE[0] ? MINE[1] : STYLE_GROUPS.find(([g]) => g === id)?.[1] || '');
 
-const CAPTION_NAMES = { bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand' };
+/**
+ * The style of a video's look: one of the library's, or one of yours, which travels with the
+ * video (look.customStyle), so the notes and renders never depend on your DNA still having it.
+ */
+export function styleOf(look) {
+  if (!look?.editStyle) return null;
+  if (look.customStyle?.id === look.editStyle) return look.customStyle;
+  return styleById(look.editStyle);
+}
+
+const CAPTION_NAMES = { bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', word: 'one-word', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand' };
 
 /** What the app does for this style, in plain words, derived from the recipe (so it stays true). */
 export function styleDoes(style) {
@@ -175,8 +187,14 @@ const BRAND_FACES = new Set(['brand', 'fitness', 'advice', 'motivation']);
 export function styleLook(style, current = null) {
   const { picture, ...rest } = style.recipe.look;
   const out = { ...rest, picture: { ...picture }, editStyle: style.id };
+  // Your own style carries itself (and its colour, face and handle are the point of it).
+  if (style.mine) {
+    out.customStyle = structuredClone(style);
+    return out;
+  }
+  out.customStyle = null;
   // (Not when the face came from the style the video was in before: then it's that style's.)
-  const fromStyle = styleById(current?.editStyle)?.recipe.look.captionStyle === current?.captionStyle;
+  const fromStyle = styleOf(current)?.recipe.look.captionStyle === current?.captionStyle;
   if (BRAND_FACES.has(current?.captionStyle) && !fromStyle) out.captionStyle = current.captionStyle;
   return out;
 }
@@ -255,4 +273,117 @@ export function punchTimes(words, totalSec, every, max = every * 1.3) {
     }
   }
   return out;
+}
+
+// ---- Your own styles, copied from a reference --------------------------------------------
+
+const clampN = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const r2 = (x) => Math.round(x * 100) / 100;
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/**
+ * The colour of a reference from pixels of its frames (RGBA, any size; several frames
+ * concatenated is fine): { luma 0..1, sat 0..1, warm -1..1, accent '#RRGGBB'|null }.
+ * accent: the most common strong colour (text, graphics, a brand colour), if there is one.
+ */
+export function colourFromPixels(data) {
+  let n = 0;
+  let luma = 0;
+  let sat = 0;
+  let warm = 0;
+  const hues = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const R = data[i] / 255;
+    const G = data[i + 1] / 255;
+    const B = data[i + 2] / 255;
+    const mx = Math.max(R, G, B);
+    const mn = Math.min(R, G, B);
+    luma += 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    sat += mx > 0 ? (mx - mn) / mx : 0;
+    warm += R - B;
+    n++;
+    // Strong colours only: bright and saturated.
+    if (mx > 0.55 && (mx - mn) / mx > 0.6) {
+      const d = mx - mn;
+      let hue = mx === R ? ((G - B) / d) % 6 : mx === G ? (B - R) / d + 2 : (R - G) / d + 4;
+      hue = Math.round(((hue * 60 + 360) % 360) / 20) % 18;
+      const e = hues.get(hue) || { n: 0, r: 0, g: 0, b: 0 };
+      e.n++;
+      e.r += data[i];
+      e.g += data[i + 1];
+      e.b += data[i + 2];
+      hues.set(hue, e);
+    }
+  }
+  if (!n) return { luma: 0.5, sat: 0.3, warm: 0, accent: null };
+  const best = [...hues.values()].sort((a, b) => b.n - a.n)[0];
+  const hex = (v) => Math.round(v).toString(16).padStart(2, '0');
+  const accent = best && best.n / n > 0.01 ? `#${hex(best.r / best.n)}${hex(best.g / best.n)}${hex(best.b / best.n)}`.toUpperCase() : null;
+  return { luma: luma / n, sat: sat / n, warm: warm / n, accent };
+}
+
+/** A gentle picture finish that leans the way the reference looks (never a heavy grade). */
+export function gradeFrom(colour) {
+  if (!colour) return { brightness: 0, contrast: 1.05, saturation: 1.05, warmth: 0 };
+  return {
+    brightness: r2(clampN((colour.luma - 0.45) * 0.2, -0.05, 0.05)),
+    contrast: r2(clampN(1.05 + (colour.sat > 0.5 ? 0.05 : 0) + (colour.luma < 0.35 ? 0.06 : 0), 0.95, 1.2)),
+    saturation: r2(clampN(0.75 + colour.sat * 0.9, 0.7, 1.3)),
+    warmth: r2(clampN(colour.warm * 2.5, -0.3, 0.35)),
+  };
+}
+
+/**
+ * Your own editing style from a measured reference (Reference Lab analysis): its pace, how
+ * much it keeps its pauses, its captions and sound, its colour, plus what you choose (name,
+ * your colour, caption face, handle). Returns a style like the library's, with mine: true.
+ * opts: { id, name, accent, captionStyle, handle, colour (colourFromPixels), from (title) }.
+ */
+export function styleFromReference(a, opts = {}) {
+  if (!a || !(a.avgShotSec > 0)) throw new Error('Measure the reference first: the style is copied from its measurements.');
+  const shot = a.medianShotSec > 0 ? (a.avgShotSec + a.medianShotSec) / 2 : a.avgShotSec;
+  const talk = Number.isFinite(a.activeRatio) ? a.activeRatio : 0.85;
+  const fast = shot < 2.2;
+  const quick = shot < 3.5;
+  const recipe = {
+    // The same picture may stay a little longer than the reference's average shot.
+    maxShotSec: r2(clampN(shot * 1.3, 1.2, 8)),
+    punchSec: quick ? r2(clampN(shot, 1.2, 4)) : null,
+    // Talking all the way through: the reference cut its pauses. Long quiet stretches: kept.
+    pauseSec: talk >= 0.85 ? (fast ? 0.3 : 0.4) : talk >= 0.6 ? 0.6 : null,
+    captions: talk >= 0.5,
+    mood: talk < 0.5 ? 'gentle' : fast ? 'upbeat' : shot > 4 ? 'cinematic' : 'chill',
+    sfx: fast,
+    zoom: fast ? 1.14 : 1.08,
+    look: {
+      captionStyle: opts.captionStyle || (fast ? 'bold' : talk < 0.5 ? 'clean' : 'boxed'),
+      keyWords: true,
+      punchText: fast,
+      captionSize: fast ? 1.1 : 1,
+      picture: gradeFrom(opts.colour),
+    },
+  };
+  if (talk < 0.5) recipe.musicVolume = 0.15;
+  const accent = HEX.test(opts.accent || '') ? opts.accent.toUpperCase() : opts.colour?.accent || null;
+  if (accent) recipe.look.accent = accent;
+  const handle = String(opts.handle || '').trim().replace(/^@?/, '');
+  if (handle) recipe.look.handle = handle;
+  const name = String(opts.name || '').trim().slice(0, 40) || `Like ${String(opts.from || 'my reference').slice(0, 30)}`;
+  const from = opts.from ? `“${String(opts.from).slice(0, 60)}”` : 'a reference';
+  const what = `Copied from ${from}: a new picture about every ${shot.toFixed(1)} s, ${recipe.pauseSec === null ? 'pauses kept' : 'pauses cut'}${recipe.captions ? ', captions on' : ', little text'}.`;
+  return {
+    id: opts.id || `mine-${Date.now().toString(36)}`,
+    group: MINE[0],
+    mine: true,
+    name,
+    what,
+    recipe,
+    measure: { shotSec: [r2(shot * 0.75), r2(shot * 1.3)], active: [clampN(talk - 0.15, 0, 1), clampN(talk + 0.15, 0, 1)] },
+    yours: [
+      'Film the way the reference does: the app copies its pace, pauses, captions, colour and sound, not its camera work or its graphics.',
+      ...(a.firstCutSec !== null && a.firstCutSec !== undefined && a.firstCutSec < 1.5 ? [`The reference changes the picture by ${a.firstCutSec.toFixed(1)} s: open on your strongest line.`] : []),
+    ],
+    createdAt: Date.now(),
+  };
 }
