@@ -8,7 +8,11 @@
 // changes in one step you can undo. In the Reference Lab, a measured reference is matched to the
 // closest styles.
 
+// What Quick Post edits in when your Editing DNA has no style of its own.
+export const DEFAULT_STYLE = 'creator-explainer';
+
 export const STYLE_GROUPS = [
+  ['ref', 'From your videos'],
   ['story', 'Storytelling & pacing'],
   ['graphics', 'Graphics & motion'],
   ['effects', 'Look, transitions & effects'],
@@ -27,6 +31,18 @@ export const MINE = ['mine', 'My styles'];
 //   share of the video with sound activity), used to match a reference to styles.
 // yours: the parts of the style the app can't do, and what to do instead.
 export const EDIT_STYLES = [
+  {
+    // Measured from the two reference videos you sent (talking-head explainers): speech from
+    // the first frame, 93% of the time talking, no pause longer than about half a second, the
+    // picture changing every 3-5 s (wide and close in turn), one word at a time on a white box,
+    // a two-line headline at the top for the opening seconds, big key words, sound on the cuts.
+    id: 'creator-explainer', group: 'ref', name: 'Talking-head explainer (like your 2 videos)',
+    what: 'Starts on your first word, cuts every breath, wide and close in turn every few seconds, one word at a time on a white box, a two-line headline at the top as the hook.',
+    recipe: { maxShotSec: 4, punchSec: 3, pauseSec: 0.25, captions: true, mood: 'upbeat', sfx: true, zoom: 1.2, hook: 'headline', hookSec: 4,
+      look: { captionStyle: 'word', keyWords: true, punchText: true, captionSize: 1, titleLook: 'headline', emojis: false, picture: { brightness: 0.01, contrast: 1.08, saturation: 1.08, warmth: 0.05 } } },
+    measure: { shotSec: [2.5, 5], active: [0.85, 1] },
+    yours: ['Talk straight to the camera, close enough that the close shot is your face: the app switches wide and close on your sentence breaks.', 'The split screen (a graphic on top, you below) and the chapter bar of the reference: put screenshots or clips on the B-roll track where you explain them; the app cuts to them full screen.'],
+  },
   {
     id: 'mini-doc', group: 'story', name: 'Documentary / mini-doc',
     what: 'Voice-over narration over B-roll and photos, slow zooms, quiet suspense under the story.',
@@ -162,7 +178,7 @@ export function styleOf(look) {
   return styleById(look.editStyle);
 }
 
-const CAPTION_NAMES = { bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', word: 'one-word', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand' };
+const CAPTION_NAMES = { word: 'one-word', bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand' };
 
 /** What the app does for this style, in plain words, derived from the recipe (so it stays true). */
 export function styleDoes(style) {
@@ -186,7 +202,7 @@ const BRAND_FACES = new Set(['brand', 'fitness', 'advice', 'motivation']);
  */
 export function styleLook(style, current = null) {
   const { picture, ...rest } = style.recipe.look;
-  const out = { ...rest, picture: { ...picture }, editStyle: style.id };
+  const out = { titleLook: null, ...rest, picture: { ...picture }, editStyle: style.id };
   // Your own style carries itself (and its colour, face and handle are the point of it).
   if (style.mine) {
     out.customStyle = structuredClone(style);

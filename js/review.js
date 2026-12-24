@@ -239,14 +239,17 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
 
   // -- Hook: the first seconds decide whether anyone stays.
   const first = words[0];
-  if (first && first.s > 0.5) {
+  // In a style with a headline hook (your references: speech from the very first frame) any
+  // silence before the first word goes.
+  if (first && first.s > (style?.recipe.hook ? 0.15 : 0.5)) {
     const clip = main.find((c) => c.id === first.clipId);
     const fix = clip && clip.start === 0 ? { kind: 'trim-start', label: `Start on the first word (−${first.s.toFixed(1)} s)`, clipId: clip.id, toSrcSec: Math.max(0, first.srcS - LEAD) } : null;
     add('hook', first.s > 1 ? 'fix' : 'tip', 'dead-start', `It opens on ${first.s.toFixed(1)} s before you speak`, 'Viewers decide in the first second. Starting on your first word keeps them.', { frame: 0, fix });
   } else if (first) add('hook', 'good', 'quick-start', 'You speak in the first half second', `The first word, “${first.w}”, is at ${first.s.toFixed(1)} s.`);
   const early = caps.filter((c) => String(c.text || '').trim() && c.start <= frameAt(1));
   const titleCard = caps.find((c) => roleOf(c) === 'title');
-  if (!early.length) {
+  // A style with a headline hook (your reference videos) always opens on one, captions or not.
+  if (!early.length || (style?.recipe.hook && !titleCard)) {
     const text = shortTitle(project.title) || shortTitle(caps.find((c) => String(c.text || '').trim())?.text);
     add('hook', words.length ? 'fix' : 'tip', 'no-early-text', 'Nothing to read in the first second', 'Most people watch with the sound off at first. A short title card says what the video promises.', {
       frame: 0, fix: text ? { kind: 'add-title', label: `Add a title card: “${text}”`, text } : null,
@@ -387,8 +390,9 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
   if (style) {
     // "Apply the style": everything the style asks of the edit, in one step Undo takes back.
     // (Its music is its own note: making a soundtrack is a step of its own.)
-    const ids = ['style-look', 'pauses', 'style-pace', 'no-captions', 'caption-gaps'];
-    out.style = { id: style.id, name: style.name, fixes: notes.filter((n) => ids.includes(n.id) && n.fix && n.level !== 'good').map((n) => n.fix) };
+    // A style with a headline hook also starts on the first word and opens on its headline.
+    const ids = ['style-look', 'pauses', 'style-pace', 'no-captions', 'caption-gaps', ...(style.recipe.hook ? ['dead-start', 'no-early-text'] : [])];
+    out.style = { id: style.id, name: style.name, fixes: notes.filter((n) => ids.includes(n.id) && n.fix && n.level !== 'good').map((n) => (n.fix.kind === 'add-title' && style.recipe.hookSec ? { ...n.fix, sec: style.recipe.hookSec } : n.fix)) };
   }
   return out;
 }
@@ -573,7 +577,7 @@ export function applyFix(fixes, { timeline, project, assets, transcripts = new M
         const caps = getTrack(tl, 'captions');
         const role = fix.kind === 'add-title' ? 'title' : 'cta';
         const end = editDuration(tl);
-        const len = Math.min(cardLen, Math.max(1, end));
+        const len = Math.min(fix.sec ? secondsToFrames(fix.sec, r) : cardLen, Math.max(1, end));
         caps.clips = caps.clips.filter((c) => roleOf(c) !== role);
         caps.clips.push({ id: newId(), title: role === 'title' ? 'Title card' : 'Call to action', role, assetId: null, srcIn: null, srcOut: null,
           start: role === 'title' ? 0 : Math.max(0, end - len), duration: len, zoom: 1, text: String(fix.text || '').trim(), volume: 1 });

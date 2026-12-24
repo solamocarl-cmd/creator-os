@@ -30,6 +30,10 @@ const postFacts = (page, id) => page.evaluate(async (id) => {
   const out = { post: p, w: await v.getDisplayWidth(), h: await v.getDisplayHeight(), dur: await input.computeDuration(), audio: a ? await a.getCodec() : null };
   const tl = await db.get('timelines', p.projectId);
   out.captions = tl.tracks.find((t) => t.id === 'captions').clips.map((c) => c.text);
+  out.title = tl.tracks.find((t) => t.id === 'captions').clips.find((c) => c.role === 'title') || null;
+  out.zooms = tl.tracks.find((t) => t.id === 'main').clips.map((c) => c.zoom || 1);
+  out.look = (await db.get('projects', p.projectId)).look || {};
+  out.bytes = Array.from(new Uint8Array(await rec.blob.arrayBuffer()));
   out.main = tl.tracks.find((t) => t.id === 'main').clips.map((c) => [c.srcIn, c.srcOut]);
   const st = tl.tracks.find((t) => t.id === 'audio').clips.filter((c) => c.soundtrack);
   const sa = st[0] ? await db.get('assets', st[0].assetId) : null;
@@ -123,6 +127,9 @@ async function waitForRun(page, timeout = 600000) {
   const pid = await page.getAttribute('.quick-results .post-card', 'data-id');
   const f = await postFacts(page, pid);
   log('post:', JSON.stringify({ title: f.post.title, dur: f.dur, w: f.w, h: f.h, audio: f.audio, caption: f.post.caption, captions: f.captions.length }));
+  require('fs').writeFileSync(path.join(S, 'quick-post.mp4'), Buffer.from(f.bytes));
+  check(f.look.editStyle === 'creator-explainer' && f.look.captionStyle === 'word' && f.look.titleLook === 'headline', `edited in the reference style by default (${f.look.editStyle}, ${f.look.captionStyle} captions)`);
+  check(f.title && f.title.start === 0 && f.zooms.some((z) => z > 1) && f.zooms.some((z) => z === 1), `a headline at the start, close and wide shots in turn (zooms ${f.zooms.join(', ')})`);
   check(f.w === 1080 && f.h === 1920, `vertical 1080×1920 (${f.w}×${f.h})`);
   check(f.dur > 6 && f.dur <= 16, `about the 15 s asked for, pauses cut (${f.dur.toFixed(1)} s from a 16.9 s recording)`);
   check(f.audio === 'aac', `the sound is AAC, so Instagram and iPhones take it (${f.audio})`);

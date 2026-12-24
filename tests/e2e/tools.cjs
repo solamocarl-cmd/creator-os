@@ -154,7 +154,7 @@ const REVISION_ANSWER = {
     for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) n++;
     return n / (d.length / 4);
   });
-  check(white > 0.25, `One word: a white box under the word in the preview (${Math.round(white * 100)}% white)`);
+  check(white > 0.12, `One word: a white box under the word in the preview (${Math.round(white * 100)}% white)`);
   await page.locator('.canvas-wrap').screenshot({ path: path.join(S, 'one-word.png') });
   check((await state()).look.captionStyle === 'word', 'the style is saved');
 

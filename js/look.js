@@ -290,6 +290,9 @@ export function punchMotion(t, keyAt) {
 // How a caption moves at t: { scale, alpha, dy (fraction of the frame height) }.
 export function motion(role, style, t, dur) {
   const out = Math.max(0, Math.min(1, (dur - t) / 0.18)); // fades over the last 0.18 s
+  if (role === 'title' && style === 'headline') {
+    return { scale: 0.85 + 0.15 * ease.outBack(t / 0.25), alpha: Math.min(clamp01(t / 0.1), out), dy: (1 - ease.outCubic(t / 0.3)) * -0.015 };
+  }
   if (role === 'title') {
     return { scale: 0.4 + 0.6 * ease.outBack(t / 0.38), alpha: Math.min(clamp01(t / 0.12), out), dy: 0 };
   }
@@ -343,7 +346,7 @@ export function frameKey(items, look = DEFAULT_LOOK) {
       parts.push(['addon', a.id, k, q(alpha, 1 / 255), q(p.x, 0.0005), q(p.y, 0.0005), q(p.size, 0.0005), p.flip ? 1 : 0].join('|'));
       continue;
     }
-    const m = motion(role, L.captionStyle, t, it.dur ?? 20);
+    const m = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, it.dur ?? 20);
     if (m.alpha <= 0.001) continue;
     const punch = role === 'caption' && isPunch(it, L);
     const word = role === 'caption' && L.captionStyle === 'word' && !punch ? oneWord(it, t).k
@@ -368,7 +371,8 @@ export function frameKey(items, look = DEFAULT_LOOK) {
   if (handle) parts.push(`@${handle}`);
   const place = captionPlace(L);
   const at = place.moved ? `~${place.size}/${place.y}` : '';
-  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}${at}#${parts.join('#')}` : '';
+  const tl = L.titleLook === 'headline' ? 'H' : '';
+  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}${tl}${at}#${parts.join('#')}` : '';
 }
 
 // ---- Drawing -----------------------------------------------------------------------------
@@ -436,7 +440,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
       drawAddon(ctx, W, H, it, L.accent);
       continue;
     }
-    const m = motion(role, L.captionStyle, t, dur);
+    const m = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, dur);
     if (m.alpha <= 0.001) continue;
     ctx.globalAlpha = m.alpha;
     if (role === 'title' || role === 'cta') {
@@ -579,7 +583,7 @@ export function oneWord(it, t) {
 function drawWord(ctx, W, H, it, t, m, L, base) {
   const one = oneWord(it, t);
   if (!one.w) return;
-  const size = Math.round(base * 0.088);
+  const size = Math.round(base * 0.066);
   ctx.font = `900 ${size}px ${FONT}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
@@ -939,8 +943,56 @@ function drawHandle(ctx, W, H, L, base) {
   ctx.restore();
 }
 
+// The headline hook of your reference videos: two lines of bold capitals at the top, the first
+// white and the second in your colour, outlined, no box. Stays clear of the top bar.
+function drawHeadline(ctx, W, H, text, m, L, base) {
+  const words = String(text).toUpperCase().split(/\s+/).filter(Boolean);
+  let size = Math.round(base * 0.09);
+  ctx.font = `900 ${size}px ${FONT}`;
+  // Two lines as even as can be (one line when it is a single word).
+  let lines = [words.join(' ')];
+  if (words.length > 1) {
+    let best = null;
+    for (let i = 1; i < words.length; i++) {
+      const pair = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+      const wide = Math.max(...pair.map((x) => ctx.measureText(x).width));
+      if (!best || wide < best.wide) best = { pair, wide };
+    }
+    lines = best.pair;
+  }
+  // The top of the frame is clear of the app buttons (they sit lower down the right side).
+  const maxW = W * 0.88;
+  const wide = Math.max(...lines.map((x) => ctx.measureText(x).width));
+  if (wide > maxW) {
+    size = Math.floor((size * maxW) / wide);
+    ctx.font = `900 ${size}px ${FONT}`;
+  }
+  const lineH = size * 1.08;
+  const top = H * (String(L.handle || '').trim() ? 0.165 : 0.13);
+  ctx.save();
+  ctx.translate(W / 2, top + ((lines.length - 1) * lineH) / 2 + m.dy * H);
+  ctx.scale(m.scale, m.scale);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  lines.forEach((line, j) => {
+    const y = (j - (lines.length - 1) / 2) * lineH;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = size * 0.3;
+    ctx.shadowOffsetY = size * 0.08;
+    ctx.lineWidth = Math.max(3, size * 0.16);
+    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    ctx.strokeText(line, 0, y);
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = j === lines.length - 1 && lines.length > 1 ? L.accent : '#fff';
+    ctx.fillText(line, 0, y);
+  });
+  ctx.restore();
+}
+
 function drawCard(ctx, W, H, text, role, m, L, base) {
   const title = role === 'title';
+  if (title && L.titleLook === 'headline') return drawHeadline(ctx, W, H, text, m, L, base);
   const fit = isBrandFace(L.captionStyle);
   const size = Math.round(base * (title ? 0.085 : 0.066) * (fit ? 1.15 : 1));
   ctx.font = fit ? `400 ${size}px ${BRAND_FACE}` : `900 ${size}px ${FONT}`;
