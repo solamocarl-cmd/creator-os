@@ -61,6 +61,17 @@ export function loadLookFonts() {
   return fontLoad;
 }
 
+// Caption size (0.7..1.4) and how far up or down they sit (a share of the frame's height,
+// -0.3 higher .. +0.15 lower). Captions scale around a point two thirds down the frame.
+export const CAPTION_SIZE_RANGE = [0.7, 1.4];
+export const CAPTION_Y_RANGE = [-0.3, 0.15];
+export function captionPlace(look) {
+  const c = (v, [a, b], d) => (Number.isFinite(Number(v)) ? Math.max(a, Math.min(b, Number(v))) : d);
+  const size = c(look?.captionSize, CAPTION_SIZE_RANGE, 1);
+  const y = c(look?.captionY, CAPTION_Y_RANGE, 0);
+  return { size, y, moved: Math.abs(size - 1) > 1e-6 || Math.abs(y) > 1e-6 };
+}
+
 export function lookOf(project, dna = null) {
   return { ...DEFAULT_LOOK, ...(dna?.look || {}), ...(project?.look || {}) };
 }
@@ -349,7 +360,9 @@ export function frameKey(items, look = DEFAULT_LOOK) {
   }
   const handle = String(L.handle || '').trim();
   if (handle) parts.push(`@${handle}`);
-  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}#${parts.join('#')}` : '';
+  const place = captionPlace(L);
+  const at = place.moved ? `~${place.size}/${place.y}` : '';
+  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}${at}#${parts.join('#')}` : '';
 }
 
 // ---- Drawing -----------------------------------------------------------------------------
@@ -418,6 +431,14 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
       continue;
     }
     const punch = role === 'caption' && isPunch(it, L);
+    // Finishing touch: captions bigger or smaller, higher or lower (cards stay where they are).
+    const place = captionPlace(L);
+    ctx.save();
+    if (place.moved) {
+      ctx.translate(W / 2, H * (0.66 + place.y));
+      ctx.scale(place.size, place.size);
+      ctx.translate(-W / 2, -H * 0.66);
+    }
     if (punch) drawPunch(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'fitness') drawFitness(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'advice') drawAdvice(ctx, W, H, it, t, m, L, base);
@@ -439,6 +460,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
         ctx.restore();
       }
     }
+    ctx.restore();
   }
   ctx.globalAlpha = 1;
   if (String(L.handle || '').trim()) drawHandle(ctx, W, H, L, base);

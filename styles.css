@@ -476,7 +476,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .player { gap: 10px; }
 .canvas-wrap { background: #000; border-radius: var(--r-sm); display: grid; place-items: center; overflow: hidden; }
 .preview-canvas { display: block; max-width: 100%; max-height: 58vh; height: auto; width: auto; }
-.transport { display: flex; align-items: center; gap: 10px; }
+.transport { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .play-btn { min-width: 84px; }
 .tc-now { font-size: 1.05rem; }
 .scrub { width: 100%; }
@@ -950,3 +950,48 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .safe-text { min-width: 0; overflow-wrap: anywhere; }
 .safe-row .row-actions { flex-wrap: wrap; }
 .safe-row .btn { white-space: normal; max-width: 100%; }
+
+/* Editor's notes and finishing touches */
+.editor-notes .review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; }
+.review-score { display: flex; align-items: center; gap: 12px; }
+.score-num { font-size: 1.9rem; font-weight: 800; line-height: 1; min-width: 2.4ch; text-align: center; padding: 8px 10px; border-radius: 12px; background: var(--surface-2, rgba(127,127,127,.12)); }
+.score-ok { color: #1f9d55; }
+.score-mid { color: #c28a00; }
+.score-low { color: #d64545; }
+.score-text { display: flex; flex-direction: column; gap: 2px; }
+.review-areas { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.area-chip { border: 1px solid var(--border, rgba(127,127,127,.35)); background: transparent; color: inherit; border-radius: 999px; padding: 4px 10px; font-size: .82rem; cursor: pointer; }
+.area-chip.on { outline: 2px solid currentColor; }
+.area-chip.area-ok { border-color: #1f9d55; }
+.area-chip.area-mid { border-color: #c28a00; }
+.area-chip.area-low { border-color: #d64545; }
+.review-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.review-note { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 8px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); }
+.review-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.review-mark { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .8rem; color: #fff; background: #888; }
+.level-fix .review-mark { background: #d64545; }
+.level-tip .review-mark { background: #c28a00; }
+.level-good .review-mark { background: #1f9d55; }
+.review-fix { white-space: normal; max-width: 15rem; text-align: left; }
+.review-meta { opacity: .75; }
+.linkish { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.review-ask { margin-top: 14px; border-top: 1px solid var(--border, rgba(127,127,127,.25)); padding-top: 10px; }
+.ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.ask-row textarea { width: 100%; min-width: 0; }
+.ask-btns { display: flex; flex-direction: column; gap: 6px; }
+.review-claude { margin-top: 10px; display: grid; gap: 8px; }
+.claude-reply { font-weight: 600; }
+.action-list { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px; }
+.pic-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.pic-preset.on { outline: 2px solid currentColor; }
+.fin-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 5.5rem; align-items: center; gap: 8px; }
+.fin-row output { text-align: right; }
+.nudge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nudge-row .nudge { min-width: 2.2rem; }
+@media (max-width: 520px) {
+  .ask-row { grid-template-columns: 1fr; }
+  .ask-btns { flex-direction: row; flex-wrap: wrap; }
+  .review-note { grid-template-columns: 24px minmax(0, 1fr); }
+  .review-note .review-fix { grid-column: 2; justify-self: start; }
+  .fin-row { grid-template-columns: 5rem minmax(0, 1fr) 4.5rem; }
+}

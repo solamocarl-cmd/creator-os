@@ -6,6 +6,7 @@ import { framesToSeconds, secondsToFrames, aspectSize, placeRect } from './time.
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
 import { drawOverlays, overlaysAt, lookFor, loadLookFonts } from './look.js';
 import { onAddonReady, preloadAddons } from './addons.js';
+import { gradeCanvas } from './picture.js';
 
 export function wrapCaption(ctx, text, maxWidth) {
   const words = String(text).replace(/\s+/g, ' ').trim().split(' ');
@@ -63,6 +64,9 @@ export function drawComposite(ctx, W, H, src, frame, captions, look = null) {
     const r = src.rect || placeRect(src.width, src.height, W, H, f);
     ctx.drawImage(src.image, r.x, r.y, r.w, r.h);
   }
+  // The picture's finishing touches (brightness, contrast, colour, warmth), on the whole frame
+  // before captions, like the FFmpeg worker (picture.js).
+  if (look?.picture) gradeCanvas(ctx, W, H, look.picture);
   // Captions and graphics, animated (look.js). look: { captionStyle, accent, emojis,
   // progressBar, progress }.
   drawOverlays(ctx, W, H, captions, look || undefined);
