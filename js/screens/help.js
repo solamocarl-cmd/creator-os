@@ -52,6 +52,10 @@ const HELP = {
       'Make soundtrack: music in the mood of your video (or your own track) with sound effects on the title, the cuts and the call to action, turned down while you talk. It follows the cut: change the edit and it is made again to fit, with the same music.',
       'Remove clip on a shot takes its captions and cutaways with it and moves the rest up, so there is no gap.',
       'QA: lists problems to fix before rendering, like gaps or missing files.',
+      'Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) take back any change on the timeline, the look included.',
+      'Editor’s notes (under the timeline): a score for the hook, pacing, captions, sound, ending and finish, with a one-tap fix on most notes. Fix everything does them all in one step. With your Anthropic key, Ask the editor takes requests in your own words, and Deeper review with Claude looks at frames of the edit.',
+      'Editing style (top of the editor’s notes): pick one of the 15 styles; its captions and colour come at once, the notes judge the edit by its pace, and Apply the style cuts and punches in to match.',
+      'Finishing touches: a ready picture finish or Brightness, Contrast, Colour and Warmth; caption size and height. Select a clip for frame-by-frame trim buttons.',
     ],
   },
   reference: {
@@ -63,6 +67,7 @@ const HELP = {
       'Say what the video is for (teach, story, promote…) and what viewers should do at the end. The edit opens on the best line for that goal, keeps whole sentences, and cuts greetings, asides and the weakest lines to fit your length.',
       'Pick a creative direction (match, punchier or calmer) and press Create blueprint.',
       'No reference? That works too: the blueprint follows your Editing DNA.',
+      'Editing style library (at the bottom): 15 styles, each with what the app does for it and what is yours to do. Make it my style starts every new video in it. A measured reference shows the styles it is closest to.',
     ],
   },
   footage: {

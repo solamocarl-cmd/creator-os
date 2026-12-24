@@ -6,6 +6,7 @@ import { getMeta, setMeta, all } from '../store.js';
 import { CLAUDE_MODELS, hasClaudeKey, setClaudeKey, testClaudeKey } from '../ai-claude.js';
 import { ASR_MODELS } from '../ai-local.js';
 import { motionChoice, setMotion, deviceReducesMotion } from '../motion.js';
+import { safetyPanel } from './safe.js';
 import { cloudConfig, setCloudConfig, cloudUser, sendSignInCode, verifySignInCode, signOut, runSync, describeCounts, syncStatus } from '../cloud.js';
 
 const LANGUAGES = [
@@ -19,6 +20,7 @@ export async function renderSettings(view, { rerender }) {
     h('header', { class: 'page-head' },
       h('div', null, h('p', { class: 'eyebrow' }, 'This browser'), h('h1', null, 'Settings')),
       h('p', { class: 'muted page-sub' }, 'API keys and sign-in sessions are kept in this browser only. They are never included in backups, exports or sync.')),
+    await safetyPanel(rerender),
     displayPanel(),
     await claudePanel(rerender),
     await localAiPanel(),

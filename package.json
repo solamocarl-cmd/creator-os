@@ -1,6 +1,6 @@
 {
   "name": "creator-os-2",
-  "version": "3.9.0",
+  "version": "4.0.0",
   "private": true,
   "description": "Local-first video production studio: on-device transcription and search, Claude as director, in-browser MP4 rendering, optional Supabase sync",
   "type": "module",
@@ -23,6 +23,9 @@
     "e2e:animations": "node tests/e2e/animations.cjs",
     "e2e:textfx": "node tests/e2e/textfx.cjs",
     "e2e:brand": "node tests/e2e/brand.cjs",
+    "e2e:safe": "node tests/e2e/safe.cjs",
+    "e2e:editor": "node tests/e2e/editor.cjs",
+    "e2e:styles": "node tests/e2e/styles.cjs",
     "addons": "node tools/build-addons.mjs"
   },
   "engines": {

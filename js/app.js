@@ -2,7 +2,7 @@
 
 import { openDb, all } from './db.js';
 import { recoverInterruptedJobs, onJobs } from './jobs.js';
-import { h, clearNode, toast } from './ui.js';
+import { h, clearNode, toast, fmtBytes } from './ui.js';
 import { activeDna } from './store.js';
 import { state } from './state.js';
 import { renderStudio } from './screens/studio.js';
@@ -236,6 +236,7 @@ async function start() {
   }
   await recoverInterruptedJobs();
   await activeDna();
+  watchForTrouble();
   window.addEventListener('hashchange', route);
   onJobs((job) => {
     const pill = document.getElementById('activity');
@@ -260,6 +261,36 @@ async function start() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
   }
+}
+
+// Things that could cost you work, caught and said out loud instead of failing silently.
+function watchForTrouble() {
+  let last = 0;
+  const oops = (msg) => {
+    msg = String(msg || '').replace(/^Uncaught (\w*Error: )?/, '');
+    if (!msg || /ResizeObserver loop|^Script error\.?$|AbortError|aborted/i.test(msg)) return;
+    if (Date.now() - last < 4000) return;
+    last = Date.now();
+    toast(`Something went wrong: ${msg}. Your work is saved as you go; try that again.`, 'error', 8000);
+  };
+  window.addEventListener('error', (e) => oops(e.message));
+  window.addEventListener('unhandledrejection', (e) => oops(e.reason?.message || e.reason));
+  window.addEventListener('offline', () => toast('You are offline. Editing, captions, music and rendering keep working; Claude and sync wait for a connection.', 'ok', 6000));
+  window.addEventListener('online', () => toast('Back online.', 'ok', 2500));
+  // Once there's work to lose: ask the browser to keep it, and say when space runs low.
+  setTimeout(async () => {
+    try {
+      const [projects, assets] = await Promise.all([all('projects'), all('assets')]);
+      if (!projects.length && !assets.length) return;
+      const { protectStorage, storageStatus } = await import('./safety.js');
+      await protectStorage();
+      const st = await storageStatus();
+      if (st.full) toast(`Storage is almost full (${fmtBytes(st.free)} left). Back up and remove old footage in Settings → Safe and ready.`, 'error', 10000);
+      else if (st.low) toast(`Storage is getting low: ${fmtBytes(st.free)} left.`, 'ok', 6000);
+    } catch (e) {
+      console.warn('Storage check skipped', e);
+    }
+  }, 3000);
 }
 
 // Videos saved before the app could convert them (or that showed black later) start

@@ -1,4 +1,4 @@
-# Creator OS 3.9
+# Creator OS 4.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,15 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.0: your primary editor, anytime, anywhere
+
+- **Safe and ready** (Settings, and a card on Today when something needs you): your files protected from the browser clearing them, a **full backup with your videos** in one `.creatoros` file that restores on any phone or computer (API keys, sign-in sessions and sync state are never in it), **everything downloaded for offline use** (speech model, converter, animations), and how much room is left, with a warning before it runs out. The screen stays on and the app warns before you leave while a long job runs; if something goes wrong, a message says what happened instead of failing quietly.
+- **Undo and Redo** on the timeline (buttons, Ctrl+Z / Ctrl+Shift+Z), up to 100 steps, the look included.
+- **Editor's notes**: the app reviews the whole edit like a careful editor: the hook, the pacing, dead air, captions, sound, the ending and the finish. It scores each (and the edit, from “Needs work” to “Ready to post”), points every note at its moment, and most notes have a one-tap fix: start on the first word, cut the pauses (a breath kept around each word), punch in on a sentence break, captions from the transcript, a title card, an end card, lower the music, close gaps, give the picture a finish. **Fix everything** does them all in one step; one Undo takes it all back. Works on the device with no key.
+- **Ask Claude** (with your own key): **Deeper review with Claude** sends frames of the edit, what is said (as heard in the edit), the timeline and the app's own review, and gets notes and suggested changes back. **Ask the editor** takes requests in your own words (“make the start punchier”, “captions bigger and higher”, “warmer picture”). Every change is listed for you to approve and is applied as one undoable step; changes the app can't check are dropped.
+- **Finishing touches**: the picture (Natural, Pop, Warm, Cool, Moody, Black & white, or Brightness, Contrast, Colour and Warmth sliders; the same in the preview, the browser render and the FFmpeg worker), the captions' **size** and **height**, and **frame-by-frame trim** buttons (◀ ▶ on Start and End) in the clip panel.
+- **Editing style library** (in the Reference Lab, and as **Editing style** above the editor's notes): 15 styles in three groups. *Storytelling & pacing*: Documentary / mini-doc, Fast-paced retention (jump cuts), Silent vlog / day in the life, Green screen commentary, Before and after / reveal. *Graphics & motion*: Motion graphics explainer, Text behind the subject, Scrapbook / collage, 3D camera & parallax, Minimal UI / glass cards. *Look, transitions & effects*: Velocity & speed ramps, Whip pans & motion blur, Retro film, Anime / fandom edit, Split screen & grids. Each is a recipe the app carries out: how long a picture may stay, which pauses go, how often it punches in (always on a break between words), the captions, the colour and the music. And each says plainly what the app can't do for it (cutting you out of the picture, a 3D camera, speed ramps, green-screen keying, grids, grain, glow, blur) and what to film or add instead. **Make it my style** starts every new video in it; **Use on a video** puts one video in it. Picking a style in the editor brings its captions and colour; the notes then judge the edit by its pace, and **Apply the style** cuts and punches in to match, as one undoable step. Your own brand captions (Fitness, Life advice, Motivation, My brand) stay. Measure a reference and the app says which styles it is closest to.
 
 ## What works in this build
 
@@ -117,7 +126,7 @@ Host the folder on any HTTPS static host (GitHub Pages works), open it in Chrome
 npm test
 ```
 
-There are 130 unit tests: your brand (which look fits a video, the three looks' motion, the word-by-word build, topic key words and emoji, the handle on every frame), tighter cuts (stutters, phrases said twice, false starts, filler phrases, what only looks like them and stays, a point made twice), key words and punch text (which words, when, the frame key, the whoosh), add-on animations (sheets built and phone-safe, which frame shows when, placement, the Animations track, baking, QA, placing them from what you say), music, sound effects, ducking and the mix (every mood: length, no clipping; arranged around the edit with the beat dropping on the cut), magnetic shot removal, captions baked for the worker, the look (caption styles, timing, emoji), goal-driven editing (whole sentences, length, hooks per goal, no cut inside a word), time math, timeline QA, blueprints, render plan, container probing, loudness, word timing and captions, two-device sync, and pasted links (link parsing, tapped cuts, player messages).
+There are 153 unit tests: full backup and restore (the file layout, what is never in it, restoring on another device), the safety checks (storage, offline pack), the editor's notes (finding the problems, every fix applied together without one shifting another, cutting a stretch, frame-by-frame trim, punch-ins), the picture finish (the same in the preview and the FFmpeg worker), caption size and height, the editing style library (15 recipes that only use what the app has, matching a reference to styles, punch-ins between words, applying a style in one step, your brand captions kept), your brand (which look fits a video, the three looks' motion, the word-by-word build, topic key words and emoji, the handle on every frame), tighter cuts (stutters, phrases said twice, false starts, filler phrases, what only looks like them and stays, a point made twice), key words and punch text (which words, when, the frame key, the whoosh), add-on animations (sheets built and phone-safe, which frame shows when, placement, the Animations track, baking, QA, placing them from what you say), music, sound effects, ducking and the mix (every mood: length, no clipping; arranged around the edit with the beat dropping on the cut), magnetic shot removal, captions baked for the worker, the look (caption styles, timing, emoji), goal-driven editing (whole sentences, length, hooks per goal, no cut inside a word), time math, timeline QA, blueprints, render plan, container probing, loudness, word timing and captions, two-device sync, and pasted links (link parsing, tapped cuts, player messages).
 
 Browser tests need Playwright with Chromium, FFmpeg and espeak-ng (for the speech fixture). Make the fixtures and start the server:
 
@@ -139,6 +148,20 @@ And the AI and sync flow: Settings, real Whisper and CLIP, Claude with recorded 
 
 ```bash
 npm run e2e:ai
+```
+
+And 4.0: Safe and ready (backup with videos, restore on a fresh device, offline pack, storage), the editor's notes (a score, one-tap fixes, Fix everything, one Undo and Redo for all of it, Claude's review and Ask the editor with a recorded API answer, the picture finish in both renders, caption size, frame-by-frame trim), and the editing style library (the 15 styles, Make it my style, matching a measured reference, Apply the style, phone layout).
+
+```bash
+npm run e2e:safe
+```
+
+```bash
+npm run e2e:editor
+```
+
+```bash
+npm run e2e:styles
 ```
 
 And references from links: a stand-in TikTok player that reports its time, an Instagram reel on the manual clock, removing and undoing taps, a blueprint from the tapped pacing, library link cards, and the tap screen on a phone. Platform pages are stubbed, so nothing goes to TikTok, Instagram or Facebook.

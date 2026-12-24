@@ -27,6 +27,8 @@ import { state } from '../state.js';
 import { blackPicture, blackPictureNotice, conversionState, whileShown } from './convert-ui.js';
 import { goalFields } from './goal-ui.js';
 import { goalById } from '../goals.js';
+import { editorNotesPanel, finishingPanel } from './editor-ai.js';
+import { trimClip } from '../review.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -464,6 +466,39 @@ async function timelineTab(body, project, { show }) {
   const tcTotal = h('span', { class: 'mono muted' });
   const scrub = h('input', { type: 'range', min: 0, max: 1, value: 0, step: 1, class: 'scrub', 'aria-label': 'Playhead' });
   const playBtn = h('button', { class: 'btn btn-primary play-btn', 'aria-label': 'Play' }, 'Play');
+  // Undo and redo: every edit is a step you can take back (the last 100, while the project is open).
+  // A step holds the timeline and the look (caption style, colours, picture), so a finishing
+  // touch or an editor's fix that changes both is taken back in one go.
+  const undoStack = [];
+  const redoStack = [];
+  const snap = () => JSON.stringify({ tl, look: project.look || null });
+  let savedJson = snap();
+  const undoBtn = h('button', { class: 'btn btn-small', id: 'tl-undo', type: 'button', disabled: true, title: 'Undo (Ctrl+Z)', onclick: () => stepHistory(undoStack, redoStack, 'Undone') }, 'Undo');
+  const redoBtn = h('button', { class: 'btn btn-small', id: 'tl-redo', type: 'button', disabled: true, title: 'Redo (Ctrl+Shift+Z)', onclick: () => stepHistory(redoStack, undoStack, 'Redone') }, 'Redo');
+  const paintUndo = () => {
+    undoBtn.disabled = !undoStack.length;
+    redoBtn.disabled = !redoStack.length;
+  };
+  // The timeline changed without being an edit of yours (the soundtrack followed the cut).
+  const remember = () => {
+    savedJson = snap();
+    paintUndo();
+  };
+  async function stepHistory(from, to, message) {
+    if (!from.length) return;
+    to.push(snap());
+    const step = JSON.parse(from.pop());
+    tl = step.tl;
+    if (JSON.stringify(project.look || null) !== JSON.stringify(step.look)) {
+      if (step.look) project.look = step.look;
+      else delete project.look;
+      await saveProject(project);
+      player.setProject(project);
+      await repaintLook();
+    }
+    if (selected && !findClip(tl, selected)) selected = null;
+    await commit(message, { history: true });
+  }
   const tracksEl = h('div', { class: 'tl' });
   const inspector = h('div', { class: 'panel inspector' });
 
@@ -496,15 +531,85 @@ async function timelineTab(body, project, { show }) {
     h('label', { class: 'small', for: 'tl-fit' }, 'Fit'), h('span', { class: 'frame-fit' }, fitSel, frameNote));
   showSize();
   const versionsEl = h('div');
-  const lookPanel = await lookAndSound();
+  let lookPanel = await lookAndSound();
+  const dnaNow = await activeDna();
+  // Transcripts of what the main track plays, fetched again only when its takes change.
+  let heard = { key: null, map: new Map() };
+  const transcriptsNow = async () => {
+    const ids = [...new Set(getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean))].sort();
+    const key = ids.join(',');
+    if (heard.key !== key) heard = { key, map: await alignedTranscripts(ids) };
+    return heard.map;
+  };
+  // The editor's notes: a review of the whole edit with one-tap fixes, and Claude on request.
+  const notes = editorNotesPanel({
+    project,
+    rate: r,
+    timeline: () => tl,
+    assets: () => amap,
+    transcripts: transcriptsNow,
+    dna: () => dnaNow?.prefs || null,
+    seek: (f) => {
+      if (player.playing) playBtn.click();
+      player.seek(f);
+    },
+    apply: async (next, message, lookPatch) => {
+      tl = next;
+      if (lookPatch) {
+        project.look = { ...(project.look || {}), ...lookPatch };
+        await saveProject(project);
+        player.setProject(project);
+        await repaintLook();
+      }
+      await commit(message);
+    },
+    frames: async (times) => {
+      // Pictures of the edit as it plays here: footage, grade, captions and all.
+      if (player.playing) playBtn.click();
+      const keep = player.frame;
+      const out = [];
+      for (const sec of times) {
+        await player.seek(secondsToFrames(sec, r));
+        const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
+        if (blob) out.push({ sec, blob });
+      }
+      await player.seek(keep);
+      return out;
+    },
+    soundtrack: async (mood) => soundUi.make?.(mood),
+  });
+  // Finishing touches: the picture and the captions' size and height.
+  const finishing = finishingPanel({
+    project,
+    live: (patch) => {
+      project.look = { ...(project.look || {}), ...patch };
+      player.redraw();
+    },
+    save: async (patch, message) => {
+      project.look = { ...(project.look || {}), ...patch };
+      await saveProject(project);
+      player.setProject(project);
+      finishing.repaint();
+      await commit(message);
+    },
+  });
+  // After an undo or a fix changed the look: the panels show what is now set.
+  async function repaintLook() {
+    const fresh = await lookAndSound();
+    lookPanel.replaceWith(fresh);
+    lookPanel = fresh;
+    finishing.repaint();
+  }
 
   body.append(
     h('div', { class: 'tl-layout' },
       h('section', { class: 'panel player' }, frameRow, h('div', { class: 'canvas-wrap' }, canvas),
-        h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal),
+        h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn)),
         scrub),
       inspector),
+    notes.el,
     lookPanel,
+    finishing.el,
     h('section', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Tracks'),
         h('div', { class: 'head-actions' },
@@ -568,6 +673,7 @@ async function timelineTab(body, project, { show }) {
     },
   });
   await player.load();
+  notes.refresh().catch(() => {});
   player.onEnd = () => (playBtn.textContent = 'Play');
   playBtn.addEventListener('click', async () => {
     if (player.playing) {
@@ -603,7 +709,7 @@ async function timelineTab(body, project, { show }) {
       project.look = { ...(project.look || {}), ...patch };
       await saveProject(project);
       player.setProject(project);
-      player.redraw();
+      await commit();
     };
     // Your own colour (a brand colour), besides the ready ones.
     const ownColor = h('input', { type: 'color', id: 'look-color', value: look.accent, 'aria-label': 'Your own colour', title: 'Your own colour' });
@@ -618,6 +724,8 @@ async function timelineTab(body, project, { show }) {
     const brandBtn = h('button', { class: 'btn btn-small', type: 'button', id: 'look-brand', onclick: async () => {
       const L = lookOf(project);
       const brand = { captionStyle: L.captionStyle, accent: L.accent, handle: L.handle || '', emojis: L.emojis, keyWords: L.keyWords, punchText: L.punchText, progressBar: L.progressBar };
+      // The finishing touches travel with your brand: the picture and the captions' size and height.
+      for (const k of ['picture', 'captionSize', 'captionY']) if (L[k] !== undefined) brand[k] = L[k];
       const cur = await activeDna();
       await saveDnaVersion({ ...cur.prefs, look: brand }, 'Saved my caption look as my brand');
       brandNote.textContent = 'Saved. Every new video starts with this look. You can still change it per video.';
@@ -683,7 +791,13 @@ async function timelineTab(body, project, { show }) {
     soundUi.paintStatus = paintStatus;
     paintStatus();
     level.addEventListener('input', () => (levelOut.textContent = `${Math.round(level.value * 100)}%`));
-    const makeBtn = h('button', { class: 'btn btn-primary btn-small', id: 'snd-make', type: 'button', onclick: async () => {
+    // The editor's notes can ask for a soundtrack too (in a mood, or with what is picked here).
+    soundUi.make = async (mood) => {
+      if (mood && [...musicSel.options].some((o) => o.value === mood)) musicSel.value = mood;
+      await makeSoundtrack();
+    };
+    const makeBtn = h('button', { class: 'btn btn-primary btn-small', id: 'snd-make', type: 'button', onclick: () => makeSoundtrack() }, current() ? 'Make it again' : 'Make soundtrack');
+    async function makeSoundtrack() {
       makeBtn.disabled = true;
       try {
         const sound = { music: musicSel.value, sfx: sfx.checked, musicVolume: Number(level.value) };
@@ -712,7 +826,7 @@ async function timelineTab(body, project, { show }) {
       } finally {
         makeBtn.disabled = false;
       }
-    } }, current() ? 'Make it again' : 'Make soundtrack');
+    }
 
     return h('details', { class: 'panel look-sound', id: 'look-sound', open: true },
       h('summary', { class: 'panel-title' }, 'Look & sound'),
@@ -763,14 +877,29 @@ async function timelineTab(body, project, { show }) {
       note);
   }
 
-  async function commit(message) {
+  async function commit(message, { history = false } = {}) {
     for (const t of tl.tracks) sortTrack(t);
+    const next = snap();
+    if (!history && next !== savedJson) {
+      undoStack.push(savedJson);
+      if (undoStack.length > 100) undoStack.shift();
+      redoStack.length = 0;
+    }
+    savedJson = next;
+    paintUndo();
     await saveTimeline(tl);
     await player.update(tl, amap);
     paintTracks();
     paintInspector();
     if (message) toast(message);
     if (soundtrackStale(tl)) followCut();
+    refreshNotes();
+  }
+  // The notes follow the edit, a moment after each change.
+  let notesTimer = null;
+  function refreshNotes() {
+    clearTimeout(notesTimer);
+    notesTimer = setTimeout(() => document.body.contains(canvas) && notes.refresh().catch(() => {}), 250);
   }
 
   // The soundtrack follows the cut: a moment after an edit changes it, the music and sound
@@ -788,6 +917,7 @@ async function timelineTab(body, project, { show }) {
           const res = await freshSoundtrack(await get('projects', project.id), { onProgress: (f, m) => st && (st.textContent = m) });
           if (!res || !document.body.contains(canvas)) return;
           tl = await getTimeline(project.id);
+          remember();
           amap = await assetsMap();
           await player.update(tl, amap);
           paintTracks();
@@ -885,6 +1015,22 @@ async function timelineTab(body, project, { show }) {
             const out = Math.max(clip.srcIn + 1, f);
             set({ srcOut: out, duration: sourceDuration(clip.srcIn, out, a.rate, r) });
           }))));
+        // Frame by frame: start or end one frame earlier or later. On the main track the rest
+        // follows, so nothing opens a gap.
+        const step = Math.max(1, Math.round((a.rate.num / a.rate.den) / (r.num / r.den)));
+        const nudge = (edge, dir, label) => h('button', { class: 'btn btn-small nudge', type: 'button', dataset: { nudge: `${edge}${dir > 0 ? '+' : '-'}` }, title: label, 'aria-label': label, onclick: async () => {
+          const delta = edge === 'in' ? dir * step : -dir * step;
+          tl = trimClip(tl, clip.id, edge, delta, { assetRate: a.rate, rate: r, sourceFrames: secondsToFrames(a.durationSec, a.rate, 'floor') });
+          await commit();
+          if (!player.playing) {
+            const f = findClip(tl, clip.id)?.clip;
+            if (f) player.seek(edge === 'in' ? f.start : Math.max(f.start, clipEnd(f) - 1));
+          }
+        } }, dir < 0 ? '◀' : '▶');
+        rows.push(h('div', { class: 'nudge-row' },
+          h('span', { class: 'small' }, 'Start'), nudge('in', -1, 'Start one frame earlier'), nudge('in', 1, 'Start one frame later'),
+          h('span', { class: 'small' }, 'End'), nudge('out', -1, 'End one frame earlier'), nudge('out', 1, 'End one frame later'),
+          h('span', { class: 'small muted' }, '1 frame')));
         rows.push(h('p', { class: 'muted small' }, `Source is ${a.title}, ${rateLabel(a.rate)}${a.rateEstimated ? ' (estimated)' : ''}, ${formatTimecode(secondsToFrames(a.durationSec, a.rate, 'floor'), a.rate)} long.`));
       }
     }
@@ -1163,10 +1309,21 @@ async function timelineTab(body, project, { show }) {
     if (f) await player.seek(f.clip.start);
   }
   // Space plays and pauses, unless you're typing in a field or a button has focus.
+  // Ctrl+Z (Cmd+Z on a Mac) undoes, Ctrl+Shift+Z or Ctrl+Y redoes, unless you're typing.
   const onSpace = (e) => {
-    if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
-    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t instanceof HTMLButtonElement || t?.isContentEditable || document.querySelector('dialog[open]')) return;
+    const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable || document.querySelector('dialog[open]');
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') {
+        e.preventDefault();
+        if (k === 'y' || e.shiftKey) stepHistory(redoStack, undoStack, 'Redone');
+        else stepHistory(undoStack, redoStack, 'Undone');
+        return;
+      }
+    }
+    if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing || t instanceof HTMLButtonElement) return;
     e.preventDefault();
     playBtn.click();
   };

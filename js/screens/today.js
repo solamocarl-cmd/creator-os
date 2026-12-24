@@ -8,6 +8,7 @@ import { state } from '../state.js';
 import { weekProgress, weekStreak, hardDayPlan, reminderIcs, promptOfTheDay } from '../posts.js';
 import { postCard, sharePost } from './post-ui.js';
 import { quickRunning } from './quick.js';
+import { safetyCard } from './safe.js';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -160,6 +161,7 @@ export async function renderToday(view, { rerender }) {
     h('div', { class: 'today-top' }, status, quick),
     ready.length ? shelf : null,
     hard,
+    await safetyCard(),
     ready.length ? null : shelf,
     h('div', { class: 'today-cols' }, ideasPanel, rhythm),
     history,

@@ -9,6 +9,7 @@ import { getMeta } from './store.js';
 import { formatSeconds } from './time.js';
 import { sentences } from './words.js';
 import { goalById } from './goals.js';
+import { AREAS, ACTIONS } from './review.js';
 
 export const CLAUDE_MODELS = [
   ['claude-opus-5-5', 'Claude Opus 5.5 (best results)'],
@@ -82,6 +83,7 @@ export async function askClaude({ system, content, schema, effort = 'medium' }) 
   }
   if (res.stop_reason === 'refusal') throw new Error('Claude declined to answer this request.');
   if (res.stop_reason === 'max_tokens') throw new Error("Claude's answer was cut off. Try again with a shorter video.");
+  if (res.stop_reason === 'schema_enforcement_failed') throw new Error("Claude's answer didn't come out in the expected shape. Try again.");
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   let data;
   try {
@@ -311,4 +313,52 @@ export async function writePostCaption({ title, text, usualTags = [], formatLabe
   });
   const hashtags = (res.data.hashtags || []).map((t) => String(t).replace(/^#+/, '').replace(/\s+/g, '')).filter(Boolean).slice(0, 8);
   return { title: String(res.data.title || title).slice(0, 80), caption: String(res.data.caption || '').trim(), hashtags, model: res.model };
+}
+
+// ---- Reviewing a finished edit, and taking instructions -------------------------------------
+
+const REVIEW_SCHEMA = obj({
+  summary: str,
+  score: { type: 'integer' },
+  notes: arr(obj({ area: { type: 'string', enum: AREAS.map(([id]) => id) }, level: { type: 'string', enum: ['fix', 'tip', 'good'] }, title: str, why: str, atSec: { type: 'number' } })),
+  actions: arr(obj({ type: { type: 'string', enum: ACTIONS }, atSec: { type: 'number' }, toSec: { type: 'number' }, text: str, value: str, why: str })),
+  reply: str,
+});
+
+const REVIEW_SYSTEM = `You are a senior short-form video editor reviewing a creator's edit before it is posted (TikTok, Reels, Shorts). You get the edit as text: every shot with its timeline time, every caption and card, the audio, what is said with timeline times, the look, and the app's own measured review. Sometimes frames of the edit, with their times. Sometimes the creator asks for something in their own words.
+Judge it as a whole, toward what the video is for:
+- Hook: does the first 1–2 seconds give a reason to stay (a promise, a problem, tension), in words and on screen?
+- Pacing: dead air, repeats, slow stretches, a picture that doesn't change for too long, the length for the goal.
+- Clarity: is the point made, in order, without anything that leans on something that was cut?
+- Captions and text: readable, in time, the key words standing out, nothing covering the face.
+- Sound: voice clear and on top, music fitting the mood, effects on the moments that carry it.
+- Ending: ends on the last point or on what viewers should do, with no tail.
+- Finish: picture, framing, brand consistency, technical problems.
+notes: what works ("good") and what to change ("fix" for things that clearly hurt the video, "tip" for improvements), most important first, at most 10. Point at the time (atSec, timeline seconds, -1 for the whole video) and say why, quoting what is said or the numbers. Don't repeat the app's notes unless you add something; you may disagree with them and say why.
+actions: concrete edits the app can make, each with "why". Types: cut (atSec to toSec, timeline seconds: a stretch to remove, on word boundaries from the transcript times, never half a sentence), punch_in (atSec: a slight zoom from that moment, best on a sentence break in a long shot), emphasis (atSec: show that caption big), title_card (text: at most 6 words, the promise, in the creator's voice), end_card (text: what viewers should do), remove_pauses, tighten_ends (start on the first word and end after the last), captions_from_transcript, caption_style (value: bold, boxed, clean, brand, fitness, advice or motivation), caption_size (value: 0.7 to 1.4), caption_position (value: higher, lower or default), accent (value: a #RRGGBB colour), picture (value: natural, pop, warm, cool, moody or bw), soundtrack (value: chill, upbeat, cinematic, tension, playful, bright, gentle or none). Unused fields: -1 for numbers, "" for text. Only suggest actions that clearly improve the video; an edit that is already good needs none.
+When the creator asks for something, do that: give the actions that carry it out and say in "reply" what you did, or why you can't. Without a request, "reply" is "".
+score: 0–100, how ready it is to post. summary: two sentences for the creator, plain and specific. No hype.`;
+
+/**
+ * Claude reviews the whole edit (or carries out an instruction). sheet: editSheet() text;
+ * frames: [{ sec, blob }] of the edit (optional). Returns { summary, score, notes, actions,
+ * reply, model }.
+ */
+export async function reviewWithClaude({ sheet, goal = null, brief = '', title = '', frames = [], instruction = '' }) {
+  const content = [{ type: 'text', text: [
+    `Video: ${title || 'untitled'}.`,
+    goalText(goal),
+    brief ? `Brief:\n${brief}` : '',
+    sheet,
+  ].filter(Boolean).join('\n\n') }];
+  for (const f of frames.slice(0, 8)) {
+    content.push({ type: 'text', text: `Frame of the edit at ${f.sec.toFixed(1)} s:` });
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobToBase64(f.blob) } });
+  }
+  content.push({ type: 'text', text: instruction ? `The creator asks: ${String(instruction).slice(0, 1000)}` : 'Review this edit.' });
+  const res = await askClaude({ system: REVIEW_SYSTEM, content, schema: REVIEW_SCHEMA, effort: instruction ? 'medium' : 'high' });
+  const d = res.data;
+  const notes = (d.notes || []).filter((n) => n.title).slice(0, 12).map((n) => ({ ...n, atSec: Number.isFinite(n.atSec) && n.atSec >= 0 ? n.atSec : null }));
+  const out = { summary: String(d.summary || ''), score: Math.max(0, Math.min(100, Math.round(Number(d.score) || 0))), notes, actions: d.actions || [], reply: String(d.reply || ''), model: res.model };
+  return out;
 }

@@ -1,6 +1,7 @@
 // Typed jobs. The studio bots are a view of these records; they don't act on their own.
 
 import { put, all, delMany, uid, now } from './db.js';
+import { workStarted, workFinished } from './safety.js';
 
 export const STATIONS = [
   { id: 'reference', bot: 'Lens', role: 'Reference Lab', route: 'reference', does: 'Measures reference and source videos' },
@@ -51,6 +52,7 @@ export async function runJob({ station, type, label, projectId = null }, fn) {
   const job = { id: uid('job'), station, type, label, projectId, status: 'running', progress: 0, message: 'Starting', createdAt: now(), startedAt: now() };
   await put('jobs', job);
   emit(job);
+  workStarted(); // the screen stays on, and leaving asks first
   let lastWrite = 0;
   const update = (progress, message) => {
     job.progress = Math.round(progress);
@@ -73,6 +75,8 @@ export async function runJob({ station, type, label, projectId = null }, fn) {
     await put('jobs', { ...job });
     emit(job);
     throw e;
+  } finally {
+    workFinished();
   }
 }
 

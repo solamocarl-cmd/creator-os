@@ -2,7 +2,8 @@
 
 import { framesToSeconds, aspectSize, visiblePart } from '../js/time.js';
 import { stableStringify } from '../js/timeline.js';
-import { DEFAULT_LOOK, inkOn } from '../js/look.js';
+import { DEFAULT_LOOK, inkOn, captionPlace } from '../js/look.js';
+import { pictureFilter } from '../js/picture.js';
 import { createHash } from 'node:crypto';
 
 export const DEFAULT_SETTINGS = {
@@ -175,6 +176,15 @@ export function buildPlan(pkg, media, opts = {}) {
   // files so nothing needs escaping. FFmpeg can't do the word-by-word highlight or the emoji
   // pops; the in-app renderer draws those.
   const look = { ...DEFAULT_LOOK, ...(pkg.timeline.look || pkg.project.look || {}) };
+  // The picture's finishing touches, on the whole frame before captions (same maths as the
+  // app: js/picture.js).
+  const grade = pictureFilter(look.picture);
+  if (grade) {
+    const next = `base${step + 1}`;
+    filters.push(`[${base}]${grade}[${next}]`);
+    base = next;
+    step++;
+  }
   const ff = (hex) => `0x${String(hex).replace('#', '').toUpperCase()}`;
   const captionFiles = [];
   const caps = (tracks.captions || []).filter((c) => String(c.text || '').trim() && c.start < totalFrames);
@@ -194,13 +204,14 @@ export function buildPlan(pkg, media, opts = {}) {
     caps.forEach((c, i) => {
       const role = roleOf(c);
       const card = role === 'title' || role === 'cta';
-      const fontSize = Math.round(Math.min(W, H) * (card ? 0.075 : look.captionStyle === 'bold' ? 0.074 : 0.068));
+      const place = captionPlace(look);
+      const fontSize = Math.round(Math.min(W, H) * (card ? 0.075 : (look.captionStyle === 'bold' ? 0.074 : 0.068) * place.size));
       const lineH = Math.round(fontSize * 1.3);
       const maxChars = Math.max(8, Math.floor((W * (card ? 0.74 : 0.86)) / (fontSize * 0.56)));
       const lines = wrapText(c.text, maxChars);
       const a = sec(c.start, rate);
       const b = sec(Math.min(c.start + c.duration, totalFrames), rate);
-      const centre = card ? (role === 'title' ? 0.2 : 0.84) : look.captionStyle === 'bold' ? 0.62 : 0.7;
+      const centre = card ? (role === 'title' ? 0.2 : 0.84) : (look.captionStyle === 'bold' ? 0.62 : 0.7) + place.y;
       const blockTop = Math.round(H * centre - (lines.length * lineH) / 2);
       const fade = Math.min(0.15, (b - a) / 4).toFixed(3);
       const alpha = `alpha='if(lt(t,${a}+${fade}),(t-${a})/${fade},if(gt(t,${b}-${fade}),(${b}-t)/${fade},1))'`;
