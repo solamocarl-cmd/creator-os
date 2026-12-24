@@ -35,7 +35,7 @@ async function makeMyStyle(style) {
 
 /** The library panel. Returns the section; it repaints itself when you pick. */
 export async function styleLibraryPanel() {
-  let group = 'story';
+  let group = 'ref';
   let mine = await myStyle();
   let own = await myStyles();
   if (own.length) group = MINE[0];
@@ -93,7 +93,7 @@ export async function styleLibraryPanel() {
     own = own.filter((x) => x.id !== s.id);
     await saveMyStyles(own, `Deleted my style ${s.name}`);
     if (mine === s.id) await pick(null);
-    if (!own.length) group = 'story';
+    if (!own.length) group = 'ref';
     paintTabs();
     paintGrid();
     toast(`Deleted “${s.name}”. Videos already in it keep it.`, 'ok', 4000);

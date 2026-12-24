@@ -22,6 +22,8 @@ import { findRetakes, joinWords, cleanWords } from './words.js';
 import { formatById, formatDna, localCaption, pickSegments, shortTitle } from './posts.js';
 import { slugify } from './ui.js';
 import { editStats } from './edit-stats.js';
+import { reviewEdit, applyFix } from './review.js';
+import { styleOf, styleById, styleLook, DEFAULT_STYLE } from './edit-styles.js';
 
 export const STEPS = [
   ['transcribe', 'Hear what you say'],
@@ -90,6 +92,36 @@ function autoApprove(s, goal = null) {
  * onStep(stepId, 'running'|'done'|'skipped', message, fraction, facts). facts, once the edit
  * is put together: editStats (what the edit did), for the live view.
  */
+/**
+ * Puts a fresh Quick Post cut in an editing style and saves the style's look on the project.
+ * Returns { timeline, style }.
+ */
+async function finishInStyle(proj, tl, assets, transcripts) {
+  const chosen = styleOf(proj.look);
+  const style = chosen || styleById(DEFAULT_STYLE);
+  // A style you chose keeps your brand caption face; the default takes the reference look whole.
+  const look = { ...(proj.look || {}), ...styleLook(style, chosen ? proj.look : null) };
+  const project = { ...proj, look };
+  const report = reviewEdit({ timeline: tl, project, assets, transcripts, look });
+  const fixes = report.style?.fixes || [];
+  let out = tl;
+  let patch = null;
+  if (fixes.length) {
+    const res = applyFix(fixes, { timeline: tl, project, assets, transcripts });
+    if (res.changed) {
+      out = res.timeline;
+      patch = res.lookPatch;
+    }
+  }
+  // Close shots as close as the style's (the cut's own punch-ins included).
+  if (style.recipe.zoom > 1) {
+    out = structuredClone(out);
+    for (const c of out.tracks.find((t) => t.id === 'main')?.clips || []) if ((c.zoom || 1) > 1) c.zoom = style.recipe.zoom;
+  }
+  await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) } });
+  return { timeline: out, style };
+}
+
 export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null, sound = null } = {}) {
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
@@ -130,14 +162,28 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
     s.status = autoApprove(s, goal) || (s.action === 'soundtrack' && typeof sound === 'string') ? 'approved' : 'rejected';
     await put('suggestions', s);
   }
-  const proj = await get('projects', project.id);
+  let proj = await get('projects', project.id);
   let soundNote = '';
   let sfxCount = 0;
   let moodLabel = '';
+  let styleName = '';
   const { version, timeline } = await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
     const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
     const captions = { projectRate: proj.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids), brief: [brief, title].filter(Boolean).join(' '), action };
     let tl = suggestionsToTimeline(proj.id, suggestions, null, { captions });
+    // Finished in your editing style: the one in your Editing DNA, or else the talking-head
+    // style measured from your reference videos (tight pauses, close and wide in turn, one
+    // word captions, a headline hook). Before the soundtrack, so the music follows this cut.
+    try {
+      step('assemble', 'running', 'Editing in your style');
+      const styled = await finishInStyle(proj, tl, captions.assets, captions.transcripts);
+      tl = styled.timeline;
+      styleName = styled.style.name;
+      // The style's look is on the project now: the soundtrack and the render use it.
+      proj = await get('projects', proj.id);
+    } catch (e) {
+      notesOut.push(`The editing style wasn't applied (${e.message}).`);
+    }
     await saveTimeline(tl);
     await put('blueprints', { ...bp, status: 'applied' });
     // Music in the mood of the video and sound effects, made for this exact cut.
@@ -163,7 +209,8 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   if (errors.length) throw Object.assign(new Error(`The edit needs a fix before it can be made: ${errors[0].message}`), { projectId: proj.id });
   const capCount = timeline.tracks.find((t) => t.id === 'captions')?.clips.length || 0;
   const stats = editStats(timeline, { rate: proj.rate, fromSec: range ? range.end - range.start : asset.durationSec, summary: bp.summary, sfx: sfxCount, mood: moodLabel });
-  step('assemble', 'done', `${capCount ? `${capCount} captions` : 'No captions (no transcript)'}${soundNote ? `, ${soundNote}` : ''}`, 1, stats);
+  stats.style = styleName;
+  step('assemble', 'done', `${styleName ? `${styleName}. ` : ''}${capCount ? `${capCount} captions` : 'No captions (no transcript)'}${soundNote ? `, ${soundNote}` : ''}`, 1, stats);
 
   // Render.
   step('render', 'running', 'Starting');

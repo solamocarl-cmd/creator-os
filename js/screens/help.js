@@ -60,6 +60,7 @@ const HELP = {
       'Safe zones (under the preview): pick TikTok, Reels or Shorts and Show guides to see where the app’s buttons and description go. The line next to it says if a caption, card or animation sits under them; one tap moves the captions clear.',
       'Revisions: press I and O (or Mark in, Mark out) to mark a part, write what to change (“cut this”, “zoom in”, “captions bigger”, “warmer”, “title: …”, in English or Tagalog), Add, and collect them all. Apply all revisions does them in one step. With your key, Claude does the ones the app can’t.',
       'Mixer (under the tracks): Voice, B-roll sound and Music & effects levels. Drop videos or music from your computer onto a track to add them right there.',
+      'Quick Post edits in your style: the one in your Editing DNA, or else “Talking-head explainer”, measured from your reference videos (first word first, every breath cut, wide and close in turn, one word on a white box, a headline at the top).',
       'One word (a caption face in Look & sound): one word at a time on a white box, the key words in your colour.',
     ],
   },

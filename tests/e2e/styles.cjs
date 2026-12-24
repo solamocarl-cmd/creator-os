@@ -59,13 +59,13 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
   // 1. The library.
   await page.goto(URL + '#reference');
   await page.waitForSelector('#style-library .style-card');
-  check(await page.$$eval('#style-library .style-tab', (b) => b.map((x) => x.textContent).join(' | ')) === 'Storytelling & pacing | Graphics & motion | Look, transitions & effects', 'three groups');
+  check(await page.$$eval('#style-library .style-tab', (b) => b.map((x) => x.textContent).join(' | ')) === 'From your videos | Storytelling & pacing | Graphics & motion | Look, transitions & effects', 'your reference style first, then three groups');
   let names = [];
-  for (const g of ['story', 'graphics', 'effects']) {
+  for (const g of ['ref', 'story', 'graphics', 'effects']) {
     await page.click(`#style-library [data-group="${g}"]`);
     names = names.concat(await page.$$eval('#style-grid .style-card h3', (h) => h.map((x) => x.textContent)));
   }
-  check(names.length === 15 && new Set(names).size === 15, `15 styles (${names.join(', ')})`);
+  check(names.length === 16 && new Set(names).size === 16, `16 styles (${names.join(', ')})`);
   const card = (id) => page.locator(`.style-card[data-style="${id}"]`);
   await page.click('#style-library [data-group="graphics"]');
   const depth = await card('depth-sandwich').textContent();

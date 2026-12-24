@@ -1,7 +1,7 @@
 // The editing style library (edit-styles.js) and how the review judges an edit by a style.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EDIT_STYLES, STYLE_GROUPS, styleById, styleDoes, styleLook, matchStyles, punchTimes } from '../js/edit-styles.js';
+import { DEFAULT_STYLE, EDIT_STYLES, STYLE_GROUPS, styleById, styleDoes, styleLook, matchStyles, punchTimes } from '../js/edit-styles.js';
 import { reviewEdit, applyFix, spokenWords } from '../js/review.js';
 import { CAPTION_STYLES } from '../js/look.js';
 import { MOODS } from '../js/soundtrack.js';
@@ -28,10 +28,11 @@ const timeline = () => {
   return tl;
 };
 
-test('the library: 15 styles in 3 groups, every recipe uses what the app has', () => {
-  assert.equal(EDIT_STYLES.length, 15);
-  assert.equal(new Set(EDIT_STYLES.map((s) => s.id)).size, 15);
-  for (const [g] of STYLE_GROUPS) assert.equal(EDIT_STYLES.filter((s) => s.group === g).length, 5);
+test('the library: your reference style plus 15 styles in 3 groups, every recipe uses what the app has', () => {
+  assert.equal(EDIT_STYLES.length, 16);
+  assert.equal(new Set(EDIT_STYLES.map((s) => s.id)).size, 16);
+  for (const [g] of STYLE_GROUPS) assert.equal(EDIT_STYLES.filter((s) => s.group === g).length, g === 'ref' ? 1 : 5);
+  assert.equal(styleById(DEFAULT_STYLE).group, 'ref');
   const styles = CAPTION_STYLES.map(([id]) => id);
   const moods = MOODS.map((m) => m.id);
   for (const s of EDIT_STYLES) {
@@ -112,4 +113,43 @@ test('a style keeps your own brand captions', () => {
 test('switching styles replaces the caption face the last style brought', () => {
   const fromRamp = styleLook(styleById('speed-ramp'));
   assert.equal(styleLook(styleById('fast-retention'), fromRamp).captionStyle, 'bold');
+});
+
+test('the talking-head explainer edits like the reference videos: first word, tight pauses, close and wide, a headline', async () => {
+  const { reviewEdit, applyFix } = await import('../js/review.js');
+  const { newTimeline, getTrack } = await import('../js/timeline.js');
+  const R = { num: 30, den: 1 };
+  const project = { id: 'p1', title: 'Three leg day mistakes you make', rate: R, aspect: '9:16' };
+  const assets = new Map([['a1', { id: 'a1', title: 'take', rate: R, durationSec: 20, blobId: 'b1', role: 'source', width: 1080, height: 1920 }]]);
+  // Starts 1.2 s in, a 0.5 s breath after every sentence.
+  const said = 'Most people ruin leg day with one mistake. They never squat deep. Here is the fix today. Go deep and slow on every rep. Your legs will thank you later.'.split(' ');
+  let t = 1.2;
+  const words = said.map((w) => {
+    const o = { w, s: t, e: t + 0.3 };
+    t += /[.]$/.test(w) ? 0.8 : 0.34;
+    return o;
+  });
+  const transcripts = new Map([['a1', words]]);
+  const tl = newTimeline('p1');
+  getTrack(tl, 'main').clips.push({ id: 'm1', title: 'Take', assetId: 'a1', srcIn: 0, srcOut: 450, start: 0, duration: 450, zoom: 1, volume: 1 });
+  const style = styleById(DEFAULT_STYLE);
+  const look = styleLook(style, null);
+  assert.equal(look.captionStyle, 'word');
+  assert.equal(look.titleLook, 'headline');
+  const rep = reviewEdit({ timeline: tl, project: { ...project, look }, assets, transcripts, look });
+  const kinds = rep.style.fixes.map((f) => f.kind);
+  for (const k of ['trim-start', 'cut-pauses', 'add-title', 'auto-captions']) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
+  assert.equal(rep.style.fixes.find((f) => f.kind === 'add-title').sec, 4);
+  const res = applyFix(rep.style.fixes, { timeline: tl, project: { ...project, look }, assets, transcripts });
+  assert.ok(res.changed);
+  const main = getTrack(res.timeline, 'main').clips;
+  const caps = getTrack(res.timeline, 'captions').clips;
+  // Shorter than the 15 s take, opens on the first word, close and wide in turn, a 4 s headline.
+  const lenSec = Math.max(...main.map((c) => c.start + c.duration)) / 30;
+  assert.ok(lenSec < 13, `length ${lenSec}`);
+  assert.ok(main[0].srcIn >= 30, `starts at ${main[0].srcIn}`);
+  assert.ok(main.some((c) => c.zoom > 1) && main.some((c) => (c.zoom || 1) === 1), 'close and wide shots');
+  const title = caps.find((c) => c.role === 'title');
+  assert.ok(title && title.start === 0 && title.duration === 120, 'a 4 s headline at the start');
+  assert.ok(caps.filter((c) => c.role !== 'title').length >= 5, 'captions');
 });

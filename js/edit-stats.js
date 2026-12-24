@@ -38,6 +38,7 @@ const times = (k) => (k === 1 ? 'once' : k === 2 ? 'twice' : `${k} times`);
 export function editLog(s) {
   if (!s) return [];
   const out = [];
+  if (s.style) out.push(`Edited in the ${s.style} style`);
   if (s.hook) out.push('Opened on the strongest line');
   if (s.retakes) out.push(`Removed ${n(s.retakes, 'retake')}`);
   if (s.linesLeft) out.push(`Left out ${n(s.linesLeft, 'line')} that didn’t serve the post`);
