@@ -5,23 +5,24 @@ import { recoverInterruptedJobs, onJobs } from './jobs.js';
 import { h, clearNode, toast, fmtBytes } from './ui.js';
 import { activeDna } from './store.js';
 import { state } from './state.js';
-import { renderStudio } from './screens/studio.js';
-import { renderToday } from './screens/today.js';
-import { renderQuick } from './screens/quick.js';
-import { renderProjects } from './screens/projects.js';
-import { renderProject } from './screens/project.js';
-import { renderReference } from './screens/reference.js';
-import { renderFootage } from './screens/footage.js';
-import { renderDna } from './screens/dna.js';
-import { renderRenderQueue } from './screens/render.js';
-import { renderSettings } from './screens/settings.js';
-import { cloudConfig, cloudUser, finishLinkSignIn, runSync } from './cloud.js';
 import { getMeta } from './store.js';
 import { applyMotion, motionOn } from './motion.js';
-import { openHelp } from './screens/help.js';
-import { addFiles } from './screens/add.js';
-import { addLinkReference, parseVideoLink } from './links.js';
-import { openTapper } from './screens/tapper.js';
+
+// Each screen (and what it needs) loads when it is first opened, so the app opens on the
+// little Today needs; the other screens are fetched while the app sits idle, so moving
+// between them stays instant.
+const lazy = (load, name) => {
+  let p = null;
+  return () => (p ||= load().then((m) => m[name]).catch((e) => {
+    p = null;
+    throw e;
+  }));
+};
+const cloud = () => import('./cloud.js');
+const openHelp = async (r) => (await import('./screens/help.js')).openHelp(r);
+const addFiles = async (f) => (await import('./screens/add.js')).addFiles(f);
+const links = () => import('./links.js');
+const openTapper = async (a) => (await import('./screens/tapper.js')).openTapper(a);
 
 // A little burst of pixels from buttons and nav items when they're pressed.
 function pixelBurst(e) {
@@ -45,17 +46,29 @@ function pixelBurst(e) {
 }
 
 const ROUTES = {
-  today: { render: renderToday, nav: 'today', title: 'Today' },
-  quick: { render: renderQuick, nav: 'today', title: 'Quick Post' },
-  studio: { render: renderStudio, nav: 'studio', title: 'Studio' },
-  projects: { render: renderProjects, nav: 'projects', title: 'Projects' },
-  project: { render: renderProject, nav: 'projects', title: 'Project' },
-  reference: { render: renderReference, nav: 'reference', title: 'Reference Lab' },
-  footage: { render: renderFootage, nav: 'footage', title: 'Footage Library' },
-  dna: { render: renderDna, nav: 'dna', title: 'Editing DNA' },
-  render: { render: renderRenderQueue, nav: 'render', title: 'Render Queue' },
-  settings: { render: renderSettings, nav: 'settings', title: 'Settings' },
+  today: { load: lazy(() => import('./screens/today.js'), 'renderToday'), nav: 'today', title: 'Today' },
+  quick: { load: lazy(() => import('./screens/quick.js'), 'renderQuick'), nav: 'today', title: 'Quick Post' },
+  studio: { load: lazy(() => import('./screens/studio.js'), 'renderStudio'), nav: 'studio', title: 'Studio' },
+  projects: { load: lazy(() => import('./screens/projects.js'), 'renderProjects'), nav: 'projects', title: 'Projects' },
+  project: { load: lazy(() => import('./screens/project.js'), 'renderProject'), nav: 'projects', title: 'Project' },
+  reference: { load: lazy(() => import('./screens/reference.js'), 'renderReference'), nav: 'reference', title: 'Reference Lab' },
+  footage: { load: lazy(() => import('./screens/footage.js'), 'renderFootage'), nav: 'footage', title: 'Footage Library' },
+  dna: { load: lazy(() => import('./screens/dna.js'), 'renderDna'), nav: 'dna', title: 'Editing DNA' },
+  render: { load: lazy(() => import('./screens/render.js'), 'renderRenderQueue'), nav: 'render', title: 'Render Queue' },
+  settings: { load: lazy(() => import('./screens/settings.js'), 'renderSettings'), nav: 'settings', title: 'Settings' },
 };
+
+// After the first screen: the rest, one at a time when the browser is idle.
+function prefetchScreens() {
+  const left = Object.values(ROUTES);
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+  const next = () => {
+    const r = left.shift();
+    if (!r) return;
+    r.load().catch(() => {}).finally(() => idle(next, { timeout: 3000 }));
+  };
+  setTimeout(() => idle(next, { timeout: 3000 }), 1200);
+}
 
 // [route, label, short label for the phone tab bar, what it's for, icon]
 const NAV = [
@@ -115,7 +128,9 @@ async function route() {
   view.setAttribute('aria-busy', 'true');
   document.title = `${r.title} · Creator OS`;
   try {
-    const result = await r.render(view, { rerender: route });
+    const render = await r.load();
+    if (ticket !== rendering) return;
+    const result = await render(view, { rerender: route });
     if (ticket !== rendering) {
       if (typeof result === 'function') result();
       return;
@@ -206,12 +221,12 @@ function setupDropAnywhere() {
     }
     const text = e.dataTransfer.getData('text/uri-list').split('\n').find((l) => l && !l.startsWith('#')) || '';
     try {
-      parseVideoLink(text);
+      (await links()).parseVideoLink(text);
     } catch {
       return; // not a video link: ignore quietly
     }
     try {
-      const asset = await addLinkReference(text);
+      const asset = await (await links()).addLinkReference(text);
       state.refId = asset.id;
       const a = await openTapper(asset);
       toast(a ? `Saved “${asset.title}” as a reference: ${a.shotCount} shots.` : `Added “${asset.title}”. Tap its cuts any time in the Reference Lab.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
@@ -250,15 +265,22 @@ async function start() {
     }
   });
   // Coming back from an emailed sign-in link (?code=…).
-  const linked = await finishLinkSignIn().catch((e) => {
+  const linked = await (/[?&](code|error_description)=/.test(location.search) ? cloud().then((c) => c.finishLinkSignIn()) : Promise.resolve(false)).catch((e) => {
     toast(`Sign-in failed: ${e.message}`, 'error', 6000);
     return false;
   });
   if (linked) toast('Signed in');
   await route();
+  prefetchScreens();
   syncOnOpen();
   convertOnOpen();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    // A new version saves itself in the background and takes over; this page still runs the
+    // version it opened with, so offer the reload (it never reloads under you).
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (had) toast('Creator OS has been updated. Reload to use the new version; your work is saved.', 'ok', 20000, { label: 'Reload', run: () => location.reload() });
+    });
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
   }
 }
@@ -309,7 +331,9 @@ function convertOnOpen() {
 // Quiet background sync at startup, if you're signed in and chose it.
 async function syncOnOpen() {
   try {
-    if (!navigator.onLine || !(await cloudConfig()) || !(await getMeta('syncOnOpen', true)) || !(await cloudUser())) return;
+    if (!navigator.onLine || !(await getMeta('syncOnOpen', true))) return;
+    const { cloudConfig, cloudUser, runSync } = await cloud();
+    if (!(await cloudConfig()) || !(await cloudUser())) return;
     const pill = document.getElementById('activity');
     pill.hidden = false;
     pill.textContent = 'Syncing';

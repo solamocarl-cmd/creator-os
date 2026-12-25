@@ -27,3 +27,13 @@ test('every app module is cached for offline use', () => {
   assert.deepEqual(missing, [], `not cached for offline: ${missing.join(', ')}`);
   assert.ok(seen.size > 40, `followed ${seen.size} modules`);
 });
+
+// The service worker serves the saved copy of each file first, so a release only reaches people
+// when its cache name changes: it has to follow the app's version.
+test('the offline cache is named after the app version', () => {
+  const sw = fs.readFileSync('sw.js', 'utf8');
+  const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+  const app = /APP_VERSION = '([^']+)'/.exec(fs.readFileSync('js/version.js', 'utf8'))[1];
+  assert.equal(/const VERSION = 'creator-os-v([^']+)'/.exec(sw)[1], pkg);
+  assert.equal(app, pkg);
+});

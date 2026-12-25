@@ -5,10 +5,13 @@ import { h, toast, download, select, emptyState } from '../ui.js';
 import { all, put, del, uid, now } from '../db.js';
 import { getMeta, setMeta, listProjects } from '../store.js';
 import { state } from '../state.js';
+
+// Quick Post says when it is working (state.quickRunning); when its screen was never opened,
+// nothing is running.
+const quickRunning = () => !!state.quickRunning?.();
 import { weekProgress, weekStreak, hardDayPlan, reminderIcs, promptOfTheDay } from '../posts.js';
 import { postCard, sharePost } from './post-ui.js';
-import { quickRunning } from './quick.js';
-import { waitingDrafts } from '../autopilot.js';
+import { waitingDrafts } from '../drafts.js';
 import { FIELDS, cleanResults, insights, watchShare, shortCount } from '../results.js';
 import { listSeries } from '../series.js';
 import { safetyCard } from './safe.js';

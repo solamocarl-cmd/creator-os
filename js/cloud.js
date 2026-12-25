@@ -4,7 +4,7 @@
 // The sign-in session lives in this browser's secrets store (not localStorage) and is
 // never exported, backed up or synced.
 
-import { createClient } from './vendor/supabase.js';
+// The Supabase library (about 220 KB) loads only when sync is set up and used.
 import { get, put, del, all } from './db.js';
 import { getMeta, setMeta } from './store.js';
 import { syncNow, supabaseRemote, syncStatus } from './sync.js';
@@ -57,6 +57,8 @@ export async function cloudClient() {
   const cfg = await cloudConfig();
   if (!cfg) return null;
   const k = `${cfg.url}|${cfg.anonKey}`;
+  if (client && clientFor === k) return client;
+  const { createClient } = await import('./vendor/supabase.js');
   if (client && clientFor === k) return client;
   client = createClient(cfg.url, cfg.anonKey, {
     auth: { storage: authStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },

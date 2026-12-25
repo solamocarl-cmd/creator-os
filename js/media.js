@@ -418,7 +418,11 @@ function featureSize(w, h) {
   return [FEAT_W, fh];
 }
 
-async function cutsFromEveryFrame(blob, onProgress) {
+// snapTimes: seconds to keep a picture of (SNAP_W wide, JPEG) while every frame goes by, for
+// the evidence samples and the face finder, so they don't seek through the video again after
+// (each seek took about half a second).
+const SNAP_W = 320;
+async function cutsFromEveryFrame(blob, onProgress, snapTimes = []) {
   const M = await import('./vendor/mediabunny.js');
   const input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS });
   try {
@@ -426,16 +430,29 @@ async function cutsFromEveryFrame(blob, onProgress) {
     if (!track || !(await track.canDecode())) return null;
     const base = await track.getFirstTimestamp(); // the video's own clock, as a <video> element shows it
     const duration = Math.max(0.001, (await input.computeDuration()) - base);
-    const [fw, fh] = featureSize(await track.getDisplayWidth(), await track.getDisplayHeight());
-    const sink = new M.CanvasSink(track, { width: fw, height: fh, fit: 'fill', poolSize: 1 });
+    const dw = await track.getDisplayWidth();
+    const dh = await track.getDisplayHeight();
+    const [fw, fh] = featureSize(dw, dh);
+    const want = [...snapTimes].sort((a, b) => a - b);
+    const sw = want.length ? SNAP_W : fw;
+    const sh = want.length ? Math.max(16, Math.round((SNAP_W * (dh || 9)) / (dw || 16) / 2) * 2) : fh;
+    const sink = new M.CanvasSink(track, { width: sw, height: sh, fit: 'fill', poolSize: 1 });
     const c = new OffscreenCanvas(fw, fh);
     const ctx = c.getContext('2d', { willReadFrequently: true });
     const feats = [];
     const times = [];
+    const snaps = [];
+    let next = 0;
     for await (const w of sink.canvases()) {
       ctx.drawImage(w.canvas, 0, 0, fw, fh);
       feats.push(frameFeatures(ctx.getImageData(0, 0, fw, fh).data, fw, fh));
-      times.push(Math.max(0, w.timestamp - base));
+      const t = Math.max(0, w.timestamp - base);
+      times.push(t);
+      while (next < want.length && t + 1e-3 >= want[next]) {
+        const pic = w.canvas.convertToBlob ? await w.canvas.convertToBlob({ type: 'image/jpeg', quality: 0.78 }) : await new Promise((r) => w.canvas.toBlob(r, 'image/jpeg', 0.78));
+        snaps.push({ sec: want[next], at: t, blob: pic, width: sw, height: sh });
+        next++;
+      }
       if (feats.length % 30 === 0) onProgress(Math.min(1, times[times.length - 1] / duration));
     }
     if (feats.length < 2) return null;
@@ -444,7 +461,7 @@ async function cutsFromEveryFrame(blob, onProgress) {
     deltas.sort((a, b) => a - b);
     const step = deltas[Math.floor(deltas.length / 2)] || 1 / 30;
     const { cuts, scores } = detectCuts(feats, times, { step });
-    return { cuts, scores: Array.from(scores), step, frameExact: true, framesChecked: feats.length };
+    return { cuts, scores: Array.from(scores), step, frameExact: true, framesChecked: feats.length, snaps };
   } finally {
     input.dispose();
   }
@@ -621,7 +638,11 @@ export async function grabFramesAt(asset, secs, width = 384) {
   }
 }
 
-export async function analyzeAsset(asset, onProgress = () => {}) {
+/**
+ * Measures a recording (cuts, pace, sound). opts.snapTimes: seconds to also keep pictures of
+ * from the same pass (returned as result.snaps, not saved), e.g. for the face finder.
+ */
+export async function analyzeAsset(asset, onProgress = () => {}, { snapTimes = [] } = {}) {
   const blobRec = await get('blobs', asset.blobId);
   if (!blobRec) throw new Error(`The file for “${asset.title}” isn't stored in this browser. Re-import it in the Footage Library.`);
   const blob = blobRec.blob;
@@ -633,6 +654,7 @@ export async function analyzeAsset(asset, onProgress = () => {}) {
     notes: [],
     evidence: [],
   };
+  let cutSnaps = [];
   if (asset.kind === 'video') {
     let v = null;
     let playError = null;
@@ -643,7 +665,9 @@ export async function analyzeAsset(asset, onProgress = () => {}) {
     }
     try {
       onProgress(2, 'Checking every frame for cuts');
-      let cutData = await cutsFromEveryFrame(blob, (f) => onProgress(2 + f * 66, 'Checking every frame for cuts')).catch((e) => {
+      const even = 6;
+      const evenTimes = Array.from({ length: even }, (_, i) => (asset.durationSec * (i + 0.5)) / even);
+      let cutData = await cutsFromEveryFrame(blob, (f) => onProgress(2 + f * 66, 'Checking every frame for cuts'), [...evenTimes, ...snapTimes]).catch((e) => {
         console.warn('Frame-by-frame decoding failed; sampling instead', e);
         return null;
       });
@@ -651,6 +675,7 @@ export async function analyzeAsset(asset, onProgress = () => {}) {
         if (!v) throw playError || new Error(`This browser can't read the video in “${asset.title}”.`);
         cutData = await cutsBySeeking(v, asset.durationSec, asset.rate, (f) => onProgress(2 + f * 66, 'Sampling frames for cuts'));
       }
+      cutSnaps = cutData.snaps || [];
       const cutTimes = cutData.cuts.map((c) => Number(c.t.toFixed(3)));
       const bounds = [0, ...cutTimes, asset.durationSec];
       const shots = [];
@@ -682,18 +707,26 @@ export async function analyzeAsset(asset, onProgress = () => {}) {
         sec: Math.min(asset.durationSec - 0.05, c.t + fd / 2),
         label: `${c.kind === 'cut' ? 'Cut' : c.kind === 'fade' ? 'Fade' : 'Dissolve'} at ${c.t.toFixed(2)}s`,
       }));
-      const even = 6;
-      for (let i = 0; i < even; i++) {
-        const sec = (asset.durationSec * (i + 0.5)) / even;
-        evidenceTimes.push({ sec, label: `Sample at ${sec.toFixed(2)}s` });
-      }
+      for (const sec of evenTimes) evidenceTimes.push({ sec, label: `Sample at ${sec.toFixed(2)}s` });
       evidenceTimes.sort((a, b) => a.sec - b.sec);
       const old = (await byIndex('frames', 'assetId', asset.id)).filter((f) => f.kind === 'evidence');
       await delMany('frames', old.map((f) => f.id));
-      const grab = v ? async (sec) => {
-        await seek(v, sec);
-        return grabFrame(v, 240);
-      } : await frameGrabber(blob, 240);
+      // Pictures the pass already kept are used as they are; only the frames at the cuts
+      // (unknown until the pass ended) are fetched by seeking.
+      const kept = cutData.snaps || [];
+      const keptAt = (sec) => kept.find((x) => Math.abs(x.sec - sec) < 1e-6);
+      let grabber = null;
+      const grab = async (sec) => {
+        const k = keptAt(sec);
+        if (k) return k;
+        if (v) {
+          await seek(v, sec);
+          return grabFrame(v, 240);
+        }
+        grabber ||= await frameGrabber(blob, 240);
+        return grabber(sec);
+      };
+      grab.close = () => grabber?.close?.();
       const frames = [];
       for (const e of evidenceTimes) {
         const g = await grab(e.sec);
@@ -718,6 +751,8 @@ export async function analyzeAsset(asset, onProgress = () => {}) {
     result.notes.push('Audio levels are RMS in dBFS, not LUFS. The render worker measures true loudness.');
   }
   await put('analyses', result);
+  // The extra pictures asked for (not saved with the measurements).
+  if (snapTimes.length && cutSnaps.length) result.snaps = cutSnaps.filter((x) => snapTimes.some((t) => Math.abs(t - x.sec) < 1e-6));
   if (asset.hasAudio !== audio.hasAudio) {
     await put('assets', { ...asset, hasAudio: audio.hasAudio, updatedAt: now() });
   }

@@ -1,4 +1,4 @@
-# Creator OS 4.3
+# Creator OS 4.3.1
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,16 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.3.1: faster everywhere
+
+Measured on a so-so phone connection (150 ms a request, 200 KB/s) and a 4-core computer with no graphics chip:
+
+- **Opens at once.** The app's files are read from what it saved on the device first: opening it again took 5.1 s on that connection and now takes 0.16 s, with nothing downloaded (offline too). A new version saves itself in the background and the app offers **Reload**.
+- **First visit about 2.7× faster** (5.2 s → 1.9 s, 1.77 MB → 383 KB): each screen, the Claude library and the sync library load when they are first needed, and the other screens are fetched while the app sits idle, so moving between screens stays instant.
+- **Quick Post starts listening as soon as you choose a video**, while you pick the format and length; listening and measuring run at the same time instead of one after the other; and measuring takes its pictures (for your face and the samples) in the same pass that checks every frame, instead of seeking through the video again: measuring went from about 12 s to under 4 s on an 11 s clip.
+- **The picture finish** (brightness, contrast, colour, warmth) runs on the graphics chip when that is faster on the device (it times both once), with the same colours; the JavaScript way is about 20% faster too. It was most of a render's time.
+- Tests: `tests/e2e/speed.cjs` (with `tests/e2e/slow-server.cjs`) times opening and switching screens against budgets and checks that a new version arrives; `grade.cjs` checks the faster finish gives the same pixels; `pipeline-speed.cjs` and `editor-speed.cjs` time each Quick Post step and the editor on any recording.
 
 ## New in 4.3: better videos, fewer steps, and what works for you
 

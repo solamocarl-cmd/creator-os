@@ -77,10 +77,11 @@ export function focusTimes(durationSec, n = 8) {
  * Finds where the person is in a video asset and keeps it on the asset. Returns the focus or
  * null (no face, not a video, or the detector couldn't load: shots are then centred).
  */
-export async function findFocus(asset, { force = false } = {}) {
+export async function findFocus(asset, { force = false, frames: given = null } = {}) {
   if (!asset || asset.kind !== 'video') return null;
   if (asset.focus !== undefined && !force) return asset.focus;
-  const frames = await grabFramesAt(asset, focusTimes(asset.durationSec), 320);
+  // frames: pictures already taken at focusTimes (the measuring pass keeps them), else seek.
+  const frames = given?.length ? given : await grabFramesAt(asset, focusTimes(asset.durationSec), 320);
   if (!frames.length) return null;
   const det = await loadDetector();
   const perFrame = [];

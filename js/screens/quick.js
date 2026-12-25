@@ -7,7 +7,7 @@ import { listAssets, get, put, getMeta, setMeta, getTimeline, assetsMap } from '
 import { now } from '../db.js';
 import { state } from '../state.js';
 import { FORMATS, LENGTHS, formatById } from '../posts.js';
-import { STEPS, makePost, makeShorts, shortsAvailable, finishPost } from '../autopilot.js';
+import { STEPS, makePost, makeShorts, shortsAvailable, finishPost, prepareAhead } from '../autopilot.js';
 import { listSeries, saveSeries, nextEpisode } from '../series.js';
 import { EDIT_STYLES, DEFAULT_STYLE } from '../edit-styles.js';
 import { TimelinePlayer } from '../preview.js';
@@ -41,6 +41,7 @@ const clock = (ms) => {
 const run = { active: false, steps: new Map(), part: null, posts: [], draft: null, error: null, listeners: new Set(), startedAt: 0, log: [], stats: null };
 const emit = () => run.listeners.forEach((fn) => fn());
 export const quickRunning = () => run.active;
+state.quickRunning = quickRunning;
 
 // Where the screen was opened from: #quick?asset=…, ?idea=…, ?shorts=…
 function params() {
@@ -334,6 +335,8 @@ export async function renderQuick(view) {
     if (can < 2) shortsSel.value = '1';
     for (const o of shortsSel.options) o.disabled = Number(o.value) > Math.max(1, can);
     goBtn.disabled = run.active || blackPicture(chosen);
+    // Listening and measuring start now, while you choose the rest: Make picks them up.
+    if (!run.active && !blackPicture(chosen)) prepareAhead(chosen);
     const many = Number(shortsSel.value) > 1;
     watchRow.hidden = many;
     goBtn.textContent = many ? `Make ${shortsSel.value} videos` : watchFirst.checked ? 'Make my edit' : 'Make my video';

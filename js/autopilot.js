@@ -22,7 +22,7 @@ import { findRetakes, joinWords, cleanWords } from './words.js';
 import { formatById, formatDna, localCaption, pickSegments, shortTitle } from './posts.js';
 import { slugify } from './ui.js';
 import { editStats } from './edit-stats.js';
-import { findFocus } from './face.js';
+import { findFocus, focusTimes } from './face.js';
 import { reviewEdit, applyFix, spokenWords } from './review.js';
 import { headlineOptions } from './headlines.js';
 import { sentences } from './words.js';
@@ -42,54 +42,108 @@ async function usualTags() {
 }
 
 // Transcript and measurements, made once per recording. step(id, state, message, pct).
+// Listening and measuring run at the same time: the speech model works in its own thread
+// while the picture and sound are measured here, so the slower of the two sets the time
+// (before, one waited for the other). The transcript is lined up with the measured pauses
+// once both are done.
 async function prepare(asset, step) {
-  let notes = [];
-  let heard = null;
-  let failed = null;
-  let words = await alignedTranscript(asset.id);
-  if (!words && asset.hasAudio !== false) {
-    step('transcribe', 'running', 'Listening (the speech model downloads once)');
-    try {
-      const model = await getMeta('asrModel', ASR_MODELS[0].id);
-      const language = await getMeta('asrLanguage', null);
-      await runJob({ station: 'script', type: 'transcribe', label: `Transcribe ${asset.title}` }, (u) => transcribeAsset(asset, { model, language }, (f, m) => {
-        u(f * 100, m);
-        step('transcribe', 'running', m, f);
-      }).then((t) => {
-        heard = t.language;
-        return { summary: `Transcribed ${t.wordCount} words` };
-      }));
-    } catch (e) {
-      failed = e.message;
-      notes.push(`No transcript (${e.message}), so cuts follow the sound level and there are no captions.`);
+  const listenNotes = [];
+  const lookNotes = [];
+  const listen = (async () => {
+    const words = await alignedTranscript(asset.id);
+    let heard = null;
+    let failed = null;
+    if (!words && asset.hasAudio !== false) {
+      step('transcribe', 'running', 'Listening (the speech model downloads once)');
+      try {
+        const model = await getMeta('asrModel', ASR_MODELS[0].id);
+        const language = await getMeta('asrLanguage', null);
+        await runJob({ station: 'script', type: 'transcribe', label: `Transcribe ${asset.title}` }, (u) => transcribeAsset(asset, { model, language }, (f, m) => {
+          u(f * 100, m);
+          step('transcribe', 'running', m, f);
+        }).then((t) => {
+          heard = t.language;
+          return { summary: `Transcribed ${t.wordCount} words` };
+        }));
+      } catch (e) {
+        failed = e.message;
+        listenNotes.push(`No transcript (${e.message}), so cuts follow the sound level and there are no captions.`);
+      }
     }
-  }
-  const LANG = { tl: 'Tagalog / Taglish', en: 'English', es: 'Spanish' };
-  step('transcribe', 'done', words ? 'Already transcribed' : failed ? `No captions this time: ${failed}` : `Transcribed${heard ? ` (heard ${LANG[heard] || heard})` : ''}`);
-  if (!(await get('analyses', asset.id))) {
-    step('measure', 'running', 'Measuring');
-    try {
-      await runJob({ station: 'reference', type: 'analyze', label: `Measure ${asset.title}` }, (u) => analyzeAsset(asset, (p, m) => {
-        u(p, m);
-        step('measure', 'running', m, p / 100);
-      }));
-    } catch (e) {
-      notes.push(`Not measured (${e.message}).`);
+    const LANG = { tl: 'Tagalog / Taglish', en: 'English', es: 'Spanish' };
+    step('transcribe', 'done', words ? 'Already transcribed' : failed ? `No captions this time: ${failed}` : `Transcribed${heard ? ` (heard ${LANG[heard] || heard})` : ''}`);
+  })();
+  const look = (async () => {
+    // The face finder's pictures come from the measuring pass when there is one.
+    let pictures = null;
+    if (!(await get('analyses', asset.id))) {
+      step('measure', 'running', 'Measuring');
+      try {
+        const res = await runJob({ station: 'reference', type: 'analyze', label: `Measure ${asset.title}` }, (u) => analyzeAsset(asset, (p, m) => {
+          u(p, m);
+          step('measure', 'running', m, p / 100);
+        }, { snapTimes: asset.focus === undefined ? focusTimes(asset.durationSec) : [] }));
+        pictures = res?.snaps || null;
+      } catch (e) {
+        lookNotes.push(`Not measured (${e.message}).`);
+      }
     }
-  }
-  // Where you are in the picture, so close shots and push-ins aim at your face.
-  if (asset.focus === undefined) {
-    step('measure', 'running', 'Finding you in the picture');
-    try {
-      const focus = await findFocus(asset);
-      if (focus) asset.focus = focus;
-    } catch (e) {
-      notes.push(`Shots are centred: the face finder didn't load (${e.message}).`);
+    // Where you are in the picture, so close shots and push-ins aim at your face.
+    if (asset.focus === undefined) {
+      step('measure', 'running', 'Finding you in the picture');
+      try {
+        const focus = await findFocus(asset, { frames: pictures });
+        if (focus) asset.focus = focus;
+      } catch (e) {
+        lookNotes.push(`Shots are centred: the face finder didn't load (${e.message}).`);
+      }
     }
+    step('measure', 'done', asset.focus ? 'Measured, and found you in the picture' : 'Measured');
+  })();
+  await Promise.all([listen, look]);
+  const words = await alignedTranscript(asset.id);
+  return { words, notes: [...listenNotes, ...lookNotes] };
+}
+
+// Started early: listening and measuring begin as soon as a recording is chosen (while you
+// pick the format and length), and Make joins the work already under way instead of starting
+// it again. One run per recording at a time; whoever waits sees its steps.
+const preparing = new Map();
+
+function startPrepare(asset) {
+  const entry = { steps: new Set(), last: new Map() };
+  const step = (...a) => {
+    entry.last.set(a[0], a);
+    for (const fn of entry.steps) fn(...a);
+  };
+  entry.promise = prepare({ ...asset }, step).finally(() => preparing.delete(asset.id));
+  preparing.set(asset.id, entry);
+  return entry;
+}
+
+/** Starts listening to and measuring a recording now, in the background. */
+export function prepareAhead(asset) {
+  if (!asset?.id || asset.kind !== 'video' || !asset.blobId || preparing.has(asset.id)) return;
+  startPrepare(asset).promise.catch(() => {});
+}
+
+async function prepared(asset, step) {
+  const entry = preparing.get(asset.id) || startPrepare(asset);
+  for (const a of entry.last.values()) step(...a);
+  entry.steps.add(step);
+  try {
+    const out = await entry.promise;
+    // What the run found about the recording (your face, whether it has sound) is saved
+    // with it; this copy of the recording gets it too.
+    const fresh = await get('assets', asset.id);
+    if (fresh) {
+      if (fresh.focus !== undefined) asset.focus = fresh.focus;
+      if (fresh.hasAudio !== undefined) asset.hasAudio = fresh.hasAudio;
+    }
+    return out;
+  } finally {
+    entry.steps.delete(step);
   }
-  step('measure', 'done', asset.focus ? 'Measured, and found you in the picture' : 'Measured');
-  words = await alignedTranscript(asset.id);
-  return { words, notes };
 }
 
 // Suggestions a busy creator can take without looking: everything on a track, captions, and
@@ -172,14 +226,14 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
  * you can watch it; finishPost(projectId) makes the video when you say so. styleId: the editing
  * style to cut in (else yours, else the default). seriesId: the series this post is part of.
  */
-export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared = null, sound = null, watchFirst = false, styleId = null, seriesId = null } = {}) {
+export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared: ready = null, sound = null, watchFirst = false, styleId = null, seriesId = null } = {}) {
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
   const format = formatById(formatId);
   // The format says what the video is for; the edit is cut toward that goal.
   const goal = format.goal ? { id: format.goal, action: format.goal === 'tidy' ? '' : String(action || '').trim(), audience: '' } : null;
   const step = (id, st, msg, f, facts) => onStep(id, st, msg, f, facts);
-  const { words, notes } = prepared || await prepare(asset, step);
+  const { words, notes } = ready || await prepared(asset, step);
   const notesOut = [...notes];
   const inRange = range && words ? words.filter((w) => w.s >= range.start - 0.05 && w.e <= range.end + 0.05) : words;
 
@@ -281,9 +335,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
 }
 
 /** The edits Quick Post made that are waiting for you to watch them (newest first). */
-export async function waitingDrafts() {
-  return (await all('projects')).filter((p) => p.quickDraft && !p.deletedAt).sort((a, b) => String(b.quickDraft.createdAt).localeCompare(String(a.quickDraft.createdAt)));
-}
+export { waitingDrafts } from './drafts.js';
 
 /**
  * Makes the video of an edit Quick Post made (as it is now: with anything you fine-tuned),
@@ -383,16 +435,16 @@ export async function finishPost(projectId, { onStep = () => {}, draft = null } 
  * each edited, captioned and rendered onto the shelf. onPart(i, n, seg) before each one.
  */
 export async function makeShorts(asset, { count = 3, formatId = 'tip', lengthSec = 40, action = '', useClaude = true, sound = null, styleId = null, seriesId = null, onStep = () => {}, onPart = () => {} } = {}) {
-  const prepared = await prepare(asset, onStep);
-  if (!prepared.words?.length) throw new Error(`Making several shorts needs a transcript of “${asset.title}”, to find where each part starts and ends. ${prepared.notes[0] || ''}`.trim());
+  const done = await prepared(asset, onStep);
+  if (!done.words?.length) throw new Error(`Making several shorts needs a transcript of “${asset.title}”, to find where each part starts and ends. ${done.notes[0] || ''}`.trim());
   const used = (await all('posts')).filter((p) => p.sourceAssetId === asset.id && p.range).map((p) => p.range);
-  const skip = [...findRetakes(prepared.words), ...used];
-  const segs = pickSegments(prepared.words, { count, targetSec: lengthSec, minSec: Math.min(12, lengthSec * 0.5), maxSec: Math.max(lengthSec * 1.8, 30), skip });
+  const skip = [...findRetakes(done.words), ...used];
+  const segs = pickSegments(done.words, { count, targetSec: lengthSec, minSec: Math.min(12, lengthSec * 0.5), maxSec: Math.max(lengthSec * 1.8, 30), skip });
   if (!segs.length) throw new Error(`“${asset.title}” has no unused part long enough for a ${lengthSec} s post.`);
   const posts = [];
   for (const [i, seg] of segs.entries()) {
     onPart(i, segs.length, seg);
-    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, action, useClaude, sound, styleId, seriesId, onStep, prepared }));
+    posts.push(await makePost(asset, { formatId, lengthSec, range: { start: Math.max(0, seg.start - 0.15), end: Math.min(asset.durationSec, seg.end + 0.3) }, title: seg.title, action, useClaude, sound, styleId, seriesId, onStep, prepared: done }));
   }
   return posts;
 }

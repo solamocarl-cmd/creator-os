@@ -60,36 +60,243 @@ export function pictureLuts(p) {
 
 const byte = (x) => (x <= 0 ? 0 : x >= 255 ? 255 : Math.round(x));
 
-/** Grades RGBA pixels in place (ImageData.data). Returns the same array. */
+/**
+ * Grades RGBA pixels in place (ImageData.data). Returns the same array.
+ * One 32-bit read and write per pixel and integer rounding: the same arithmetic as
+ * L = 0.2126 r + 0.7152 g + 0.0722 b; byte(L + s (r - L)), so the same result, faster.
+ */
 export function gradePixels(data, p) {
   const q = pictureOf({ picture: p });
   if (isNeutral(q)) return data;
   const [lr, lg, lb] = pictureLuts(q);
   const s = q.saturation;
   const sat = Math.abs(s - 1) > 1e-6;
-  for (let i = 0; i < data.length; i += 4) {
-    let r = data[i];
-    let g = data[i + 1];
-    let b = data[i + 2];
-    if (sat) {
-      const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      r = byte(L + s * (r - L));
-      g = byte(L + s * (g - L));
-      b = byte(L + s * (b - L));
+  const n = data.length >> 2;
+  const aligned = data.byteOffset % 4 === 0;
+  if (!aligned || !LITTLE) {
+    for (let i = 0; i < data.length; i += 4) {
+      let r = data[i];
+      let g = data[i + 1];
+      let b = data[i + 2];
+      if (sat) {
+        const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        r = byte(L + s * (r - L));
+        g = byte(L + s * (g - L));
+        b = byte(L + s * (b - L));
+      }
+      data[i] = lr[r];
+      data[i + 1] = lg[g];
+      data[i + 2] = lb[b];
     }
-    data[i] = lr[r];
-    data[i + 1] = lg[g];
-    data[i + 2] = lb[b];
+    return data;
+  }
+  const px = new Uint32Array(data.buffer, data.byteOffset, n);
+  if (!sat) {
+    for (let i = 0; i < n; i++) {
+      const v = px[i];
+      px[i] = (v & 0xff000000) | (lb[(v >>> 16) & 255] << 16) | (lg[(v >>> 8) & 255] << 8) | lr[v & 255];
+    }
+    return data;
+  }
+  // (x + 0.5) | 0 is Math.round(x) for 0 < x < 255.
+  for (let i = 0; i < n; i++) {
+    const v = px[i];
+    const r = v & 255;
+    const g = (v >>> 8) & 255;
+    const b = (v >>> 16) & 255;
+    const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let x = L + s * (r - L);
+    const R = x <= 0 ? 0 : x >= 255 ? 255 : (x + 0.5) | 0;
+    x = L + s * (g - L);
+    const G2 = x <= 0 ? 0 : x >= 255 ? 255 : (x + 0.5) | 0;
+    x = L + s * (b - L);
+    const B = x <= 0 ? 0 : x >= 255 ? 255 : (x + 0.5) | 0;
+    px[i] = (v & 0xff000000) | (lb[B] << 16) | (lg[G2] << 8) | lr[R];
   }
   return data;
 }
 
-/** Grades a 2D canvas context's whole frame (W×H) in place. */
-export function gradeCanvas(ctx, W, H, p) {
-  if (isNeutral(pictureOf({ picture: p }))) return;
+const LITTLE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+/**
+ * Grades a 2D canvas context's whole frame (W×H) in place. On the graphics chip (WebGL2) when
+ * there is one: the same tables, rounding and order as gradePixels, so the same picture, about
+ * 20 times faster (reading every pixel back into JavaScript took ~20 ms a frame at 1080×1920,
+ * most of a render's time and enough to make the preview stutter). gpu: false forces the
+ * JavaScript way.
+ */
+export function gradeCanvas(ctx, W, H, p, { gpu = null } = {}) {
+  const q = pictureOf({ picture: p });
+  if (isNeutral(q)) return;
+  if ((gpu ?? useGpu(W, H)) && gradeOnGpu(ctx, W, H, q)) return;
+  gradeOnCpu(ctx, W, H, q);
+}
+
+function gradeOnCpu(ctx, W, H, q) {
   const img = ctx.getImageData(0, 0, W, H);
-  gradePixels(img.data, p);
+  gradePixels(img.data, q);
   ctx.putImageData(img, 0, 0);
+}
+
+// Which way is faster on this device, decided once: a graphics chip drawn in software
+// (SwiftShader, llvmpipe: no real GPU) never is; a real one is timed against the CPU on a
+// full frame, a few rounds each, the first time a finish is drawn.
+let FASTER = null;
+function useGpu(W, H) {
+  if (FASTER) return FASTER === 'gpu';
+  FASTER = 'cpu';
+  const g = grader(W, H);
+  if (!g) return false;
+  try {
+    const ext = g.gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(g.gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : g.gl.RENDERER) || '');
+    if (/swiftshader|llvmpipe|softpipe|software|basic render/i.test(name)) return false;
+    const c = new OffscreenCanvas(W, H).getContext('2d', { alpha: false });
+    c.fillStyle = '#806040';
+    c.fillRect(0, 0, W, H);
+    const q = pictureOf({ picture: { contrast: 1.08, saturation: 1.08, warmth: 0.05 } });
+    const time = (fn) => {
+      const t = performance.now();
+      for (let i = 0; i < 3; i++) {
+        fn();
+        c.getImageData(0, 0, 1, 1);
+      }
+      return performance.now() - t;
+    };
+    gradeOnGpu(c, W, H, q);
+    const gpuMs = time(() => gradeOnGpu(c, W, H, q));
+    const cpuMs = time(() => gradeOnCpu(c, W, H, q));
+    FASTER = gpuMs < cpuMs ? 'gpu' : 'cpu';
+  } catch {
+    FASTER = 'cpu';
+  }
+  return FASTER === 'gpu';
+}
+
+/** Which way the picture finish is drawn on this device: 'gpu', 'cpu', or null (not yet). */
+export const gradeWay = () => FASTER;
+
+// ---- The graphics-chip grade -----------------------------------------------------------------
+
+const VERT = `#version 300 es
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+// Exactly gradePixels: 8-bit values in, saturation around the same luma with the same
+// rounding and clamp (byte()), then each channel through its 256-entry table.
+const FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D u_img;
+uniform sampler2D u_lut;
+uniform float u_s;
+uniform int u_sat;
+uniform int u_h;
+out vec4 o;
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  px.y = u_h - 1 - px.y;
+  vec3 c = floor(texelFetch(u_img, px, 0).rgb * 255.0 + 0.5);
+  if (u_sat == 1) {
+    float L = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    c = clamp(floor(L + u_s * (c - L) + 0.5), 0.0, 255.0);
+  }
+  ivec3 i = ivec3(c);
+  o = vec4(texelFetch(u_lut, ivec2(i.r, 0), 0).r, texelFetch(u_lut, ivec2(i.g, 0), 0).g, texelFetch(u_lut, ivec2(i.b, 0), 0).b, 1.0);
+}`;
+
+let G = null; // { canvas, gl, prog, img, lut, lutKey, u } or { broken: true }
+
+function grader(W, H) {
+  if (G?.broken) return null;
+  if (!G) {
+    try {
+      if (typeof OffscreenCanvas === 'undefined') throw new Error('no OffscreenCanvas');
+      const canvas = new OffscreenCanvas(W, H);
+      const gl = canvas.getContext('webgl2', { alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false, depth: false, stencil: false });
+      if (!gl) throw new Error('no WebGL2');
+      const shader = (type, src) => {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+        return sh;
+      };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, shader(gl.VERTEX_SHADER, VERT));
+      gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      gl.useProgram(prog);
+      const tex = (unit) => {
+        const t = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+        for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+        return t;
+      };
+      const img = tex(0);
+      const lut = tex(1);
+      gl.uniform1i(gl.getUniformLocation(prog, 'u_img'), 0);
+      gl.uniform1i(gl.getUniformLocation(prog, 'u_lut'), 1);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      canvas.addEventListener?.('webglcontextlost', () => (G = { broken: true }));
+      G = { canvas, gl, prog, img, lut, lutKey: '', u: { s: gl.getUniformLocation(prog, 'u_s'), sat: gl.getUniformLocation(prog, 'u_sat'), h: gl.getUniformLocation(prog, 'u_h') } };
+    } catch (e) {
+      console.warn('Picture finish on the CPU:', e.message);
+      G = { broken: true };
+      return null;
+    }
+  }
+  if (G.canvas.width !== W || G.canvas.height !== H) {
+    G.canvas.width = W;
+    G.canvas.height = H;
+  }
+  return G;
+}
+
+function gradeOnGpu(ctx, W, H, q) {
+  if (ctx.canvas?.width !== W || ctx.canvas?.height !== H) return false;
+  const g = grader(W, H);
+  if (!g) return false;
+  const { gl } = g;
+  try {
+    const key = `${q.brightness}|${q.contrast}|${q.warmth}`;
+    if (key !== g.lutKey) {
+      const [lr, lg, lb] = pictureLuts(q);
+      const data = new Uint8Array(256 * 4);
+      for (let v = 0; v < 256; v++) data.set([lr[v], lg[v], lb[v], 255], v * 4);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, g.lut);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      g.lutKey = key;
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, g.img);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, ctx.canvas);
+    const sat = Math.abs(q.saturation - 1) > 1e-6;
+    gl.uniform1f(g.u.s, q.saturation);
+    gl.uniform1i(g.u.sat, sat ? 1 : 0);
+    gl.uniform1i(g.u.h, H);
+    gl.viewport(0, 0, W, H);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (gl.isContextLost()) throw new Error('context lost');
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(g.canvas, 0, 0, W, H);
+    ctx.restore();
+    return true;
+  } catch (e) {
+    console.warn('Picture finish on the CPU:', e.message);
+    G = { broken: true };
+    return false;
+  }
 }
 
 /**
