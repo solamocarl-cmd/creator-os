@@ -6,5 +6,7 @@
   "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
   "@ffmpeg/ffmpeg": "0.12.15",
   "@ffmpeg/core": "0.12.10",
-  "@ffmpeg/core-mt": "0.12.10"
+  "@ffmpeg/core-mt": "0.12.10",
+  "@mediapipe/tasks-vision": "1.5.0",
+  "blaze_face_short_range": "float16/1"
 }

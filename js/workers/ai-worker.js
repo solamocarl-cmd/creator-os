@@ -36,8 +36,44 @@ async function get(key, make) {
 
 const ASR_DTYPE = { encoder_model: 'q8', decoder_model_merged: 'q8' };
 
+/**
+ * Which language is spoken, the way Whisper itself tells: its first guess after the start
+ * token, over the first 30 s. (Without this, transformers.js takes no language to mean English
+ * and writes everything else out in English.) Returns { code, p } or null.
+ */
+async function detectLanguage(asr, audio) {
+  const cfg = asr.model.generation_config || {};
+  const langs = cfg.lang_to_id;
+  if (!cfg.is_multilingual || !langs) return null;
+  const seg = audio.subarray(0, Math.min(audio.length, 30 * 16000));
+  const { input_features } = await asr.processor(seg);
+  // (The bundled build doesn't export Tensor: the features are one, so use their class.)
+  const Tensor = input_features.constructor;
+  const start = new Tensor('int64', BigInt64Array.from([BigInt(cfg.decoder_start_token_id)]), [1, 1]);
+  const out = await asr.model({ input_features, decoder_input_ids: start });
+  const logits = out.logits.data;
+  const vocab = out.logits.dims.at(-1);
+  const row = logits.subarray(logits.length - vocab);
+  let best = null;
+  let sum = 0;
+  const scores = Object.entries(langs).map(([tok, i]) => [tok, row[i]]);
+  const max = Math.max(...scores.map(([, v]) => v));
+  for (const [tok, v] of scores) {
+    const e = Math.exp(v - max);
+    sum += e;
+    if (!best || v > best.v) best = { tok, v, e };
+  }
+  return { code: best.tok.replace(/^<\|(.+)\|>$/, '$1'), p: Math.round((best.e / sum) * 100) / 100 };
+}
+
 async function transcribe(id, { audio, model, language }) {
   const asr = await get(`asr:${model}`, () => pipeline('automatic-speech-recognition', model, { dtype: ASR_DTYPE, device: 'wasm', progress_callback: progress(id, 'the speech model') }));
+  let detected = null;
+  if (!language) {
+    self.postMessage({ id, type: 'progress', stage: 'run', fraction: 0, message: 'Hearing which language you speak' });
+    detected = await detectLanguage(asr, audio).catch(() => null);
+    if (detected) language = detected.code;
+  }
   self.postMessage({ id, type: 'progress', stage: 'run', fraction: 0, message: 'Transcribing' });
   const chunkSec = 30;
   const sr = 16000;
@@ -61,7 +97,7 @@ async function transcribe(id, { audio, model, language }) {
     texts.push(out.text);
     self.postMessage({ id, type: 'progress', stage: 'run', fraction: Math.min(1, (start + chunkSec) / total), message: `Transcribing ${Math.min(Math.round(start + chunkSec), Math.round(total))} of ${Math.round(total)} s` });
   }
-  return { words: words.filter((w) => w.w), text: words.map((w) => w.w).join(' ') };
+  return { words: words.filter((w) => w.w), text: words.map((w) => w.w).join(' '), language: language || null, detected };
 }
 
 const CLIP_MODEL = 'Xenova/clip-vit-base-patch32';

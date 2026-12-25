@@ -9,7 +9,19 @@ export function cleanWords(words) {
     .map((x) => ({ w: String(x.w ?? x.text ?? '').trim(), s: Number(x.s ?? x.timestamp?.[0]), e: Number(x.e ?? x.timestamp?.[1]) }))
     .filter((x) => x.w && Number.isFinite(x.s))
     .map((x) => ({ ...x, e: Number.isFinite(x.e) && x.e > x.s ? x.e : x.s + 0.2 }))
-    .sort((a, b) => a.s - b.s);
+    .sort((a, b) => a.s - b.s)
+    .reduce(joinPieces, []);
+}
+
+// Whisper hands over the part after a hyphen ("i-capit", "mag-edit", "pagka-edit": Tagalog
+// is full of them) and stray punctuation as words of their own. They belong to the word before.
+function joinPieces(out, x) {
+  const prev = out[out.length - 1];
+  const piece = /^-\p{L}/u.test(x.w) || /^[,.;:!?…)\]"']+$/u.test(x.w);
+  if (prev && piece && x.s - prev.e < 0.35 && /[\p{L}\p{N}]$/u.test(prev.w)) {
+    out[out.length - 1] = { ...prev, w: prev.w + x.w, e: Math.max(prev.e, x.e) };
+  } else out.push(x);
+  return out;
 }
 
 // Gaps between words as [start, end] pairs, like the audio-level pauses, so the blueprint

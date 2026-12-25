@@ -122,14 +122,14 @@ export async function transcribeBlob(blob, { model = ASR_MODELS[0].id, language 
     onProgress(p.stage === 'download' ? 0.15 + p.fraction * 0.25 : 0.4 + p.fraction * 0.6, p.message);
   }, [audio.buffer]);
   const words = cleanWords(res.words);
-  return { words, text: words.map((w) => w.w).join(' ') };
+  return { words, text: words.map((w) => w.w).join(' '), language: res.language || language || null, detected: res.detected || null };
 }
 
 export async function transcribeAsset(asset, { model = ASR_MODELS[0].id, language = null } = {}, onProgress = () => {}) {
   const rec = asset.blobId ? await get('blobs', asset.blobId) : null;
   if (!rec) throw new Error(`The file for “${asset.title}” isn't stored in this browser.`);
-  const { words, text } = await transcribeBlob(rec.blob, { model, language }, onProgress);
-  const t = { assetId: asset.id, model, language, text, words, wordCount: words.length, createdAt: now() };
+  const { words, text, language: heard, detected } = await transcribeBlob(rec.blob, { model, language }, onProgress);
+  const t = { assetId: asset.id, model, language: heard, chosen: language || null, detected, text, words, wordCount: words.length, createdAt: now() };
   await put('transcripts', t);
   return t;
 }

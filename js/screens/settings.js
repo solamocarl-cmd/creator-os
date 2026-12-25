@@ -10,7 +10,7 @@ import { safetyPanel } from './safe.js';
 import { cloudConfig, setCloudConfig, cloudUser, sendSignInCode, verifySignInCode, signOut, runSync, describeCounts, syncStatus } from '../cloud.js';
 
 const LANGUAGES = [
-  ['', 'Detect automatically'], ['english', 'English'], ['spanish', 'Spanish'], ['portuguese', 'Portuguese'], ['french', 'French'],
+  ['', 'Detect automatically'], ['tagalog', 'Tagalog / Taglish'], ['english', 'English'], ['spanish', 'Spanish'], ['portuguese', 'Portuguese'], ['french', 'French'],
   ['german', 'German'], ['italian', 'Italian'], ['dutch', 'Dutch'], ['japanese', 'Japanese'], ['korean', 'Korean'], ['chinese', 'Chinese'],
   ['hindi', 'Hindi'], ['arabic', 'Arabic'], ['russian', 'Russian'], ['turkish', 'Turkish'], ['polish', 'Polish'],
 ];

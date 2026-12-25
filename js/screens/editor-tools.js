@@ -8,8 +8,11 @@
 import { h, toast, select } from '../ui.js';
 import { PLATFORMS, zonesFor, checkSafeZones, describeHits, safeFix } from '../safe-zones.js';
 import { parseRevision, revisionsInstruction } from '../revisions.js';
-import { applyFix, findPauses, actionsToFixes, editSheet, reviewEdit } from '../review.js';
-import { hasClaudeKey, reviewWithClaude } from '../ai-claude.js';
+import { applyFix, findPauses, actionsToFixes, editSheet, reviewEdit, spokenWords } from '../review.js';
+import { headlineOptions } from '../headlines.js';
+import { voiceClean } from '../voice.js';
+import { sentences } from '../words.js';
+import { hasClaudeKey, reviewWithClaude, writeHeadlines } from '../ai-claude.js';
 import { getTrack, editDuration } from '../timeline.js';
 import { framesToSeconds, secondsToFrames, formatSeconds } from '../time.js';
 import { lookFor } from '../look.js';
@@ -125,7 +128,7 @@ export function setMix(tl, group, level) {
 /** ctx: { timeline() → tl, apply(tl, message) → Promise }. Returns { el, repaint() }. */
 export function mixerPanel(ctx) {
   const rows = h('div', { class: 'mixer-rows' });
-  function repaint() {
+  let repaint = function paintRows() {
     const tl = ctx.timeline();
     const mix = { voice: 1, broll: 1, music: 1, ...(tl.mix || {}) };
     rows.replaceChildren(...MIX_GROUPS.map(([id, label, hint]) => {
@@ -137,9 +140,23 @@ export function mixerPanel(ctx) {
       input.addEventListener('dblclick', () => ctx.apply(setMix(ctx.timeline(), id, 1), `${label} back to 100%.`));
       return h('div', { class: 'mixer-row' }, h('label', { for: `mix-${id}`, title: hint }, label), input, out, h('span', { class: 'small muted' }, n ? `${n} clip${n === 1 ? '' : 's'}` : 'none'));
     }));
-  }
+  };
+  const clean = h('input', { type: 'checkbox', id: 'voice-clean' });
+  clean.addEventListener('change', () => {
+    const next = structuredClone(ctx.timeline());
+    next.voice = { ...(next.voice || {}), clean: clean.checked };
+    ctx.apply(next, clean.checked ? 'Your voice is cleaned up: less rumble and room noise, clearer, even. Undo takes it back.' : 'Your voice as recorded. Undo takes it back.');
+  });
+  const paintClean = () => (clean.checked = voiceClean(ctx.timeline()));
+  const baseRepaint = repaint;
+  repaint = () => {
+    baseRepaint();
+    paintClean();
+  };
   repaint();
-  const el = h('div', { class: 'mixer', id: 'mixer' }, h('h3', { class: 'small strong' }, 'Mixer'), rows,
+  const el = h('div', { class: 'mixer', id: 'mixer' }, h('h3', { class: 'small strong' }, 'Mixer'),
+    h('label', { class: 'check voice-clean' }, clean, ' Clean up my voice', h('span', { class: 'small muted' }, ' (less rumble and room noise between words, clearer, an even level)')),
+    rows,
     h('p', { class: 'small muted' }, 'Moves every clip of the group together; double-click a slider for 100%. Music still dips while you talk.'));
   return { el, repaint };
 }
@@ -307,4 +324,83 @@ export function revisionsPanel(ctx) {
     h('div', { class: 'rev-add-row' }, note, h('button', { type: 'button', class: 'btn btn-small', id: 'rev-add', onclick: add }, 'Add')),
     list, h('div', { class: 'row-actions' }, applyBtn), status);
   return { el, markIn, markOut, refresh: paintList };
+}
+
+// ---- The headline (the hook at the top) ---------------------------------------------------
+
+/**
+ * Three headlines to choose from (what you said; Claude's when your key is set), or your own.
+ * Tapping one puts it on the title card, keeping how long it shows; one Undo takes it back.
+ * ctx: { project, timeline(), assets(), transcripts(), apply(tl, msg), saveProject() }.
+ * Returns { el, refresh }.
+ */
+export function headlinePanel(ctx) {
+  const project = ctx.project;
+  const now = h('p', { class: 'headline-now', id: 'headline-now' });
+  const chips = h('div', { class: 'headline-chips', id: 'headline-chips', role: 'list' });
+  const own = h('input', { type: 'text', id: 'headline-own', maxlength: 60, placeholder: 'Or write your own (3–7 words)', 'aria-label': 'Your own headline' });
+  const status = h('p', { class: 'small muted', id: 'headline-status', 'aria-live': 'polite' });
+  const claudeBtn = h('button', { type: 'button', class: 'btn btn-small', id: 'headline-claude', hidden: true }, 'Ask Claude for 3 more');
+  const titleClip = () => (getTrack(ctx.timeline(), 'captions')?.clips || []).find((c) => c.role === 'title' || c.title === 'Title card') || null;
+
+  async function heardText() {
+    return spokenWords(ctx.timeline(), project.rate, ctx.assets(), await ctx.transcripts());
+  }
+  async function options() {
+    if (project.headlines?.length) return project.headlines;
+    project.headlines = headlineOptions(sentences(await heardText()), { title: project.title });
+    return project.headlines;
+  }
+  async function use(text) {
+    text = String(text || '').trim().replace(/[.…]+$/, '');
+    if (!text) return;
+    const cur = titleClip();
+    const sec = cur ? framesToSeconds(cur.duration, project.rate) : 3;
+    const res = applyFix([{ kind: 'add-title', text, sec }], { timeline: ctx.timeline(), project, assets: ctx.assets(), transcripts: await ctx.transcripts() });
+    if (!res.changed) return;
+    await ctx.apply(res.timeline, `Headline: “${text}”. Undo takes it back.`);
+    paint();
+  }
+  async function paint() {
+    const cur = titleClip();
+    now.replaceChildren(cur ? h('span', null, 'On the video: ', h('strong', null, `“${cur.text}”`)) : h('span', { class: 'muted' }, 'No headline yet: pick one to open the video on it.'));
+    const list = await options();
+    chips.replaceChildren(...list.map((o, i) => h('button', {
+      type: 'button', role: 'listitem', class: `headline-chip${cur && cur.text === o.text ? ' is-on' : ''}`, dataset: { i: String(i) },
+      title: o.why || '', onclick: () => use(o.text),
+    }, h('strong', null, o.text), o.why ? h('span', { class: 'small muted' }, ` ${o.by === 'claude' ? 'Claude · ' : ''}${o.why}`) : '')));
+    if (!list.length) chips.replaceChildren(h('p', { class: 'small muted' }, 'Nothing said yet to make a headline from: write your own.'));
+    claudeBtn.hidden = !(await hasClaudeKey());
+  }
+  own.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      use(own.value);
+      own.value = '';
+    }
+  });
+  claudeBtn.addEventListener('click', async () => {
+    claudeBtn.disabled = true;
+    status.textContent = 'Claude is writing headlines…';
+    try {
+      const words = await heardText();
+      const mine = await writeHeadlines({ text: words.map((w) => w.w).join(' '), title: project.title });
+      project.headlines = [...mine, ...(project.headlines || [])].filter((o, i, a) => a.findIndex((x) => x.text.toLowerCase() === o.text.toLowerCase()) === i).slice(0, 6);
+      await ctx.saveProject?.();
+      status.textContent = mine.length ? `${mine.length} more from Claude.` : 'Claude had nothing better.';
+      paint();
+    } catch (e) {
+      status.textContent = `Claude couldn't write them: ${e.message}`;
+    } finally {
+      claudeBtn.disabled = false;
+    }
+  });
+  const el = h('details', { class: 'panel headline-panel', id: 'headline', open: true },
+    h('summary', { class: 'panel-title' }, 'Headline'),
+    h('p', { class: 'small muted' }, 'The hook at the top for the first seconds. Short, whole and true to what you say.'),
+    now, chips,
+    h('div', { class: 'row' }, own, h('button', { type: 'button', class: 'btn btn-small', id: 'headline-use', onclick: () => { use(own.value); own.value = ''; } }, 'Use'), claudeBtn),
+    status);
+  paint();
+  return { el, refresh: paint };
 }

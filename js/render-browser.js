@@ -5,9 +5,10 @@
 // real time on most devices and never modifies the source files.
 
 import { get, uid, now, put } from './db.js';
-import { aspectSize, framesToSeconds, fps, rateLabel, visiblePart } from './time.js';
+import { aspectSize, framesToSeconds, fps, rateLabel, visiblePart, splitHeight } from './time.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt, checkTimeline } from './timeline.js';
-import { drawComposite, clipFraming } from './preview.js';
+import { drawComposite, clipFraming, framingAt, splitIn } from './preview.js';
+import { voiceClean, voiceChain, gateSamples } from './voice.js';
 import { overlaysAt, lookFor, loadLookFonts } from './look.js';
 import { preloadAddons } from './addons.js';
 import { normalize } from './loudness.js';
@@ -120,6 +121,11 @@ async function decodeRange(src, start, end) {
 // Offline mix: main clips' own sound plus the audio track. B-roll is silent, as in the worker.
 async function mixAudio(timeline, rate, totalSec, sources, onStep) {
   const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: Math.max(1, Math.ceil(totalSec * SR)), sampleRate: SR });
+  // Your voice (the main clips' own sound) goes through the cleanup; music and effects don't.
+  const clean = voiceClean(timeline);
+  const voiceBus = clean ? new GainNode(ctx, { gain: 1 }) : null;
+  if (voiceBus) voiceChain(ctx, voiceBus).connect(ctx.destination);
+  const mainIds = new Set((timeline.tracks.find((t) => t.id === 'main')?.clips || []).map((c) => c.id));
   const clips = [
     ...(timeline.tracks.find((t) => t.id === 'main')?.clips || []),
     ...(timeline.tracks.find((t) => t.id === 'audio')?.clips || []),
@@ -132,6 +138,8 @@ async function mixAudio(timeline, rate, totalSec, sources, onStep) {
     const dur = framesToSeconds(c.duration, rate);
     const buf = await decodeRange(src, start, start + dur);
     if (!buf) continue;
+    const isVoice = voiceBus && mainIds.has(c.id);
+    if (isVoice) for (let ch = 0; ch < buf.numberOfChannels; ch++) gateSamples(buf.getChannelData(ch), buf.sampleRate);
     const node = new AudioBufferSourceNode(ctx, { buffer: buf });
     const gain = new GainNode(ctx, { gain: 0 });
     const t0 = framesToSeconds(c.start, rate);
@@ -141,22 +149,24 @@ async function mixAudio(timeline, rate, totalSec, sources, onStep) {
     gain.gain.linearRampToValueAtTime(v, t0 + 0.004);
     gain.gain.setValueAtTime(v, Math.max(t0 + 0.004, t0 + dur - 0.004));
     gain.gain.linearRampToValueAtTime(0, t0 + dur);
-    node.connect(gain).connect(ctx.destination);
+    node.connect(gain).connect(isVoice ? voiceBus : ctx.destination);
     node.start(t0, 0, dur);
   }
   return ctx.startRendering();
 }
 
-// Which picture is on top for each frame, grouped into runs that share a clip.
-export function videoSegments(timeline, total) {
+// Which picture is on top for each frame, grouped into runs that share a clip. split(clip) says
+// whether a B-roll clip is a split screen: then the main clip under it (you) is in the run too.
+export function videoSegments(timeline, total, split = () => false) {
   const runs = [];
   for (let f = 0; f < total; f++) {
     const a = activeClipsAt(timeline, f);
     const vis = [...(a.main || []), ...(a.broll || [])].filter((c) => c.assetId);
     const top = vis[vis.length - 1] || null;
+    const under = top && split(top) ? [...(a.main || [])].reverse().find((c) => c.assetId) || null : null;
     const last = runs[runs.length - 1];
-    if (last && last.clip === top) last.end = f + 1;
-    else runs.push({ clip: top, start: f, end: f + 1 });
+    if (last && last.clip === top && last.under === under) last.end = f + 1;
+    else runs.push({ clip: top, under, start: f, end: f + 1 });
   }
   return runs;
 }
@@ -226,42 +236,61 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
   const frameDur = 1 / fps(rate);
   let done = 0;
   try {
-    for (const run of videoSegments(timeline, total)) {
-      check();
-      const c = run.clip;
+    const isSplitClip = (c) => splitIn(project, c);
+    // One clip's frames for a run, decoded straight to the size they are drawn at (only the
+    // part that shows). AW×AH: the area it fills (the whole frame, or the top half of a split).
+    const openFrames = (c, run, AW, AH) => {
       const src = c ? sources.get(c.assetId) : null;
-      let frames = null;
-      const framing = clipFraming(project, c);
-      // Only the part that shows is decoded, straight to the size it is drawn at.
+      const framing = clipFraming(project, c, src?.asset || assets.get(c?.assetId));
       let part = null;
+      let frames = null;
       if (src?.video) {
-        part = visiblePart(src.video.displayWidth || src.asset.width || W, src.video.displayHeight || src.asset.height || H, W, H, framing);
-        const sink = new M.CanvasSink(src.video, { ...part.size, crop: part.crop, fit: 'fill', poolSize: 2 });
+        part = visiblePart(src.video.displayWidth || src.asset.width || AW, src.video.displayHeight || src.asset.height || AH, AW, AH, framing);
+        // Decoded a little larger when it pushes in, so the closest frame stays sharp.
+        const grow = framing.push ? 1 + framing.push : 1;
+        const size = { width: Math.min(part.crop.width, Math.round(part.size.width * grow)), height: Math.min(part.crop.height, Math.round(part.size.height * grow)) };
+        const sink = new M.CanvasSink(src.video, { width: Math.max(part.size.width, size.width), height: Math.max(part.size.height, size.height), crop: part.crop, fit: 'fill', poolSize: 2 });
         const times = [];
         for (let f = run.start; f < run.end; f++) times.push(src.base + sourceSecondsAt(c, f, rate, src.asset.rate));
         frames = sink.canvasesAtTimestamps(times);
       } else if (src?.element) {
-        part = visiblePart(src.element.videoWidth || W, src.element.videoHeight || H, W, H, framing);
+        part = visiblePart(src.element.videoWidth || AW, src.element.videoHeight || AH, AW, AH, framing);
         const times = [];
         for (let f = run.start; f < run.end; f++) times.push(sourceSecondsAt(c, f, rate, src.asset.rate));
         frames = elementFrames(src.element, times, part.size.width, part.size.height, part.crop);
       }
       let last = null;
+      return {
+        src, framing,
+        async next() {
+          if (frames) {
+            const n = await frames.next();
+            if (n.value) last = n.value;
+          }
+          return last ? { image: last.canvas, width: last.canvas.width, height: last.canvas.height, rect: part.rect } : null;
+        },
+        close: () => frames?.return?.(),
+      };
+    };
+    for (const run of videoSegments(timeline, total, isSplitClip)) {
+      check();
+      const c = run.clip;
+      const top = openFrames(c, run, W, run.under ? splitHeight(H) : H);
+      const under = run.under ? openFrames(run.under, run, W, H) : null;
+      const { src, framing } = top;
       for (let f = run.start; f < run.end; f++) {
-        if (frames) {
-          const n = await frames.next();
-          if (n.value) last = n.value;
-        }
-        const img = last ? { image: last.canvas, width: last.canvas.width, height: last.canvas.height, rect: part.rect } : null;
-        // Placed with the same framing as the preview (fill/fit/blur, punch-in, pan).
-        drawComposite(ctx, W, H, img, framing, captionsAt(f), { ...look, progress: f / total });
+        const img = await top.next();
+        if (img && under) img.split = { src: await under.next(), f: framingAt(under.framing, run.under, f) };
+        // Placed with the same framing as the preview (fill/fit/blur, punch-in, pan, split).
+        drawComposite(ctx, W, H, img, c ? framingAt(framing, c, f) : framing, captionsAt(f), { ...look, progress: f / total });
         const t = framesToSeconds(f, rate);
         await videoSource.add(t, frameDur);
         await sendAudioUntil(t + 1);
         done++;
         if (done % 15 === 0) onProgress(0.12 + (done / total) * 0.83, `Encoding frame ${done} of ${total}${src?.element ? ` (reading “${src.asset.title}” the slower way: this browser can't decode it directly)` : ''}`);
       }
-      await frames?.return?.();
+      await top.close();
+      await under?.close();
     }
     await sendAudioUntil(totalSec + 1);
     onProgress(0.96, 'Finishing the file');

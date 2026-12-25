@@ -403,6 +403,8 @@ export function buildPackageJson(project, version, assets) {
     rateEstimated: !!a.rateEstimated,
     variableRate: !!a.variableRate,
     hasAudio: a.hasAudio ?? null,
+    // Where the person is in the picture (face.js), so the worker aims shots the same way.
+    focus: a.focus ? { x: a.focus.x, y: a.focus.y } : null,
   }));
   return {
     format: 'creator-os-package',

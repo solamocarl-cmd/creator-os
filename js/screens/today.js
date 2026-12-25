@@ -8,6 +8,9 @@ import { state } from '../state.js';
 import { weekProgress, weekStreak, hardDayPlan, reminderIcs, promptOfTheDay } from '../posts.js';
 import { postCard, sharePost } from './post-ui.js';
 import { quickRunning } from './quick.js';
+import { waitingDrafts } from '../autopilot.js';
+import { FIELDS, cleanResults, insights, watchShare, shortCount } from '../results.js';
+import { listSeries } from '../series.js';
 import { safetyCard } from './safe.js';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -43,13 +46,33 @@ export async function renderToday(view, { rerender }) {
     dots,
     isPostDay && !wp.met ? h('p', { class: 'small' }, `Today is one of your posting days${ready.length ? ', and you have a video ready.' : '.'}`) : null);
 
-  // ---- One tap
+  // ---- The path: record → the app edits → you watch → you post. Where you are on it.
+  const drafts = await waitingDrafts();
+  const at = quickRunning() ? 2 : drafts.length ? 3 : ready.length ? 4 : 1;
+  const pathStep = (n, title, note) => h('li', { class: `path-step${n < at ? ' is-done' : n === at ? ' is-now' : ''}`, dataset: { step: String(n) } },
+    h('span', { class: 'path-num', 'aria-hidden': 'true' }, n < at ? '✓' : String(n)),
+    h('span', null, h('strong', null, title), h('span', { class: 'small muted' }, note)));
+  const next = at === 3 ? { href: `#quick?draft=${drafts[0].id}`, label: drafts.length > 1 ? `Watch your edits (${drafts.length})` : 'Watch your edit' }
+    : at === 4 ? { href: '#today', label: `Post it (${ready.length} ready)`, onclick: (e) => { e.preventDefault(); document.getElementById('shelf')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }
+      : { href: '#quick', label: quickRunning() ? 'See progress' : 'Record a video' };
   const quick = h('section', { class: 'panel callout today-quick' },
     h('div', null,
-      h('h2', { class: 'panel-title' }, quickRunning() ? 'A video is being made' : 'Short on time? One tap makes the post'),
-      h('p', { class: 'small' }, 'Record or pick a video. The app cuts pauses and retakes, picks the hook, adds captions, makes the MP4 and writes the caption.')),
+      h('h2', { class: 'panel-title' }, quickRunning() ? 'Your video is being edited' : 'Four steps to a post'),
+      h('ol', { class: 'path', id: 'today-path' },
+        pathStep(1, 'Record', ' yourself, or pick a video'),
+        pathStep(2, 'The app edits it', ' cuts, captions, headline, music'),
+        pathStep(3, 'Watch it', ' fine-tune anything you want'),
+        pathStep(4, 'Post it', ' with the caption written'))),
     h('div', { class: 'actions' },
-      h('a', { class: 'btn btn-primary btn-big', href: '#quick', id: 'today-quick' }, quickRunning() ? 'See progress' : 'Make a post now')));
+      h('a', { class: 'btn btn-primary btn-big', href: next.href, id: 'today-quick', onclick: next.onclick }, next.label),
+      at !== 1 && !quickRunning() ? h('a', { class: 'btn', href: '#quick', id: 'today-new' }, 'Make another') : null));
+  // Edits made with “watch it first” that wait for you.
+  const waiting = drafts.length ? h('section', { class: 'panel today-drafts', id: 'drafts' },
+    h('h2', { class: 'panel-title' }, `Edits to watch (${drafts.length})`),
+    h('ul', { class: 'draft-list' }, drafts.slice(0, 6).map((p) => h('li', null,
+      h('span', null, h('strong', null, p.title), h('span', { class: 'small muted' }, p.quickDraft.edit?.headline ? ` · “${p.quickDraft.edit.headline}”` : '')),
+      h('a', { class: 'btn btn-small btn-primary', href: `#quick?draft=${p.id}` }, 'Watch and make'),
+      h('a', { class: 'btn btn-small', href: '#', onclick: (e) => { e.preventDefault(); state.openProject(p.id, 'timeline'); } }, 'Open in the editor'))))) : null;
 
   // ---- Ready shelf
   const shelf = h('section', { class: 'today-shelf', id: 'shelf' },
@@ -146,24 +169,65 @@ export async function renderToday(view, { rerender }) {
       } }, 'Add reminders to my calendar')),
       h('p', { class: 'muted small' }, 'A calendar file with a repeating reminder on your posting days. Your phone\'s calendar reminds you; nothing is sent anywhere.')));
 
-  // ---- Posted
+  // ---- Posted, and how each one did (you type the numbers from TikTok / Instagram / YouTube).
+  const resultsForm = (p) => {
+    const inputs = FIELDS.map(([k, label]) => h('label', { class: 'small res-field' }, label,
+      h('input', { type: 'text', inputmode: 'decimal', name: k, value: p.results?.[k] ?? '', placeholder: k === 'views' ? 'e.g. 1.2k' : '', 'aria-label': label })));
+    return h('form', { class: 'res-form', dataset: { post: p.id }, onsubmit: async (e) => {
+      e.preventDefault();
+      const r = cleanResults(Object.fromEntries(new FormData(e.target)));
+      if (!r) {
+        toast('Type the views at least (e.g. 850 or 1.2k).', 'error');
+        return;
+      }
+      await put('posts', { ...p, results: r, updatedAt: now() });
+      toast('Saved. The more posts have results, the clearer it gets what works.', 'ok', 4000);
+      rerender();
+    } }, h('div', { class: 'res-grid' }, inputs), h('button', { class: 'btn btn-small btn-primary', type: 'submit' }, 'Save results'));
+  };
   const history = h('section', { class: 'today-history', id: 'posted' },
     h('h2', { class: 'section-title' }, `Posted${posted.length ? ` (${posted.length})` : ''}`),
-    posted.length ? h('ul', { class: 'posted-list' }, posted.slice(0, 12).map((p) => h('li', null,
-      h('span', null, p.title), h('span', { class: 'muted small mono' }, ` ${new Date(p.postedAt).toLocaleDateString()}`),
-      h('button', { class: 'link small', onclick: async () => {
-        await put('posts', { ...p, status: 'ready', postedAt: null, updatedAt: now() });
-        rerender();
-      } }, ' undo')))) : h('p', { class: 'muted small' }, 'Posts you mark as posted show here and count toward your week.'));
+    posted.length ? h('ul', { class: 'posted-list' }, posted.slice(0, 12).map((p) => {
+      const r = p.results;
+      const w = watchShare(p);
+      return h('li', { dataset: { post: p.id } },
+        h('div', { class: 'posted-row' },
+          h('span', null, p.title), h('span', { class: 'muted small mono' }, ` ${new Date(p.postedAt).toLocaleDateString()}`),
+          r ? h('span', { class: 'small res-sum' }, ` · ${shortCount(r.views)} views${w != null ? ` · ${Math.round(w * 100)}% watched` : ''}${r.likes != null ? ` · ${shortCount(r.likes)} likes` : ''}`) : '',
+          h('button', { class: 'link small', onclick: async () => {
+            await put('posts', { ...p, status: 'ready', postedAt: null, updatedAt: now() });
+            rerender();
+          } }, ' undo')),
+        h('details', { class: 'res-details', open: !r && Date.now() - new Date(p.postedAt).getTime() > 24 * 3600e3 },
+          h('summary', { class: 'small' }, r ? 'Update the results' : 'How did it do?'),
+          resultsForm(p)));
+    })) : h('p', { class: 'muted small' }, 'Posts you mark as posted show here and count toward your week.'));
+
+  // ---- What works for you (from the results you saved).
+  const mine = (await listSeries()).filter((s) => s.mine).map((s) => [s.id, s.label]);
+  const ins = insights(posts, { seriesNames: mine });
+  const works = h('section', { class: 'panel works', id: 'works' },
+    h('h2', { class: 'panel-title' }, 'What works for you'),
+    ins.need
+      ? h('p', { class: 'small muted', id: 'works-need' }, ins.count ? `Results saved for ${ins.count} post${ins.count === 1 ? '' : 's'}. Add ${ins.need} more and the app shows which series, hooks, lengths and posting times get you the most views.` : 'After you post, open “How did it do?” under Posted and type the views and watch time from the app. After 4 posts, this shows what gets you the most views.')
+      : h('div', null,
+        h('p', { class: 'small' }, `Your usual post: ${shortCount(Math.round(ins.usualViews))} views${ins.usualWatch != null ? `, ${Math.round(ins.usualWatch * 100)}% watched` : ''} (${ins.count} posts).`),
+        ins.lines.length ? h('ul', { class: 'works-list', id: 'works-list' }, ins.lines.slice(0, 5).map((l) => h('li', null, l.text))) : h('p', { class: 'small muted' }, 'Nothing stands out yet: your posts do about the same. Keep logging, and try a different hook or length to compare.'),
+        h('details', { class: 'small' }, h('summary', null, 'All the numbers'),
+          ...Object.entries(ins.groups).filter(([, g]) => g.length).map(([dim, g]) => h('table', { class: 'works-table' },
+            h('caption', null, { series: 'Series', hook: 'Kind of hook', style: 'Editing style', length: 'Length', day: 'Day posted', time: 'Time posted' }[dim]),
+            h('tbody', null, g.map((x) => h('tr', null, h('td', null, x.group), h('td', { class: 'mono' }, `${shortCount(Math.round(x.views))} views`), h('td', { class: 'mono' }, x.watch != null ? `${Math.round(x.watch * 100)}%` : '–'), h('td', { class: 'muted' }, `${x.n} post${x.n === 1 ? '' : 's'}`)))))))));
 
   view.append(...[
     h('header', { class: 'page-head' }, h('div', null, h('p', { class: 'eyebrow' }, new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })), h('h1', null, greeting()))),
     h('div', { class: 'today-top' }, status, quick),
+    waiting,
     ready.length ? shelf : null,
     hard,
     await safetyCard(),
     ready.length ? null : shelf,
     h('div', { class: 'today-cols' }, ideasPanel, rhythm),
+    posted.length ? works : null,
     history,
     !assets.length ? emptyState('New here?', 'Press “Make a post now”: record yourself for 20 seconds and the app does the rest. Or open the Studio for the full editor.') : null,
   ].filter(Boolean));

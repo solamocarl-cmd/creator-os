@@ -2,7 +2,8 @@
 // the render worker (cover-fit, punch-in, caption placement).
 
 import { blobUrl } from './db.js';
-import { framesToSeconds, secondsToFrames, aspectSize, placeRect } from './time.js';
+import { framesToSeconds, secondsToFrames, aspectSize, placeRect, shotFraming, pushScale, pushRect, splitHeight, splitTop, isSplit } from './time.js';
+import { voiceClean, voiceChain } from './voice.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
 import { drawOverlays, overlaysAt, lookFor, loadLookFonts } from './look.js';
 import { onAddonReady, preloadAddons } from './addons.js';
@@ -24,9 +25,25 @@ export function wrapCaption(ctx, text, maxWidth) {
   return lines.slice(0, 4);
 }
 
-// How a clip sits in the project's frame: the project's fit, the clip's punch-in and pan.
-export function clipFraming(project, clip) {
-  return { fit: project?.fit || 'fill', zoom: clip?.zoom || 1, panX: clip?.panX || 0, panY: clip?.panY || 0 };
+// How a clip sits in the project's frame: the project's fit, the clip's punch-in and pan,
+// aimed at the person in it (asset.focus), and its push-in (time.js shotFraming).
+export function clipFraming(project, clip, asset = null) {
+  const { width: W, height: H } = aspectSize(project?.aspect || '9:16', 1080);
+  // A split B-roll fills its half (the top), so it is framed for that size.
+  if (clip && isSplit(clip, W, H)) return shotFraming('fill', clip, asset, W, splitHeight(H));
+  return shotFraming(project?.fit || 'fill', clip, asset, W, H);
+}
+
+/** Whether a B-roll clip shows as a split in this project's frame. */
+export function splitIn(project, clip) {
+  const { width: W, height: H } = aspectSize(project?.aspect || '9:16', 1080);
+  return isSplit(clip, W, H);
+}
+
+// The same framing at one frame of the clip: s is how far the push-in has closed in.
+export function framingAt(framing, clip, frame) {
+  if (!framing.push || !clip?.duration) return framing;
+  return { ...framing, s: pushScale(framing.push, (frame - clip.start) / clip.duration) };
 }
 
 // A soft, darkened copy of the picture filling the frame, behind a picture shown whole. Drawn
@@ -57,19 +74,51 @@ function drawBlurredFill(ctx, W, H, src) {
 export function drawComposite(ctx, W, H, src, frame, captions, look = null) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
-  if (src) {
-    const f = typeof frame === 'number' || frame == null ? { zoom: frame || 1 } : frame;
-    if (f.fit === 'blur') drawBlurredFill(ctx, W, H, src);
-    // src.rect: already cut to the part that shows (the renderer decodes only that).
-    const r = src.rect || placeRect(src.width, src.height, W, H, f);
-    ctx.drawImage(src.image, r.x, r.y, r.w, r.h);
-  }
+  const f = typeof frame === 'number' || frame == null ? { zoom: frame || 1 } : frame;
+  if (src?.split) {
+    // Split screen: the B-roll in the top half, you in the bottom half (time.js splitTop).
+    const PH = splitHeight(H);
+    const sc = H / 1920 > 0 ? H / 1920 : 1;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, PH);
+    ctx.clip();
+    drawPicture(ctx, W, PH, src, f);
+    ctx.restore();
+    const u = src.split;
+    if (u.src) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, PH, W, H - PH);
+      ctx.clip();
+      ctx.translate(0, PH - splitTop(u.f?.point, H));
+      drawPicture(ctx, W, H, u.src, u.f || {});
+      ctx.restore();
+    }
+    // A thin line in your accent colour where the halves meet.
+    ctx.fillStyle = look?.accent || '#ffffff';
+    const lh = Math.max(2, Math.round(6 * sc));
+    ctx.fillRect(0, PH - Math.round(lh / 2), W, lh);
+  } else if (src) drawPicture(ctx, W, H, src, f);
   // The picture's finishing touches (brightness, contrast, colour, warmth), on the whole frame
   // before captions, like the FFmpeg worker (picture.js).
   if (look?.picture) gradeCanvas(ctx, W, H, look.picture);
   // Captions and graphics, animated (look.js). look: { captionStyle, accent, emojis,
   // progressBar, progress }.
   drawOverlays(ctx, W, H, captions, look || undefined);
+}
+
+// One picture placed in a W×H area at (0, 0) with its framing: fill/fit/blur, zoom, pan, push-in.
+function drawPicture(ctx, W, H, src, f) {
+  if (f.fit === 'blur') drawBlurredFill(ctx, W, H, src);
+  // src.rect: already cut to the part that shows (the renderer decodes only that).
+  let r = src.rect || placeRect(src.width, src.height, W, H, f);
+  // The push-in: closer about the person, only while the picture fills the frame.
+  if (f.s > 1 && r.x <= 0.5 && r.y <= 0.5 && r.x + r.w >= W - 0.5 && r.y + r.h >= H - 0.5) {
+    const p = f.point || { x: 0.5, y: 0.5 };
+    r = pushRect(r, f.s, { x: p.x * W, y: p.y * H });
+  }
+  ctx.drawImage(src.image, r.x, r.y, r.w, r.h);
 }
 
 export class TimelinePlayer {
@@ -146,6 +195,7 @@ export class TimelinePlayer {
     if (this.frame > this.total) this.frame = 0;
     preloadAddons(timeline).catch(() => {});
     await this.syncAssets();
+    for (const rec of this.els.values()) this.wire(rec);
     if (!this.playing) await this.seek(this.frame);
   }
 
@@ -156,11 +206,28 @@ export class TimelinePlayer {
       const gain = ctx.createGain();
       gain.gain.value = 0;
       src.connect(gain);
-      gain.connect(ctx.destination);
       rec.gain = gain;
+      this.wire(rec);
     } catch (e) {
       console.warn('Audio routing failed', e);
     }
+  }
+
+  // Your recording's sound through the voice cleanup (EQ and compressor; the gate needs the
+  // whole clip, so only renders have it), music and effects straight out.
+  wire(rec) {
+    if (!rec.gain || !this.audio) return;
+    const { ctx } = this.audio;
+    const onMain = (this.timeline.tracks.find((t) => t.id === 'main')?.clips || []).some((c) => c.assetId === rec.asset?.id);
+    const voice = onMain && voiceClean(this.timeline);
+    if (rec.voice === voice) return;
+    if (voice && !this.audio.voiceIn) {
+      this.audio.voiceIn = ctx.createGain();
+      voiceChain(ctx, this.audio.voiceIn).connect(ctx.destination);
+    }
+    rec.gain.disconnect();
+    rec.gain.connect(voice ? this.audio.voiceIn : ctx.destination);
+    rec.voice = voice;
   }
 
   ensureAudio() {
@@ -192,6 +259,9 @@ export class TimelinePlayer {
       want.set(c.assetId, { t: sourceSecondsAt(c, frame, r, rec.asset.rate), volume: (prev?.volume || 0) + (c.volume ?? 1), clip: c });
     }
     this.planFrame = frame;
+    // A split B-roll keeps you on screen: the main clip under it is drawn in the bottom half.
+    const under = top && splitIn(this.project, top) ? [...(active.main || [])].reverse().find((c) => c.assetId && this.els.has(c.assetId)) || null : null;
+    this.planUnder = under;
     return { want, top, captions: overlaysAt(this.timeline, frame, r) };
   }
 
@@ -199,7 +269,15 @@ export class TimelinePlayer {
     const v = top ? this.els.get(top.assetId)?.el : null;
     const shows = !!(v && v.videoWidth);
     const look = { ...lookFor(this.project, this.timeline, this.project?.look), progress: (this.planFrame ?? this.frame) / this.total };
-    drawComposite(this.ctx, this.canvas.width, this.canvas.height, shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null, clipFraming(this.project, top), captions, look);
+    const at = this.planFrame ?? this.frame;
+    const assetOf = (c) => this.assets?.get?.(c.assetId) || this.els.get(c.assetId)?.asset;
+    let src = shows ? { image: v, width: v.videoWidth, height: v.videoHeight } : null;
+    const under = top && this.planUnder && splitIn(this.project, top) ? this.planUnder : null;
+    if (src && under) {
+      const uv = this.els.get(under.assetId)?.el;
+      src.split = { src: uv && uv.videoWidth ? { image: uv, width: uv.videoWidth, height: uv.videoHeight } : null, f: framingAt(clipFraming(this.project, under, assetOf(under)), under, at) };
+    }
+    drawComposite(this.ctx, this.canvas.width, this.canvas.height, src, top ? framingAt(clipFraming(this.project, top, assetOf(top)), top, at) : null, captions, look);
     const msg = top && !shows ? this.statusFor(top.assetId) : null;
     if (msg) this.drawMessage(msg);
   }

@@ -3,18 +3,22 @@
 // The run keeps going if you leave the screen, and the video lands on your Today shelf.
 
 import { h, toast, select } from '../ui.js';
-import { listAssets, get, put, getMeta, setMeta } from '../store.js';
+import { listAssets, get, put, getMeta, setMeta, getTimeline, assetsMap } from '../store.js';
 import { now } from '../db.js';
 import { state } from '../state.js';
 import { FORMATS, LENGTHS, formatById } from '../posts.js';
-import { STEPS, makePost, makeShorts, shortsAvailable } from '../autopilot.js';
+import { STEPS, makePost, makeShorts, shortsAvailable, finishPost } from '../autopilot.js';
+import { listSeries, saveSeries, nextEpisode } from '../series.js';
+import { EDIT_STYLES, DEFAULT_STYLE } from '../edit-styles.js';
+import { TimelinePlayer } from '../preview.js';
 import { importFiles } from './footage.js';
 import { pickFiles } from './add.js';
 import { openRecorder, recordingSupported } from './recorder.js';
 import { postCard } from './post-ui.js';
 import { blackPicture, blackPictureNotice } from './convert-ui.js';
 import { hasClaudeKey } from '../ai-claude.js';
-import { formatSeconds } from '../time.js';
+import { formatSeconds, formatTimecode } from '../time.js';
+import { timelineDuration } from '../timeline.js';
 import { MOODS } from '../soundtrack.js';
 import { editLog, lengthChange } from '../edit-stats.js';
 
@@ -33,7 +37,8 @@ const clock = (ms) => {
 };
 
 // The run in progress (it outlives the screen). listeners repaint whichever screen shows it.
-const run = { active: false, steps: new Map(), part: null, posts: [], error: null, listeners: new Set(), startedAt: 0, log: [], stats: null };
+// draft: an edit made with “watch it first”, waiting for you ({ projectId, edit }).
+const run = { active: false, steps: new Map(), part: null, posts: [], draft: null, error: null, listeners: new Set(), startedAt: 0, log: [], stats: null };
 const emit = () => run.listeners.forEach((fn) => fn());
 export const quickRunning = () => run.active;
 
@@ -55,6 +60,7 @@ async function start(asset, opts) {
   run.steps = new Map(STEPS.map(([id]) => [id, { state: 'waiting', message: '' }]));
   run.part = null;
   run.posts = [];
+  run.draft = null;
   run.error = null;
   run.startedAt = Date.now();
   run.log = [];
@@ -78,7 +84,7 @@ async function start(asset, opts) {
   };
   try {
     if (opts.shorts > 1) {
-      run.posts = await makeShorts(asset, { count: opts.shorts, formatId: opts.formatId, lengthSec: opts.lengthSec, action: opts.action, useClaude: opts.useClaude, sound: opts.sound, onStep, onPart: (i, n, seg) => {
+      run.posts = await makeShorts(asset, { count: opts.shorts, formatId: opts.formatId, lengthSec: opts.lengthSec, action: opts.action, useClaude: opts.useClaude, sound: opts.sound, styleId: opts.styleId, seriesId: opts.seriesId, onStep, onPart: (i, n, seg) => {
         run.part = { i, n, title: seg.title };
         run.stats = null;
         run.log.push({ t: Date.now() - run.startedAt, who: 'Planner', text: `Post ${i + 1} of ${n}: “${seg.title}”` });
@@ -86,13 +92,16 @@ async function start(asset, opts) {
         emit();
       } });
     } else {
-      run.posts = [await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief, action: opts.action, title: opts.brief.split('\n')[0], useClaude: opts.useClaude, sound: opts.sound, onStep })];
+      const made = await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief, action: opts.action, title: opts.brief.split('\n')[0], useClaude: opts.useClaude, sound: opts.sound, styleId: opts.styleId, seriesId: opts.seriesId, watchFirst: opts.watchFirst, onStep });
+      if (made.draft) run.draft = { projectId: made.projectId, edit: made.edit };
+      else run.posts = [made];
     }
     if (opts.ideaId) {
       const idea = await get('ideas', opts.ideaId);
       if (idea) await put('ideas', { ...idea, usedAt: now(), postIds: run.posts.map((p) => p.id) });
     }
-    toast(run.posts.length > 1 ? `${run.posts.length} posts are ready on your Today shelf.` : 'Your post is ready.', 'ok', 6000, location.hash.startsWith('#quick') ? null : { label: 'Open', run: () => state.go('today') });
+    if (run.draft) toast('Your edit is ready to watch.', 'ok', 6000, location.hash.startsWith('#quick') ? null : { label: 'Watch', run: () => state.go(`quick?draft=${run.draft.projectId}`) });
+    else toast(run.posts.length > 1 ? `${run.posts.length} posts are ready on your Today shelf.` : 'Your post is ready.', 'ok', 6000, location.hash.startsWith('#quick') ? null : { label: 'Open', run: () => state.go('today') });
   } catch (e) {
     console.error(e);
     run.error = e;
@@ -102,6 +111,70 @@ async function start(asset, opts) {
     run.endedAt = Date.now();
     emit();
   }
+}
+
+// Makes the video of an edit you watched (with anything you fine-tuned in the editor).
+async function finish(projectId) {
+  if (run.active) return;
+  run.active = true;
+  run.error = null;
+  run.posts = [];
+  run.startedAt = Date.now();
+  for (const id of ['render', 'caption']) run.steps.set(id, { state: 'waiting', message: '' });
+  emit();
+  try {
+    run.posts = [await finishPost(projectId, { onStep: (id, st, message, fraction) => {
+      run.steps.set(id, { state: st, message: message || '', fraction });
+      if (st === 'done') run.log.push({ t: Date.now() - run.startedAt, who: CREW[id]?.[0] || id, text: message || 'Done' });
+      emit();
+    } })];
+    run.draft = null;
+    toast('Your post is ready.', 'ok', 6000, location.hash.startsWith('#quick') ? null : { label: 'Open', run: () => state.go('today') });
+  } catch (e) {
+    console.error(e);
+    run.error = e;
+    toast(e.message, 'error', 9000);
+  } finally {
+    run.active = false;
+    run.endedAt = Date.now();
+    emit();
+  }
+}
+
+/** Your edit in a player, before the video file is made: watch it, make it, or fine-tune it. */
+export async function watchPanel(projectId) {
+  const project = await get('projects', projectId);
+  const tl = await getTimeline(projectId);
+  const amap = await assetsMap();
+  const canvas = h('canvas', { class: 'preview-canvas watch-canvas', id: 'watch-canvas', 'aria-label': 'Your edit' });
+  const time = h('span', { class: 'mono small', id: 'watch-time' });
+  const total = Math.max(1, timelineDuration(tl));
+  const playBtn = h('button', { class: 'btn btn-primary', id: 'watch-play', type: 'button' }, 'Play');
+  const player = new TimelinePlayer({ canvas, project, timeline: tl, assets: amap, onTime: (f) => {
+    time.textContent = `${formatTimecode(f, project.rate)} / ${formatTimecode(total, project.rate)}`;
+    playBtn.textContent = player.playing ? 'Pause' : f >= total - 1 ? 'Watch again' : 'Play';
+  } });
+  player.setSize(300);
+  playBtn.addEventListener('click', async () => {
+    if (player.playing) {
+      player.pause();
+      playBtn.textContent = 'Play';
+    } else {
+      await player.play();
+      playBtn.textContent = 'Pause';
+    }
+  });
+  const makeBtn = h('button', { class: 'btn btn-primary btn-big', id: 'watch-make', type: 'button', onclick: () => { player.pause(); finish(projectId); } }, 'Looks good: make the video');
+  const tuneBtn = h('button', { class: 'btn', id: 'watch-tune', type: 'button', onclick: () => { player.pause(); state.openProject(projectId, 'timeline'); } }, 'Fine-tune it first');
+  const el = h('section', { class: 'panel watch-panel', id: 'watch', dataset: { project: projectId } },
+    h('p', { class: 'eyebrow' }, 'Watch it first'),
+    h('h2', { class: 'panel-title' }, project?.title || 'Your edit'),
+    h('div', { class: 'watch-stage' }, canvas),
+    h('div', { class: 'actions watch-controls' }, playBtn, time),
+    h('p', { class: 'small muted' }, 'This is the edit as it will be, with sound. Nothing is made yet: when it looks right, make the video. Anything you change in the editor is in the video too.'),
+    h('div', { class: 'actions' }, makeBtn, tuneBtn));
+  await player.load();
+  return { el, destroy: () => player.destroy() };
 }
 
 // The counters: what the edit has done so far.
@@ -120,6 +193,8 @@ export function editDoneCard(post) {
     h('p', { class: 'edit-done-len' }, h('strong', { class: 'mono' }, len.text), len.shorter ? h('span', { class: 'small muted' }, ` · ${len.shorter}% shorter`) : null),
     counters(st),
     h('ul', { class: 'small edit-done-log' }, ...editLog(st).map((l) => h('li', null, l))),
+    st?.headline ? h('p', { class: 'small edit-done-headline' }, 'Headline: ', h('strong', null, `“${st.headline}”`),
+      st.headlines?.length ? h('span', { class: 'muted' }, ` · other choices in the editor: ${st.headlines.map((x) => `“${x}”`).join(', ')}`) : '') : '',
     h('div', { class: 'actions' }, h('button', { class: 'btn btn-small', onclick: () => state.openProject(post.projectId, 'timeline') }, 'Open the edit to fine-tune it')));
 }
 
@@ -132,6 +207,19 @@ export async function renderQuick(view) {
   let chosen = assets.find((a) => a.id === (p.asset || p.shorts)) || null;
   let formatId = await getMeta('quickFormat', 'tip');
   let lengthSec = Number(await getMeta('quickLength', formatById(formatId).lengthSec));
+  const series = await listSeries();
+  let seriesId = await getMeta('quickSeries', null);
+  if (!series.some((s) => s.id === seriesId)) seriesId = null;
+  let watching = null;
+  // Opened to watch an edit that is waiting (from Today).
+  if (p.draft && !run.active) {
+    const d = await get('projects', p.draft);
+    if (d?.quickDraft) {
+      run.draft = { projectId: d.id, edit: d.quickDraft.edit };
+      run.posts = [];
+      run.error = null;
+    }
+  }
 
   const picked = h('div', { class: 'quick-picked' });
   const lib = select([['', recordings.length ? 'Or pick a recording you have…' : 'No recordings yet'], ...recordings.map((a) => [a.id, `${a.title} · ${formatSeconds(a.durationSec)}`])], chosen?.id || '', { id: 'quick-library', 'aria-label': 'Pick a recording you already have', disabled: !recordings.length });
@@ -151,6 +239,29 @@ export async function renderQuick(view) {
   const soundSel = select([['auto', 'Music to fit the video + sound effects'], ...MOODS.map((m) => [m.id, `${m.label} music + sound effects`]), ['off', 'No music or sound effects']], await getMeta('quickSound', 'auto'), { id: 'quick-sound', 'aria-label': 'Music and sound effects' });
   soundSel.addEventListener('change', () => setMeta('quickSound', soundSel.value));
   const soundOpt = () => (soundSel.value === 'off' ? false : soundSel.value === 'auto' ? null : soundSel.value);
+  // Your series: one tap sets the kind of post, its length, style, music and ending.
+  const seriesRow = h('div', { class: 'choice-row series-row', role: 'radiogroup', 'aria-label': 'Series', id: 'quick-series' });
+  const episode = h('p', { class: 'small muted', id: 'quick-episode' });
+  const styleSel = select([['', 'My editing style (or the talking-head one)'], ...EDIT_STYLES.map((s) => [s.id, s.name])], await getMeta('quickStyle', ''), { id: 'quick-style', 'aria-label': 'Editing style' });
+  styleSel.addEventListener('change', () => setMeta('quickStyle', styleSel.value));
+  const watchFirst = h('input', { type: 'checkbox', id: 'quick-watch', checked: await getMeta('quickWatch', true) });
+  watchFirst.addEventListener('change', () => setMeta('quickWatch', watchFirst.checked));
+  const watchRow = h('label', { class: 'check quick-watch' }, watchFirst, ' Let me watch the edit before the video is made');
+  const seriesName = h('input', { type: 'text', id: 'series-name', maxlength: 40, placeholder: 'e.g. Leg day Mondays', 'aria-label': 'Series name' });
+  const saveSeriesBtn = h('button', { type: 'button', class: 'btn btn-small', id: 'series-save' }, 'Save these choices as a series');
+  saveSeriesBtn.addEventListener('click', async () => {
+    try {
+      const s = await saveSeries(seriesName.value, { formatId, lengthSec, styleId: styleSel.value || null, sound: soundSel.value, action: action.value.trim() });
+      series.splice(0, series.length, ...(await listSeries()));
+      seriesId = s.id;
+      await setMeta('quickSeries', s.id);
+      seriesName.value = '';
+      toast(`Saved the series “${s.label}”.`, 'ok');
+      paintChoices();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  });
   const shortsSel = select([['1', 'One post'], ['2', '2 posts'], ['3', '3 posts'], ['4', '4 posts'], ['5', '5 posts']], p.shorts ? '3' : '1', { id: 'quick-shorts', 'aria-label': 'How many posts from this recording' });
   const shortsRow = h('div', { class: 'quick-shorts' }, h('label', { for: 'quick-shorts' }, 'From this recording, make '), shortsSel, h('span', { class: 'muted small' }, ' (the strongest parts, each its own post)'));
   const goBtn = h('button', { class: 'btn btn-primary btn-big', id: 'quick-go', type: 'button' }, 'Make my video');
@@ -158,7 +269,30 @@ export async function renderQuick(view) {
   const progress = h('section', { class: 'panel quick-progress', 'aria-live': 'polite' });
   const results = h('section', { class: 'quick-results' });
 
+  async function paintSeries() {
+    seriesRow.replaceChildren(
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(!seriesId), class: `choice${!seriesId ? ' is-on' : ''}`, dataset: { series: '' }, onclick: async () => {
+        seriesId = null;
+        await setMeta('quickSeries', null);
+        paintChoices();
+      } }, 'No series'),
+      ...series.map((s) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(s.id === seriesId), class: `choice${s.id === seriesId ? ' is-on' : ''}`, dataset: { series: s.id }, title: s.hint || '', onclick: async () => {
+        seriesId = s.id;
+        // The series' choices, all at once.
+        if (s.formatId) formatId = s.formatId;
+        if (s.lengthSec) lengthSec = Number(s.lengthSec);
+        if (s.sound) soundSel.value = s.sound;
+        if (s.action != null) action.value = s.action;
+        styleSel.value = s.styleId || '';
+        await Promise.all([setMeta('quickSeries', s.id), setMeta('quickFormat', formatId), setMeta('quickLength', lengthSec), setMeta('quickSound', soundSel.value), setMeta('quickAction', action.value), setMeta('quickStyle', styleSel.value)]);
+        paintChoices();
+      } }, `${s.emoji || ''} ${s.label}`.trim())));
+    const s = series.find((x) => x.id === seriesId);
+    episode.textContent = s ? `Episode ${await nextEpisode(s.id)} of “${s.label}”. ${s.hint || ''}` : 'Pick a series to set everything below in one tap.';
+  }
+
   function paintChoices() {
+    paintSeries();
     formats.replaceChildren(...FORMATS.map((f) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(f.id === formatId), class: `choice${f.id === formatId ? ' is-on' : ''}`, dataset: { format: f.id }, onclick: async () => {
       formatId = f.id;
       lengthSec = f.lengthSec;
@@ -200,7 +334,9 @@ export async function renderQuick(view) {
     if (can < 2) shortsSel.value = '1';
     for (const o of shortsSel.options) o.disabled = Number(o.value) > Math.max(1, can);
     goBtn.disabled = run.active || blackPicture(chosen);
-    goBtn.textContent = Number(shortsSel.value) > 1 ? `Make ${shortsSel.value} videos` : 'Make my video';
+    const many = Number(shortsSel.value) > 1;
+    watchRow.hidden = many;
+    goBtn.textContent = many ? `Make ${shortsSel.value} videos` : watchFirst.checked ? 'Make my edit' : 'Make my video';
     eta.textContent = `Takes ${estimate(chosen, lengthSec, Number(shortsSel.value), transcribed)}. You can leave this screen; keep the app open.`;
   }
 
@@ -230,23 +366,45 @@ export async function renderQuick(view) {
     paintPicked();
   });
   shortsSel.addEventListener('change', paintPicked);
+  watchFirst.addEventListener('change', paintPicked);
   goBtn.addEventListener('click', () => {
     if (!chosen || run.active) return;
     results.replaceChildren();
-    start(chosen, { formatId, lengthSec, brief: brief.value.trim(), action: actionRow.hidden ? '' : action.value.trim(), useClaude: useClaude.checked, sound: soundOpt(), shorts: Number(shortsSel.value), ideaId: idea?.id || null });
+    watching?.destroy();
+    watching = null;
+    start(chosen, { formatId, lengthSec, brief: brief.value.trim(), action: actionRow.hidden ? '' : action.value.trim(), useClaude: useClaude.checked, sound: soundOpt(), shorts: Number(shortsSel.value), ideaId: idea?.id || null, styleId: styleSel.value || null, seriesId, watchFirst: watchFirst.checked && Number(shortsSel.value) === 1 });
   });
 
   async function paintRun() {
-    if (!run.active && !run.posts.length && !run.error) {
+    if (!run.active && !run.posts.length && !run.error && !run.draft) {
       progress.hidden = true;
       return;
+    }
+    // An edit to watch: the player, then the button that makes the video.
+    if (!run.active && run.draft && !run.error && results.dataset.draft !== run.draft.projectId) {
+      results.dataset.draft = run.draft.projectId;
+      watching?.destroy();
+      results.replaceChildren();
+      const proj = await get('projects', run.draft.projectId);
+      if (proj?.quickDraft) {
+        results.append(editDoneCard({ id: proj.id, projectId: proj.id, edit: run.draft.edit || proj.quickDraft.edit }));
+        watching = await watchPanel(proj.id);
+        results.append(watching.el);
+        results.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
+    }
+    if (run.active && results.dataset.draft) {
+      watching?.destroy();
+      watching = null;
+      delete results.dataset.draft;
+      results.replaceChildren();
     }
     progress.hidden = false;
     const total = STEPS.length;
     const doneN = [...run.steps.values()].filter((s) => s.state === 'done').length;
     // (replaceChildren would print a null as the word "null": leave the empty parts out.)
     progress.replaceChildren(...[
-      h('h2', { class: 'panel-title' }, run.active ? (run.part ? `Making post ${run.part.i + 1} of ${run.part.n}: “${run.part.title}”` : 'Making your video') : run.error ? 'Stopped' : 'Done'),
+      h('h2', { class: 'panel-title' }, run.active ? (run.part ? `Making post ${run.part.i + 1} of ${run.part.n}: “${run.part.title}”` : 'Making your video') : run.error ? 'Stopped' : run.draft ? 'Your edit is ready: watch it below' : 'Done'),
       h('div', { class: 'guide-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-valuenow': doneN }, h('span', { style: `width:${(doneN / total) * 100}%` })),
       h('p', { class: 'small muted mono quick-clock', id: 'quick-clock' }, `${run.active ? 'Working' : 'Took'} ${clock((run.active ? Date.now() : run.endedAt || Date.now()) - run.startedAt)}`),
       // The crew at work: each step is someone, with what they're doing right now.
@@ -301,6 +459,8 @@ export async function renderQuick(view) {
       picked),
     h('section', { class: 'panel quick-card' },
       h('h2', { class: 'panel-title' }, '2. What kind of post'),
+      h('p', { class: 'small quick-label' }, 'Your series'), seriesRow, episode,
+      h('p', { class: 'small quick-label' }, 'Kind of post'),
       formats, formatHint,
       actionRow,
       h('p', { class: 'small quick-label' }, 'Length'), lengths,
@@ -309,9 +469,11 @@ export async function renderQuick(view) {
         h('div', { class: 'form' },
           h('label', { class: 'small', for: 'quick-brief' }, 'Opening title card'), brief,
           h('label', { class: 'small', for: 'quick-sound' }, 'Sound'), soundSel,
+          h('label', { class: 'small', for: 'quick-style' }, 'Editing style'), styleSel,
+          h('div', { class: 'row series-save' }, seriesName, saveSeriesBtn),
           h('label', { class: 'check' }, useClaude, hasKey ? ' Let Claude direct the edit and write the caption' : ' Let Claude direct (add your key in Settings to use this)'),
           h('p', { class: 'muted small' }, 'Without Claude, the app edits toward the kind of post you picked: it opens on the strongest line, keeps whole sentences, cuts greetings, asides, pauses and retakes, ends on your call to action, and writes the caption from what you said.')))),
-    h('section', { class: 'panel quick-card quick-go' }, goBtn, eta),
+    h('section', { class: 'panel quick-card quick-go' }, watchRow, goBtn, eta),
     progress,
     results,
   ].filter(Boolean));
@@ -329,5 +491,6 @@ export async function renderQuick(view) {
   return () => {
     run.listeners.delete(listener);
     clearInterval(tick);
+    watching?.destroy();
   };
 }

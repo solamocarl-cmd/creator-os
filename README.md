@@ -1,4 +1,4 @@
-# Creator OS 4.2
+# Creator OS 4.3
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,19 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.3: better videos, fewer steps, and what works for you
+
+- **Close shots aim at your face.** The app finds you in the picture on the device (MediaPipe face detection, no upload), and every close shot and reframe centres on your face instead of the middle of the frame. **Slow push-in**: shots move in gently while you talk (on in the Talking-head explainer style, a switch on any shot).
+- **Clean up my voice** (Mixer, on by default): takes out rumble and background hiss, cuts the boxy tone, adds clarity and evens the level, then the whole video is set to the loudness TikTok and Reels expect. The same in the preview, the browser render and the FFmpeg worker.
+- **Headline choices**: three headlines from what you said, best first (whole phrases, never cut off mid-thought, greetings last), shown under Edit done and in the editor's **Headline** panel. Tap one to use it, type your own, or with your key ask Claude for three more.
+- **Split screen** (on a B-roll clip in a vertical video): the B-roll on top, you below with your face centred, an accent line between.
+- **Watch it before it renders**: Quick Post stops after the edit and plays it to you. **Looks good: make the video** renders it; **Fine-tune it first** opens the editor. Waiting edits show on Today under **Edits to watch**.
+- **Four steps to a post** on Today (Record, The app edits it, Watch it, Post it): the big button always does the next step.
+- **Series**: Fitness tip, Motivation and Life advice presets (length, style, music and closing line), or save your own; each post is numbered as the next episode. Pick an editing style per post too.
+- **Results and what works for you**: after posting, type the views, watch time and likes (1.2k works). After 4 posts, Today says what gets you the most views, like “Your “Fitness tip” posts get 4× your usual views, and people watch 72% of them”, by series, kind of hook, style, length, day and time, with all the numbers in tables.
+- **Tagalog and Taglish**: the speech model detects the language; captions and headlines handle Tagalog words.
+- **Steadier and offline-safe**: buttons no longer shift on hover (one could shake under a resting pointer), and a test checks that every module the app loads is cached for offline use.
 
 ## New in 4.2: edits like your reference videos
 
