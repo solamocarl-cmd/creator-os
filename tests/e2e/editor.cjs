@@ -123,6 +123,27 @@ const ASK_ANSWER = {
   await page.evaluate((id) => import('./js/state.js').then(({ state }) => state.openProject(id, 'timeline')), projectId);
   await page.waitForSelector('#editor-notes .review-note', { timeout: 15000 });
   await settle(page, 600);
+
+  // The tracks are by the video: beside it on a wide screen, the panels after them; on a phone,
+  // right under it, and the video stays in view while you scroll the tracks.
+  const box = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { top: r.top + scrollY, left: r.left, right: r.right, bottom: r.bottom + scrollY }; });
+  const wide = { player: await box('#tl-player'), tracks: await box('#tracks-panel'), more: await box('#tl-more') };
+  check(Math.abs(wide.tracks.top - wide.player.top) < 4 && wide.tracks.left > wide.player.right && wide.more.top > wide.tracks.bottom,
+    `wide screen: the tracks are beside the video, notes and the other panels below (${Math.round(wide.player.top)} / ${Math.round(wide.tracks.top)} / ${Math.round(wide.more.top)})`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await settle(page, 400);
+  const ph = { player: await box('#tl-player'), tracks: await box('#tracks-panel'), more: await box('#tl-more') };
+  check(ph.tracks.top - ph.player.bottom < 40 && ph.more.top > ph.tracks.bottom && ph.player.bottom - ph.player.top < 844 * 0.5,
+    `phone: the tracks start right under the video, which takes under half the screen (${Math.round(ph.player.bottom - ph.player.top)} px)`);
+  // Scrolled past the page title, as when you start on the tracks: the video pins under the top bar.
+  await page.evaluate((top) => scrollTo(0, top - 20), ph.player.top);
+  await settle(page, 300);
+  const pinned = await page.evaluate(() => { const p = document.querySelector('#tl-player').getBoundingClientRect(); const l = document.querySelector('#tracks-panel .tl').getBoundingClientRect(); return { top: p.top, bottom: p.bottom, lanes: l.top }; });
+  check(pinned.top >= 0 && pinned.top < 80 && pinned.lanes >= pinned.bottom - 1 && pinned.lanes < 844, `phone: scrolling the tracks keeps the video in view above them (video at ${Math.round(pinned.top)} px, lanes at ${Math.round(pinned.lanes)} px)`);
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await settle(page, 400);
+
   const state = () => page.evaluate(async (id) => {
     const store = await import('./js/store.js');
     const tl = await store.getTimeline(id);

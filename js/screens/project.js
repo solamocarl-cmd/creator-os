@@ -653,44 +653,50 @@ async function timelineTab(body, project, { show }) {
     },
   });
 
+  // The tracks sit right by the video (beside it on a wide screen, under it on a phone, where the
+  // video stays in view while you scroll the tracks), with the clip you picked next to them. The
+  // format, safe zones, notes, headline, revisions, look and finishing touches come after.
+  const tracksPanel = h('section', { class: 'panel tl-drop', id: 'tracks-panel', ondragover: onTracksDragOver, ondragleave: (e) => !e.currentTarget.contains(e.relatedTarget) && e.currentTarget.classList.remove('drag-over'), ondrop: onTracksDrop },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Tracks'),
+      h('div', { class: 'head-actions' },
+        h('button', { class: 'btn btn-small', onclick: () => addClip('main') }, '+ Shot'),
+        h('button', { class: 'btn btn-small', onclick: () => addClip('broll') }, '+ B-roll'),
+        h('button', { class: 'btn btn-small', onclick: () => addClip('captions') }, '+ Caption'),
+        h('button', { class: 'btn btn-small', id: 'add-animation', onclick: () => addClip('fx') }, '+ Animation'),
+        h('button', { class: 'btn btn-small', onclick: () => addClip('audio') }, '+ Audio'),
+        h('button', { class: 'btn btn-small', onclick: async () => {
+          tl = rippleMain(tl);
+          await commit('Closed gaps on the main track');
+        } }, 'Close gaps'),
+        h('button', { class: 'btn btn-small', id: 'auto-captions', onclick: async () => {
+          const ids = getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean);
+          const transcripts = await alignedTranscripts(ids);
+          if (!transcripts.size) {
+            toast('No transcript yet. Transcribe the recording in the Footage Library first.', 'error', 6000);
+            return;
+          }
+          const res = applyAutoCaptions(tl, r, amap, transcripts, { brief: project.notes || '', action: project.goal?.action || '' });
+          tl = res.timeline;
+          await commit(`${res.added} captions from the transcript. Hand-made captions were kept.`);
+        } }, 'Captions from transcript'))),
+    h('div', { class: 'tl-scroll' }, tracksEl),
+    h('p', { class: 'small muted tl-drop-hint' }, 'Drop videos or music here: on a track at the moment you want, or on the main track to add a shot at the end.'),
+    mixer.el);
   body.append(
     h('div', { class: 'tl-layout' },
-      h('section', { class: 'panel player' }, frameRow, canvasWrap, safe.el,
-        h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn)),
-        scrub),
-      inspector),
-    notes.el,
-    headline.el,
-    revisions.el,
-    lookPanel,
-    finishing.el,
-    h('section', { class: 'panel tl-drop', id: 'tracks-panel', ondragover: onTracksDragOver, ondragleave: (e) => !e.currentTarget.contains(e.relatedTarget) && e.currentTarget.classList.remove('drag-over'), ondrop: onTracksDrop },
-      h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Tracks'),
-        h('div', { class: 'head-actions' },
-          h('button', { class: 'btn btn-small', onclick: () => addClip('main') }, '+ Shot'),
-          h('button', { class: 'btn btn-small', onclick: () => addClip('broll') }, '+ B-roll'),
-          h('button', { class: 'btn btn-small', onclick: () => addClip('captions') }, '+ Caption'),
-          h('button', { class: 'btn btn-small', id: 'add-animation', onclick: () => addClip('fx') }, '+ Animation'),
-          h('button', { class: 'btn btn-small', onclick: () => addClip('audio') }, '+ Audio'),
-          h('button', { class: 'btn btn-small', onclick: async () => {
-            tl = rippleMain(tl);
-            await commit('Closed gaps on the main track');
-          } }, 'Close gaps'),
-          h('button', { class: 'btn btn-small', id: 'auto-captions', onclick: async () => {
-            const ids = getTrack(tl, 'main').clips.map((c) => c.assetId).filter(Boolean);
-            const transcripts = await alignedTranscripts(ids);
-            if (!transcripts.size) {
-              toast('No transcript yet. Transcribe the recording in the Footage Library first.', 'error', 6000);
-              return;
-            }
-            const res = applyAutoCaptions(tl, r, amap, transcripts, { brief: project.notes || '', action: project.goal?.action || '' });
-            tl = res.timeline;
-            await commit(`${res.added} captions from the transcript. Hand-made captions were kept.`);
-          } }, 'Captions from transcript'))),
-      h('div', { class: 'tl-scroll' }, tracksEl),
-      h('p', { class: 'small muted tl-drop-hint' }, 'Drop videos or music here: on a track at the moment you want, or on the main track to add a shot at the end.'),
-      mixer.el),
-    h('section', { class: 'panel' }, versionsEl),
+      h('div', { class: 'tl-left' },
+        h('section', { class: 'panel player', id: 'tl-player' }, canvasWrap,
+          h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn)),
+          scrub),
+        h('section', { class: 'panel tl-setup', id: 'tl-setup' }, frameRow, safe.el)),
+      h('div', { class: 'tl-right' }, tracksPanel, inspector)),
+    h('div', { class: 'tl-more', id: 'tl-more' },
+      notes.el,
+      headline.el,
+      revisions.el,
+      lookPanel,
+      finishing.el,
+      h('section', { class: 'panel' }, versionsEl)),
   );
 
   const usedIds = new Set(tl.tracks.flatMap((t) => t.clips.map((c) => c.assetId)).filter(Boolean));

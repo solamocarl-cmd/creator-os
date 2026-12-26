@@ -1,4 +1,4 @@
-# Creator OS 4.4.0
+# Creator OS 4.4.1
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,15 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.4.1: the tracks by the video
+
+- In the editor's Timeline tab the tracks are right by the video, so cutting is quick. On a wide
+  screen the video is on the left and the tracks (with the clip you picked) are beside it. On a phone
+  the video stays in view, smaller, with the tracks right under it while you scroll; the track
+  buttons are one row you swipe.
+- Format and safe zones, editor's notes, the headline, revisions, look & sound, finishing touches and
+  versions come after the tracks.
 
 ## New in 4.4: drop your video, pick a look, it edits itself
 

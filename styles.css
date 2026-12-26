@@ -471,8 +471,38 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 @media (min-width: 900px) { .sticky-actions { bottom: 12px; } }
 
 /* ---- Timeline ------------------------------------------------------------------- */
+/* The video and the tracks together at the top. Wide: the video on the left, the tracks and the
+   clip you picked beside it. Phone: the video stays in view (smaller) with the tracks right under
+   it, then the clip, then the format and safe zones. Everything else (notes, headline,
+   revisions, look, finishing touches, versions) comes after, in .tl-more. */
 .tl-layout { display: grid; gap: 16px; grid-template-columns: 1fr; }
-@media (min-width: 860px) { .tl-layout { grid-template-columns: minmax(260px, 380px) minmax(0, 1fr); align-items: start; } }
+.tl-left, .tl-right { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.tl-more { display: grid; gap: 16px; margin-top: 16px; }
+@media (min-width: 860px) {
+  .tl-layout { grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); align-items: start; }
+  .tl-layout .preview-canvas { max-height: min(58vh, calc(100vh - 300px)); }
+}
+@media (max-width: 859px) {
+  .tl-left, .tl-right { display: contents; }
+  #tl-player { order: 1; position: sticky; top: var(--topbar-h, 62px); z-index: 6; padding: 8px 10px; gap: 6px; box-shadow: 0 6px 14px -10px rgba(0, 0, 0, 0.45); }
+  #tracks-panel { order: 2; }
+  .tl-right > .inspector { order: 3; }
+  #tl-setup { order: 4; }
+  #tl-player .preview-canvas { max-height: 30vh; }
+  /* One row: play, the time, undo and redo. */
+  #tl-player .transport { gap: 6px; flex-wrap: nowrap; }
+  #tl-player .play-btn { min-width: 0; padding: 6px 14px; min-height: 36px; }
+  #tl-player .transport .mono { font-size: 0.74rem; white-space: nowrap; }
+  #tl-player .undo-btns { margin-left: auto; flex: 0 0 auto; }
+  #tl-player .undo-btns .btn { padding: 6px 9px; min-height: 36px; }
+  #tracks-panel .tl-lane { height: 34px; }
+  #tracks-panel .tl-row { grid-template-columns: 74px minmax(0, 1fr); gap: 6px; }
+  #tracks-panel .tl-label { font-size: 0.72rem; line-height: 1.15; }
+  /* The track buttons in one row you can swipe, so the lanes start right away. */
+  #tracks-panel .panel-head { flex-wrap: wrap; }
+  #tracks-panel .head-actions { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+  #tracks-panel .head-actions .btn { flex: 0 0 auto; }
+}
 .player { gap: 10px; }
 .canvas-wrap { background: #000; border-radius: var(--r-sm); display: grid; place-items: center; overflow: hidden; }
 .preview-canvas { display: block; max-width: 100%; max-height: 58vh; height: auto; width: auto; }
