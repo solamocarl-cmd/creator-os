@@ -29,6 +29,8 @@ const REVISION_ANSWER = {
   reply: 'Gave it a moody, trailer-like grade.',
 };
 
+let rejectKey = false; // Anthropic answers 401 (a wrong or revoked key)
+
 (async () => {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, colorScheme: 'dark' });
@@ -37,6 +39,7 @@ const REVISION_ANSWER = {
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const body = req.postDataJSON();
     claudeRequests.push(body);
+    if (rejectKey) return route.fulfill({ status: 401, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }) });
     return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({
       id: `msg_${claudeRequests.length}`, type: 'message', role: 'assistant', model: body.model,
       content: [{ type: 'text', text: JSON.stringify(REVISION_ANSWER) }],
@@ -209,6 +212,27 @@ const REVISION_ANSWER = {
   await settle(page, 800);
   const r2 = await state();
   check(r2.main.reduce((s, c) => s + c.duration, 0) === len0 && !r2.look.captionSize && !r2.look.picture, 'one Undo takes all the revisions back');
+  // A key Anthropic refuses: the app's own revisions still go in, Claude's stays in the list.
+  rejectKey = true;
+  await page.fill('#rev-note', 'captions bigger');
+  await page.click('#rev-add');
+  await page.fill('#rev-note', 'make the intro feel like a movie trailer');
+  await page.click('#rev-add');
+  await settle(page, 400);
+  await page.click('#rev-apply');
+  await page.waitForFunction(() => /Applied|Couldn/.test(document.querySelector('#rev-status')?.textContent || ''), null, { timeout: 30000 });
+  await settle(page, 600);
+  const r3 = await state();
+  const said = await page.textContent('#rev-status');
+  log('with a refused key:', said);
+  check(r3.look.captionSize === 1.15 && !r3.look.picture, `with a refused key, the app's own revision is still applied (${r3.look.captionSize})`);
+  check(r3.revisions.length === 1 && /movie trailer/.test(r3.revisions[0].text || JSON.stringify(r3.revisions[0])), 'and the one for Claude stays in the list');
+  check(/rejected the API key/.test(said), 'and it says why Claude did not do it');
+  rejectKey = false;
+  await page.click('#tl-undo');
+  await settle(page, 600);
+  await page.click('#rev-list .rev-item .btn');
+  await settle(page, 300);
   // A cut with nothing marked asks for a stretch.
   await page.click('#rev-in');
   await page.fill('#rev-note', 'remove this');

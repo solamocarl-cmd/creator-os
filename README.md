@@ -1,4 +1,4 @@
-# Creator OS 4.3.1
+# Creator OS 4.3.2
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,10 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.3.2
+
+- **Revisions with a key Anthropic refuses:** the revisions the app makes itself (cuts, caption size, picture) are still applied, and the ones that need Claude stay in the list with the reason, instead of nothing being applied.
 
 ## New in 4.3.1: faster everywhere
 

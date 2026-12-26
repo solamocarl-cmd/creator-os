@@ -277,11 +277,18 @@ export function revisionsPanel(ctx) {
           const sheet = editSheet({ timeline: tl, project, assets: ctx.assets(), transcripts, look: lookFor(project, tl, project.look), report });
           const times = [...new Set(claude.flatMap(({ r }) => [r.fromSec, (r.fromSec + r.toSec) / 2]))].slice(0, 6);
           const frames = await ctx.frames(times).catch(() => []);
-          const res = await reviewWithClaude({ sheet, goal: project.goal, brief: project.notes || '', title: project.title, frames, instruction: `Make these revisions, each at its time on the timeline, and nothing else:\n${revisionsInstruction(claude.map((x) => x.r))}` });
-          const extra = actionsToFixes(res.actions || [], { report, totalSec: c.totalSec }).map((x) => x.fix);
-          fixes = fixes.concat(extra);
-          claudeNote = extra.length ? ` Claude: ${res.reply || `${extra.length} change${extra.length === 1 ? '' : 's'}`}.` : ` Claude found nothing it could change for ${claude.length === 1 ? 'that one' : 'those'}${res.reply ? `: ${res.reply}` : ''}.`;
-          claude.forEach((x) => (x.done = true));
+          // If Claude can't be reached or refuses the key, the revisions the app makes itself
+          // still go in; Claude's stay in the list for another try.
+          const res = await reviewWithClaude({ sheet, goal: project.goal, brief: project.notes || '', title: project.title, frames, instruction: `Make these revisions, each at its time on the timeline, and nothing else:\n${revisionsInstruction(claude.map((x) => x.r))}` }).catch((e) => ({ failed: e }));
+          if (res.failed) {
+            claudeNote = ` ${claude.length} need${claude.length === 1 ? 's' : ''} Claude, which didn't answer (${res.failed.message}), so ${claude.length === 1 ? 'it stays' : 'they stay'} in the list.`;
+            toast(`Claude didn't answer: ${res.failed.message}`, 'error', 7000);
+          } else {
+            const extra = actionsToFixes(res.actions || [], { report, totalSec: c.totalSec }).map((x) => x.fix);
+            fixes = fixes.concat(extra);
+            claudeNote = extra.length ? ` Claude: ${res.reply || `${extra.length} change${extra.length === 1 ? '' : 's'}`}.` : ` Claude found nothing it could change for ${claude.length === 1 ? 'that one' : 'those'}${res.reply ? `: ${res.reply}` : ''}.`;
+            claude.forEach((x) => (x.done = true));
+          }
         }
       }
       if (!fixes.length) {
