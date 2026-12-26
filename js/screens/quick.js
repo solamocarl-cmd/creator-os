@@ -41,6 +41,8 @@ const clock = (ms) => {
 const run = { active: false, steps: new Map(), part: null, posts: [], draft: null, error: null, listeners: new Set(), startedAt: 0, log: [], stats: null };
 const emit = () => run.listeners.forEach((fn) => fn());
 export const quickRunning = () => run.active;
+// The run engine, shared with the Make screen (make.js).
+export { run as quickRun, start as startQuick, finish as finishQuick };
 state.quickRunning = quickRunning;
 
 // Where the screen was opened from: #quick?asset=…, ?idea=…, ?shorts=…
@@ -93,7 +95,7 @@ async function start(asset, opts) {
         emit();
       } });
     } else {
-      const made = await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief, action: opts.action, title: opts.brief.split('\n')[0], useClaude: opts.useClaude, sound: opts.sound, styleId: opts.styleId, seriesId: opts.seriesId, watchFirst: opts.watchFirst, onStep });
+      const made = await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief || '', action: opts.action, title: (opts.brief || '').split('\n')[0], useClaude: opts.useClaude, sound: opts.sound, styleId: opts.styleId, style: opts.style || null, look: opts.look || null, seriesId: opts.seriesId, watchFirst: opts.watchFirst, onStep });
       if (made.draft) run.draft = { projectId: made.projectId, edit: made.edit };
       else run.posts = [made];
     }

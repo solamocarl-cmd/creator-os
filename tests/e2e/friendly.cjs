@@ -152,7 +152,7 @@ const clickCanvas = (page, p) => page.evaluate((p) => {
   await mp.goto(URL + '#studio');
   await mp.waitForSelector('#guide');
   const labels = await mp.$$eval('#nav .nav-short', (els) => els.filter((e) => e.offsetParent).map((e) => e.textContent));
-  check(labels.includes('Learn') && labels.includes('Style'), `phone nav uses short labels (${labels.join(', ')})`);
+  check(labels.join(',') === 'Make,Today,Projects,More', `phone nav uses short labels (${labels.join(', ')})`);
   const fits = await mp.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   check(fits, 'no sideways scrolling on a phone');
   const help = await mp.$eval('#help-btn', (b) => { const r = b.getBoundingClientRect(); return r.right <= innerWidth && r.width > 0; });

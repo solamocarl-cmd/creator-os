@@ -4,8 +4,11 @@
 import { get, put, byIndex, delMany, uid, now } from './db.js';
 import { cleanWords } from './words.js';
 
+// Small is the default: on Tagalog and Taglish it gets most words right where base garbles
+// them (captions, cuts and retakes all follow the words). About 3–4× slower than base.
 export const ASR_MODELS = [
-  { id: 'onnx-community/whisper-base_timestamped', label: 'Whisper base · about 80 MB · more accurate' },
+  { id: 'onnx-community/whisper-small_timestamped', label: 'Whisper small · about 250 MB · most accurate (best for Tagalog and Taglish)' },
+  { id: 'onnx-community/whisper-base_timestamped', label: 'Whisper base · about 80 MB · faster, less accurate' },
   { id: 'onnx-community/whisper-tiny_timestamped', label: 'Whisper tiny · about 45 MB · faster on phones' },
 ];
 

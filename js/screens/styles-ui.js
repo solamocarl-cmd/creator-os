@@ -13,7 +13,7 @@ import { frameUrl } from '../db.js';
 export async function myStyles() {
   return (await activeDna())?.prefs?.myStyles || [];
 }
-async function saveMyStyles(list, reason) {
+export async function saveMyStyles(list, reason) {
   const cur = await activeDna();
   await saveDnaVersion({ ...cur.prefs, myStyles: list }, reason);
 }

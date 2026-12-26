@@ -59,14 +59,14 @@ async function waitForRun(page, timeout = 600000) {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|TensorFlow Lite XNNPACK/.test(m.text())) errors.push(`console: ${m.text()}`); });
 
-  // 1. Today is home.
-  await page.goto(URL);
+  // 1. Today (the Make screen is home: tests/e2e/make.cjs).
+  await page.goto(URL + '#today');
   await page.waitForSelector('#today-week');
-  check(/Good (morning|afternoon|evening)|Up late/.test(await page.textContent('#view h1')), 'the app opens on Today with a greeting');
+  check(/Good (morning|afternoon|evening)|Up late/.test(await page.textContent('#view h1')), 'Today opens with a greeting');
   check(/0 of 3 posts this week/.test(await page.textContent('#week-line')), `week goal shown: "${await page.textContent('#week-line')}"`);
   check(await page.locator('#hard-day .hard-item[data-kind="prompt"]').count() === 1, 'with nothing made yet, the hard-day plan offers a prompt to record');
   check(await page.locator('.nav-item[data-nav="today"].active').count() === 1, 'Today is in the navigation and active');
-  check(await page.locator('#today-path .path-step').count() === 4 && await page.locator('#today-path .path-step.is-now[data-step="1"]').count() === 1 && /Record a video/.test(await page.textContent('#today-quick')), 'Today shows the four steps to a post, starting with Record');
+  check(await page.locator('#today-path .path-step').count() === 4 && await page.locator('#today-path .path-step.is-now[data-step="1"]').count() === 1 && /Make a video/.test(await page.textContent('#today-quick')), 'Today shows the four steps to a post, starting with Record');
   await page.selectOption('#goal', '2');
   await page.waitForSelector('#week-line:has-text("0 of 2")');
   await page.fill('#usual-tags', '#creator #dailyvlog');
@@ -208,7 +208,9 @@ async function waitForRun(page, timeout = 600000) {
     }, f.post.projectId);
   }
   const beforeClip = before.tracks.find((t) => t.id === 'audio').clips.find((x) => x.soundtrack);
-  check(after && after.asset !== beforeClip.assetId && after.title === beforeClip.title && after.dur < beforeClip.duration, `after cutting a shot the soundtrack was made again for the new cut, same music (${after?.title}, ${beforeClip.duration} → ${after?.dur} frames)`);
+  // Same music; the sound effects follow the shots, so cutting one can take one away.
+  const music = (t) => String(t || '').split(' + ')[0];
+  check(after && after.asset !== beforeClip.assetId && music(after.title) === music(beforeClip.title) && after.dur < beforeClip.duration, `after cutting a shot the soundtrack was made again for the new cut, same music (${beforeClip.title} → ${after?.title}, ${beforeClip.duration} → ${after?.dur} frames)`);
   // The panel repaints a moment after the new soundtrack is saved.
   const follows = await page.waitForFunction(() => /follows the cut/i.test(document.querySelector('#snd-status')?.textContent || ''), null, { timeout: 15000 }).then(() => true, () => false);
   check(follows, 'Look & sound says the soundtrack follows the cut');
@@ -275,7 +277,7 @@ async function waitForRun(page, timeout = 600000) {
   const overflow = await pp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(overflow <= 1, `no sideways scrolling on a phone (${overflow} px)`);
   const navItems = await pp.$$eval('.nav-item', (els) => els.map((e) => e.getBoundingClientRect().width));
-  check(navItems.length === 7 && navItems.every((w) => w >= 44), `the phone tab bar fits 7 tabs (${navItems.map((w) => Math.round(w)).join(', ')})`);
+  check(navItems.length === 4 && navItems.every((w) => w >= 44), `the phone tab bar fits its 4 tabs (${navItems.map((w) => Math.round(w)).join(', ')})`);
   await pp.screenshot({ path: path.join(S, 'today-phone.png'), fullPage: true });
   await pp.goto(URL + '#quick');
   await pp.waitForSelector('#quick-go');

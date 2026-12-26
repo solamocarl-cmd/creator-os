@@ -127,3 +127,9 @@ test('formatDna: a format at a chosen length', () => {
   assert.equal(formatDna('tidy').punchIns, false);
   assert.equal(typeof promptOfTheDay(new Date(2026, 0, 5)), 'string');
 });
+
+test('Tagalog and Taglish openers: a question or a strong word scores, a filler start does not', () => {
+  assert.ok(hookScore('Bakit hindi ka pumapayat kahit nagda-diet ka?') > hookScore('Ano, tapos pumunta ako sa gym kanina'));
+  assert.ok(hookScore('Ito ang pinakamalaking mali sa leg day') > hookScore('Kasi yung ano, nag-workout ako'));
+  assert.ok(hookScore('Tatlong sikreto para lumakas') >= 2);
+});

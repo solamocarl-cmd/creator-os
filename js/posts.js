@@ -25,9 +25,11 @@ export function formatDna(formatId, lengthSec) {
   return { ...f.dna, targetLengthSec: lengthSec || f.lengthSec };
 }
 
-const FILLER_START = /^(so|um+|uh+|and|but|okay|ok|well|like|yeah|right|anyway)\b/i;
-const HOOK_WORDS = /\b(how|why|what|stop|never|always|secret|mistake|mistakes|best|worst|nobody|don'?t|you|your|wish|truth|tried|learned|hack|easy|fast|free|first)\b/gi;
-const NUMBER = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i;
+// English and Tagalog (Taglish is both): paano = how, bakit = why, huwag = don't, totoo = true,
+// sikreto = secret, mali = mistake, pinaka- = most, kailangan / dapat = need / should.
+const FILLER_START = /^(so|um+|uh+|and|but|okay|ok|well|like|yeah|right|anyway|ano|eh|ah|tapos|kasi|parang|ayun)\b/i;
+const HOOK_WORDS = /\b(how|why|what|stop|never|always|secret|mistake|mistakes|best|worst|nobody|don'?t|you|your|wish|truth|tried|learned|hack|easy|fast|free|first|paano|bakit|huwag|wag|sikreto|mali|pinaka\w*|totoo|kailangan|dapat|natutunan|madali|libre|walang|hindi mo|alam mo ba)\b/gi;
+const NUMBER = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|isang?|dalawang?|tatlong?|apat|limang?)\b/i;
 
 // How well a sentence works as the first line of a post (higher is better).
 export function hookScore(text) {

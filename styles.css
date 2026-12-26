@@ -574,9 +574,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 /* ---- Pixel studio look ----------------------------------------------------------------
    Pixel font for names and labels (body text stays in the system font for reading), hard
    offset shadows instead of soft ones, square corners, and neon focus and glow. */
-h1 { font-family: var(--font-pixel); font-weight: 700; font-size: clamp(1.45rem, 4.2vw, 2.05rem); letter-spacing: 0.01em; }
-.panel-title, .dlg-head h2, .chart-title { font-family: var(--font-pixel); font-weight: 400; letter-spacing: 0.02em; }
-.panel-title { font-size: 1rem; }
+/* Headings in the reading font (the pixel font stays on the logo, labels and chips). */
+h1 { font-family: var(--font); font-weight: 800; font-size: clamp(1.5rem, 4.2vw, 2.1rem); letter-spacing: -0.01em; }
+.panel-title, .dlg-head h2, .chart-title { font-family: var(--font); font-weight: 700; letter-spacing: 0; }
+.panel-title { font-size: 1.05rem; }
 .eyebrow { font-family: var(--font-pixel); font-weight: 400; color: var(--accent); letter-spacing: 0.06em; }
 .brand span { font-family: var(--font-pixel); font-weight: 700; letter-spacing: 0.02em; }
 .chip { font-family: var(--font-pixel); font-weight: 400; font-size: 0.7rem; border-radius: 2px; letter-spacing: 0.02em; }
@@ -1121,3 +1122,51 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .works-table { width: 100%; border-collapse: collapse; margin: 0.5rem 0; }
 .works-table caption { text-align: left; font-weight: 700; padding: 0.3rem 0; }
 .works-table td { padding: 0.2rem 0.4rem; border-top: 1px solid var(--line, rgba(255,255,255,0.08)); }
+.warn-text { color: var(--warn, #b45309); }
+
+/* ---- Make: the one simple path ------------------------------------------------------- */
+.make-head p { max-width: 60ch; }
+.make-step { gap: 14px; }
+.make-step-title { display: flex; align-items: center; gap: 10px; font-size: 1.15rem; font-weight: 800; }
+.make-num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 0.9rem; flex: none; }
+.make-drop { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 132px; padding: 20px; border: 2px dashed color-mix(in srgb, var(--accent) 60%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.make-drop:hover, .make-step.is-over .make-drop, .make-copy.is-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.make-drop-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 1.8rem; flex: none; }
+.make-drop-text { display: grid; gap: 4px; }
+.make-drop-text strong { font-size: 1.1rem; }
+.make-chosen { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.make-chosen-pic { width: 54px; height: 96px; object-fit: cover; border-radius: 8px; background: var(--bg-2); flex: none; }
+.make-chosen-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.make-chosen-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.make-recent-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.make-recent-item { display: grid; gap: 2px; width: 84px; flex: none; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.make-recent-item .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.make-recent-pic { display: block; width: 84px; height: 120px; object-fit: cover; border-radius: 8px; background: var(--surface-2); }
+.look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.look-card { display: grid; gap: 6px; align-content: start; padding: 8px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.look-card:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.look-card.is-on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.look-card.is-on .look-name::after { content: " ✓"; color: var(--accent); }
+.look-thumb { width: 100%; aspect-ratio: 9 / 16; height: auto; border-radius: 8px; background: #000; display: block; }
+.look-name { font-weight: 700; }
+.look-what { line-height: 1.35; }
+.make-copy { display: grid; gap: 4px; width: 100%; padding: 14px 16px; border: 2px dashed var(--line); border-radius: 12px; background: var(--surface-2); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.make-copy:hover { border-color: var(--accent); }
+.make-label { font-weight: 600; margin-bottom: -6px; }
+.make-go { width: 100%; }
+.make-more summary { cursor: pointer; }
+.make-bar { height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.make-bar span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width 0.4s ease; }
+.make-stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.make-stage { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.make-stage.is-running, .make-stage.is-done { color: var(--fg); }
+.make-stage-dot { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); font-size: 0.75rem; flex: none; }
+.make-stage.is-running .make-stage-dot { border-color: var(--accent); border-top-color: transparent; animation: make-spin 0.9s linear infinite; }
+.make-stage.is-done .make-stage-dot { background: var(--ok); border-color: var(--ok); color: #06240f; }
+@keyframes make-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .make-stage.is-running .make-stage-dot { animation: none; } }
+.make-results { display: grid; gap: 14px; }
+.make-what summary { cursor: pointer; }
+.more-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.more-item { text-decoration: none; color: var(--fg); gap: 4px; }
+.more-item:hover { border-color: var(--accent); }

@@ -119,7 +119,10 @@ export function captionsFromTranscripts(timeline, projectRate, assets, transcrip
   const used = new Map();
   const main = timeline.tracks.find((t) => t.id === 'main')?.clips || [];
   const existing = (timeline.tracks.find((t) => t.id === 'captions')?.clips || []).filter((c) => !c.auto);
-  const busy = existing.map((c) => [c.start, c.start + c.duration]);
+  // A title card sits at the top (a fifth of the way down) and captions two thirds down, so the
+  // words said under the headline keep their captions (the hook most of all). Other hand-made
+  // text (an end card, your own captions) still has the place to itself.
+  const busy = existing.filter((c) => c.role !== 'title').map((c) => [c.start, c.start + c.duration]);
   const free = (a, b) => busy.every(([x, y]) => b <= x || a >= y);
   const out = [];
   for (const c of [...main].sort((a, b) => a.start - b.start)) {
@@ -207,7 +210,8 @@ export function alignToSilences(words, silences, minSilence = 0.3) {
 // or say it twice. The earlier take is cut and the last one kept. Sentences that are only
 // filler ("Um." "Okay, so.") are cut too. Returns [{ start, end, text, why, kind }].
 
-const FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'hmm', 'mm', 'uhm', 'so', 'okay', 'ok', 'yeah', 'right', 'well', 'anyway', 'like', 'and', 'but', 'oh']);
+// (With the Tagalog and Taglish ones: ano, eh, ayun, parang, tapos, kasi, yung.)
+const FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'hmm', 'mm', 'uhm', 'so', 'okay', 'ok', 'yeah', 'right', 'well', 'anyway', 'like', 'and', 'but', 'oh', 'ano', 'eh', 'ayun', 'ayon', 'parang', 'tapos', 'kasi', 'yung', 'diba']);
 const normWords = (text) => String(text).toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9à-ɏ]+/).filter(Boolean);
 const withoutLeadingFiller = (ws) => {
   let i = 0;
