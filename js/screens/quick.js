@@ -195,6 +195,7 @@ export function editDoneCard(post) {
     h('p', { class: 'eyebrow' }, 'Edit done'),
     h('p', { class: 'edit-done-len' }, h('strong', { class: 'mono' }, len.text), len.shorter ? h('span', { class: 'small muted' }, ` · ${len.shorter}% shorter`) : null),
     counters(st),
+    st?.message ? h('p', { class: 'small edit-done-message' }, 'Main message: ', h('strong', null, `“${st.message}”`)) : '',
     h('ul', { class: 'small edit-done-log' }, ...editLog(st).map((l) => h('li', null, l))),
     st?.headline ? h('p', { class: 'small edit-done-headline' }, 'Headline: ', h('strong', null, `“${st.headline}”`),
       st.headlines?.length ? h('span', { class: 'muted' }, ` · other choices in the editor: ${st.headlines.map((x) => `“${x}”`).join(', ')}`) : '') : '',

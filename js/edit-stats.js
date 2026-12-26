@@ -28,7 +28,45 @@ export function editStats(timeline, { rate, fromSec = 0, summary = {}, sfx = 0, 
     animations: fx.length,
     sfx: sfx || 0,
     mood: mood || '',
+    // What the editor understood and took out (from the sentence plan).
+    about: summary?.focus?.about || [],
+    goal: summary?.focus?.goal || null,
+    message: summary?.focus?.message?.text || null,
+    wordCuts: summary?.wordCuts || null,
+    leftOut: leftOut(summary?.dropped),
   };
+}
+
+// The lines left out, by why: { intro: 1, outro: 1, aside: 2, repeat: 1, … }.
+function leftOut(dropped) {
+  const out = {};
+  for (const d of dropped || []) if (d?.reason) out[d.reason] = (out[d.reason] || 0) + 1;
+  return out;
+}
+
+const a = (k, one, many) => (k === 1 ? one : `${k} ${many}`);
+const join = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/** What the edit took out of the lines that stay: "Cut 6 filler words, 2 stutters and a false start". */
+export function wordCutLine(w) {
+  if (!w) return '';
+  const parts = [];
+  if (w.filler) parts.push(a(w.filler, 'a filler word', 'filler words'));
+  if (w.stutter) parts.push(a(w.stutter, 'a stutter', 'stutters'));
+  if (w.repeat) parts.push(a(w.repeat, 'a phrase said twice', 'phrases said twice'));
+  if (w.falseStart) parts.push(a(w.falseStart, 'a false start', 'false starts'));
+  return parts.length ? `Cut ${join(parts)}` : '';
+}
+
+/** The lines left out, by why: "Left out the greeting, a sign-off, an aside and a repeat". */
+export function leftOutLine(l, total = 0) {
+  if (!l) return '';
+  const names = { intro: ['the greeting', 'greetings and announcements'], outro: ['a sign-off', 'sign-offs'], stall: ['a restart', 'restarts'], retake: ['a retake', 'retakes'], filler: ['a filler-only line', 'filler-only lines'], aside: ['an aside', 'asides'], repeat: ['a repeat', 'repeats'], length: ['a line to fit the length', 'lines to fit the length'], claude: ['a line Claude cut', 'lines Claude cut'] };
+  const parts = [];
+  for (const [k, [one, many]] of Object.entries(names)) if (l[k]) parts.push(l[k] === 1 ? one : `${l[k]} ${many}`);
+  const other = total - Object.entries(l).filter(([k]) => names[k]).reduce((x, [, v]) => x + v, 0);
+  if (other > 0) parts.push(other === 1 ? 'another line' : `${other} other lines`);
+  return parts.length ? `Left out ${join(parts)}` : '';
 }
 
 const n = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
@@ -39,9 +77,13 @@ export function editLog(s) {
   if (!s) return [];
   const out = [];
   if (s.style) out.push(`Edited in the ${s.style} style`);
+  if (s.about?.length) out.push(`About ${join(s.about.map((x) => `“${x}”`))}${s.goal ? `, cut to ${s.goal.toLowerCase()}` : ''}`);
   if (s.hook) out.push('Opened on the strongest line');
-  if (s.retakes) out.push(`Removed ${n(s.retakes, 'retake')}`);
-  if (s.linesLeft) out.push(`Left out ${n(s.linesLeft, 'line')} that didn’t serve the post`);
+  if (s.retakes && !s.leftOut?.retake) out.push(`Removed ${n(s.retakes, 'retake')}`);
+  if (s.leftOut && Object.keys(s.leftOut).length) out.push(leftOutLine(s.leftOut, s.linesLeft));
+  else if (s.linesLeft) out.push(`Left out ${n(s.linesLeft, 'line')} that didn’t serve the post`);
+  const wc = wordCutLine(s.wordCuts);
+  if (wc) out.push(wc);
   if (s.fromSec > s.toSec + 0.4) out.push(`Cut ${(s.fromSec - s.toSec).toFixed(1)} s of pauses, repeats and warm-up`);
   if (s.punchIns) out.push(`Punched in ${times(s.punchIns)} on sentence breaks`);
   if (s.broll) out.push(`Cut to B-roll ${times(s.broll)}`);
