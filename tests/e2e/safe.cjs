@@ -163,7 +163,7 @@ const watch = (page, expected = []) => {
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload();
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  const card = await page.$('#today-safe');
+  const card = await page.waitForSelector('#today-safe', { timeout: 8000 }).catch(() => null);
   check(!!card, 'Today shows “Keep your work safe” while something is left to do');
   await ctx.setOffline(true);
   const toldOffline = await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /You are offline/.test(t.textContent)), null, { timeout: 5000 }).then(() => true, () => false);

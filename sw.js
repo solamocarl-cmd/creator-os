@@ -4,7 +4,7 @@
 // the first time you transcribe or index footage, then kept (WASM here, models in the
 // transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v4.3.0';
+const VERSION = 'creator-os-v4.3.1';
 
 // Cross-origin isolation, so the video converter can use every CPU core (about 3x faster).
 // GitHub Pages can't send these headers, so the worker adds them to the app's own responses.
@@ -50,6 +50,7 @@ const SHELL = [
   './js/voice.js',
   './js/series.js',
   './js/results.js',
+  './js/drafts.js',
   './js/safety.js',
   './js/version.js',
   './js/blueprint.js',
@@ -129,8 +130,12 @@ const SHELL = [
 const RUNTIME = 'creator-os-runtime';
 const BIG = /\/(js\/vendor\/(ffmpeg|ort|mediapipe)\/|assets\/addons\/)/;
 
+// Fresh copies on install (cache: 'reload'), never the browser's possibly older HTTP copy, so a
+// new version's cache holds exactly that version's files.
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(VERSION)
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -141,22 +146,32 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network first for shell files (so updates show up), cache as the offline fallback.
+// Cache first. Every file of one version is the same file, so the copy saved with this version
+// is always right, and the app opens at once, with or without a connection (before, it waited
+// for the network on every file, every time). A new version comes with a new sw.js (the
+// browser checks it on every visit), which saves the new files and tells the page to reload.
+// The big files (BIG) keep their names across versions: a vendored engine that changes gets a
+// new file name, so a saved copy is never stale.
+// Anything not saved yet comes from the network and is saved for next time.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
-  event.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res.ok && res.type === 'basic' && res.status === 200) {
-          const copy = res.clone();
-          caches.open(BIG.test(url.pathname) ? RUNTIME : VERSION).then((c) => c.put(req, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error())))
-      .then(isolated),
-  );
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/__')) return;
+  const big = BIG.test(url.pathname);
+  const nav = req.mode === 'navigate' && /\/(index\.html)?$/.test(url.pathname);
+  event.respondWith((async () => {
+    const cache = await caches.open(big ? RUNTIME : VERSION);
+    const hit = await cache.match(nav ? './index.html' : req, { ignoreSearch: nav });
+    if (hit) return isolated(hit);
+    try {
+      const res = await fetch(req);
+      if (res.ok && res.type === 'basic' && res.status === 200) cache.put(req, res.clone());
+      return isolated(res);
+    } catch (e) {
+      const any = await caches.match(req, { ignoreSearch: true });
+      if (any) return isolated(any);
+      return req.mode === 'navigate' ? (await caches.match('./index.html')) || Response.error() : Response.error();
+    }
+  })());
 });

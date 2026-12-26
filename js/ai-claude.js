@@ -3,7 +3,9 @@
 // a fixed JSON shape, so every claim points back to evidence you can check. The key is
 // kept in this browser's secrets store: never exported, backed up or synced.
 
-import Anthropic from './vendor/anthropic.js';
+// The SDK (about 400 KB) loads the first time Claude is asked, not when the app opens.
+let SDK = null;
+const loadSdk = async () => (SDK ||= (await import('./vendor/anthropic.js')).default);
 import { get, put, del, now } from './db.js';
 import { getMeta } from './store.js';
 import { formatSeconds } from './time.js';
@@ -32,16 +34,18 @@ async function client() {
   const rec = await get('secrets', 'anthropicKey');
   if (!rec?.value) throw new Error('Add your Anthropic API key in Settings to use Claude.');
   // Calls go straight from this browser to Anthropic. The key never touches another server.
+  const Anthropic = await loadSdk();
   return new Anthropic({ apiKey: rec.value, dangerouslyAllowBrowser: true, maxRetries: 2 });
 }
 
 function friendly(e) {
-  if (e instanceof Anthropic.AuthenticationError) return new Error('Anthropic rejected the API key. Check it in Settings.');
-  if (e instanceof Anthropic.PermissionDeniedError) return new Error('This API key is not allowed to use that model. Pick another model in Settings.');
-  if (e instanceof Anthropic.RateLimitError) return new Error('Claude is rate-limited right now. Try again in a minute.');
-  if (e instanceof Anthropic.BadRequestError) return new Error(`Claude could not take this request: ${e.message}`);
-  if (e instanceof Anthropic.APIConnectionError) return new Error("Couldn't reach Anthropic. Check your connection.");
-  if (e instanceof Anthropic.APIError) return new Error(`Anthropic error ${e.status ?? ''}: ${e.message}`);
+  if (!SDK) return e;
+  if (e instanceof SDK.AuthenticationError) return new Error('Anthropic rejected the API key. Check it in Settings.');
+  if (e instanceof SDK.PermissionDeniedError) return new Error('This API key is not allowed to use that model. Pick another model in Settings.');
+  if (e instanceof SDK.RateLimitError) return new Error('Claude is rate-limited right now. Try again in a minute.');
+  if (e instanceof SDK.BadRequestError) return new Error(`Claude could not take this request: ${e.message}`);
+  if (e instanceof SDK.APIConnectionError) return new Error("Couldn't reach Anthropic. Check your connection.");
+  if (e instanceof SDK.APIError) return new Error(`Anthropic error ${e.status ?? ''}: ${e.message}`);
   return e;
 }
 
@@ -53,7 +57,7 @@ export async function testClaudeKey() {
     const m = await c.models.retrieve(model);
     return m.display_name || m.id;
   } catch (e) {
-    if (e instanceof Anthropic.NotFoundError) throw new Error(`This key can't use ${model}. Pick another model.`);
+    if (e instanceof SDK.NotFoundError) throw new Error(`This key can't use ${model}. Pick another model.`);
     throw friendly(e);
   }
 }

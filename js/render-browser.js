@@ -173,6 +173,7 @@ export function videoSegments(timeline, total, split = () => false) {
 
 export async function renderInBrowser({ project, timeline, assets, settings = {}, onProgress = () => {}, signal }) {
   const started = new Date();
+  const t0 = performance.now();
   const s = { loudnessTarget: -14, truePeak: -1.5, keyframeSec: 2, ...settings };
   const issues = checkTimeline(timeline, project, assets);
   const errors = issues.filter((i) => i.severity === 'error');
@@ -235,6 +236,14 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
   const look = lookFor(project, timeline, timeline.look || project.look);
   const frameDur = 1 / fps(rate);
   let done = 0;
+  // Where the time goes (ms), kept in the report: reading frames, drawing them, encoding.
+  const timing = { setupMs: Math.round(performance.now() - t0), decodeMs: 0, drawMs: 0, encodeMs: 0, audioMs: 0, finishMs: 0 };
+  let tick = performance.now();
+  const lap = (k) => {
+    const n = performance.now();
+    timing[k] += n - tick;
+    tick = n;
+  };
   try {
     const isSplitClip = (c) => splitIn(project, c);
     // One clip's frames for a run, decoded straight to the size they are drawn at (only the
@@ -249,7 +258,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
         // Decoded a little larger when it pushes in, so the closest frame stays sharp.
         const grow = framing.push ? 1 + framing.push : 1;
         const size = { width: Math.min(part.crop.width, Math.round(part.size.width * grow)), height: Math.min(part.crop.height, Math.round(part.size.height * grow)) };
-        const sink = new M.CanvasSink(src.video, { width: Math.max(part.size.width, size.width), height: Math.max(part.size.height, size.height), crop: part.crop, fit: 'fill', poolSize: 2 });
+        const sink = new M.CanvasSink(src.video, { width: Math.max(part.size.width, size.width), height: Math.max(part.size.height, size.height), crop: part.crop, fit: 'fill', poolSize: 3 });
         const times = [];
         for (let f = run.start; f < run.end; f++) times.push(src.base + sourceSecondsAt(c, f, rate, src.asset.rate));
         frames = sink.canvasesAtTimestamps(times);
@@ -260,16 +269,25 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
         frames = elementFrames(src.element, times, part.size.width, part.size.height, part.crop);
       }
       let last = null;
+      // One frame ahead: the next frame decodes (on the decoder's own thread) while this one
+      // is drawn and encoded. The sink keeps 3 canvases, so the one being drawn is never
+      // written over.
+      let ahead = frames ? frames.next() : null;
       return {
         src, framing,
         async next() {
-          if (frames) {
-            const n = await frames.next();
+          if (ahead) {
+            const n = await ahead;
+            ahead = n.done ? null : frames.next();
             if (n.value) last = n.value;
           }
           return last ? { image: last.canvas, width: last.canvas.width, height: last.canvas.height, rect: part.rect } : null;
         },
-        close: () => frames?.return?.(),
+        close: async () => {
+          await ahead?.catch?.(() => {});
+          ahead = null;
+          return frames?.return?.();
+        },
       };
     };
     for (const run of videoSegments(timeline, total, isSplitClip)) {
@@ -279,13 +297,18 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
       const under = run.under ? openFrames(run.under, run, W, H) : null;
       const { src, framing } = top;
       for (let f = run.start; f < run.end; f++) {
+        tick = performance.now();
         const img = await top.next();
         if (img && under) img.split = { src: await under.next(), f: framingAt(under.framing, run.under, f) };
+        lap('decodeMs');
         // Placed with the same framing as the preview (fill/fit/blur, punch-in, pan, split).
         drawComposite(ctx, W, H, img, c ? framingAt(framing, c, f) : framing, captionsAt(f), { ...look, progress: f / total });
+        lap('drawMs');
         const t = framesToSeconds(f, rate);
         await videoSource.add(t, frameDur);
+        lap('encodeMs');
         await sendAudioUntil(t + 1);
+        lap('audioMs');
         done++;
         if (done % 15 === 0) onProgress(0.12 + (done / total) * 0.83, `Encoding frame ${done} of ${total}${src?.element ? ` (reading “${src.asset.title}” the slower way: this browser can't decode it directly)` : ''}`);
       }
@@ -294,7 +317,9 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
     }
     await sendAudioUntil(totalSec + 1);
     onProgress(0.96, 'Finishing the file');
+    tick = performance.now();
     await output.finalize();
+    lap('finishMs');
   } catch (e) {
     await output.cancel().catch(() => {});
     throw e;
@@ -341,6 +366,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
       loudnessCorrection: { gainDb: round1(loud.gainDb), limitedDb: round1(loud.limitedDb), before: round1(loud.before) },
       warnings: [...qaWarnings(chans, loud, s, issues), ...(aacNote ? [{ severity: 'info', code: 'opus-audio', message: aacNote }] : [])],
     },
+    timing: { ...Object.fromEntries(Object.entries(timing).map(([k, v]) => [k, Math.round(v)])), totalMs: Math.round(performance.now() - t0), frames: total },
     sources: [...sources.values()].map((x) => ({ assetId: x.asset.id, title: x.asset.title, file: x.asset.filename, unchanged: true, variableRate: !!x.asset.variableRate })),
     startedAt: started.toISOString(),
     finishedAt: new Date().toISOString(),
