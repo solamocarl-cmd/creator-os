@@ -710,6 +710,8 @@ export function generateSuggestions(input) {
     goal: goal ? goal.id : null,
     kept: edit ? edit.kept.length : null,
     dropped: edit ? edit.dropped.map((d) => ({ text: d.text, reason: d.reason, start: d.start })) : null,
+    focus: edit?.focus || null,
+    wordCuts: edit?.wordCuts || null,
     targetSec: dna.targetLengthSec || null,
     aiCuts: aiCuts.length,
     retakes: retakes.length,

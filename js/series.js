@@ -7,8 +7,8 @@ import { all } from './db.js';
 
 export const SERIES = [
   { id: 'fitness', label: 'Fitness tip', emoji: '💪', formatId: 'tip', lengthSec: 30, styleId: 'creator-explainer', sound: 'upbeat', action: 'Follow for more fitness tips', hint: 'One move, mistake or habit. Fast, upbeat, ends on a follow.' },
-  { id: 'motivation', label: 'Motivation', emoji: '🔥', formatId: 'story', lengthSec: 30, styleId: 'creator-explainer', sound: 'cinematic', action: 'Save this for the hard days', hint: 'One push for a hard day. A slow build, ends on a save.' },
-  { id: 'advice', label: 'Life advice', emoji: '🧭', formatId: 'story', lengthSec: 45, styleId: 'creator-explainer', sound: 'gentle', action: 'Follow for more life advice', hint: 'Something you learned. Calm and personal, ends on a follow.' },
+  { id: 'motivation', label: 'Motivation', emoji: '🔥', formatId: 'motivate', lengthSec: 30, styleId: 'creator-explainer', sound: 'cinematic', action: 'Save this for the hard days', hint: 'One push for a hard day. A slow build, ends on a save.' },
+  { id: 'advice', label: 'Life advice', emoji: '🧭', formatId: 'motivate', lengthSec: 45, styleId: 'creator-explainer', sound: 'gentle', action: 'Follow for more life advice', hint: 'Something you learned. Calm and personal, ends on a follow.' },
 ];
 
 const KEYS = ['formatId', 'lengthSec', 'styleId', 'sound', 'action'];

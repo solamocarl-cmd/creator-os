@@ -14,15 +14,20 @@
 //    consonant is clipped, at the quietest moment of the gap when the sound level is known.
 // Pure: words in, segments of source time out (Node tests).
 
-import { sentences, cleanWords, findRedundantWords, topicWords, wantedWords } from './words.js';
+import { sentences, cleanWords, findRedundantWords, topicWords, wantedWords, wordWeight } from './words.js';
 import { hookScore } from './posts.js';
-import { countCues, tokens, lineKind, leansOnPrevious, continuesSequence } from './goals.js';
+import { countCues, tokens, lineKind, leansOnPrevious, continuesSequence, RECAP } from './goals.js';
 
 const LONE_FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'uhm', 'hmm', 'mm']);
 const LEAD_FILLER = new Set([...LONE_FILLER, 'so', 'okay', 'ok', 'well', 'like', 'basically', 'anyway', 'alright', 'right', 'now', 'ano', 'eh', 'ayun', 'ayon', 'parang', 'tapos', 'kasi']);
 const bare = (w) => String(w).toLowerCase().replace(/[^a-z']/g, '');
-const RECAP = /^\W*(like i said|as i said|like i mentioned|as i mentioned|again|so again|once again|remember)\b[,:]?/i;
 const GREETING_WORDS = new Set(['welcome', 'back', 'channel', 'guys', 'everyone', 'everybody', 'video', 'today', 'hello', 'hey', 'kumusta', 'kamusta', 'magandang']);
+
+// The recap phrases that can only mean "I said this already" (not "again" or "remember").
+const SAID_BEFORE = /^\W*(like i said|as i said|like i mentioned|as i mentioned|ulitin ko|uulitin ko|gaya ng sabi ko|tulad ng sinabi ko|sabi ko nga)\b/i;
+
+// Words that say how, not what: never the subject of a video ("About “every”…").
+const GENERIC = new Set(['every', 'never', 'always', 'only', 'saying', 'say', 'said', 'thing', 'things', 'really', 'everything', 'everyone', 'nothing', 'something', 'simple', 'easy', 'important', 'best', 'worst', 'stop', 'start', 'love', 'real', 'must', 'exactly', 'huwag', 'wag', 'hindi', 'walang', 'nakikita', 'gawin', 'alam', 'sabi', 'talaga', 'importante', 'pinaka-importante', 'pinakamalaking', 'single', 'yes', 'number', 'tao', 'lahat', 'mind', 'day', 'time', 'araw']);
 
 // Breathing room kept before a word and after it (seconds), capped by the gap to the
 // neighbouring word so a cut never takes part of another word.
@@ -105,17 +110,35 @@ export function planCut(words, opts = {}) {
   // ("The light matters most." … "Like I said, light is what matters most."). The first
   // time stays, unless the later one says it more fully.
   if (!goal?.keepAll && opts.repeats !== false) {
-    const content = (s) => new Set(tokens(s.text.replace(RECAP, '')).map((t) => (t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t)));
+    // Words by their stem ("cutting" / "cut", "steps" / "step"), so a point said in other words counts.
+    const stemOf = (t) => {
+      let x = t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t;
+      if (x.length > 5 && /(ing|ed)$/.test(x)) x = x.replace(/(ing|ed)$/, '').replace(/([bcdfgklmnprtz])\1$/, '$1');
+      return x;
+    };
+    const content = (s) => new Set(tokens(s.text.replace(RECAP, '')).map(stemOf));
     const kept = [];
+    const said = new Set(); // every word stem said so far in the lines that stay
+    const midSec = all.length ? (all[0].s + all[all.length - 1].e) / 2 : 0;
     for (const s of live()) {
       const b = content(s);
-      if (b.size >= 3 && s.kind !== 'cta') {
-        const twin = kept.find((x) => {
+      // "Like I said…", "Again,…", "Ulitin ko,…": the speaker says outright it is a repeat, so
+      // it goes when most of what it says was said before (even inside a longer line).
+      const recap = RECAP.test(s.text);
+      if ((b.size >= 3 || (recap && b.size >= 2)) && s.kind !== 'cta') {
+        let twin = kept.find((x) => {
           const shared = [...b].filter((t) => x.set.has(t)).length;
-          // "Like I said…", "Again,…": the speaker says outright it is a repeat.
-          const recap = RECAP.test(s.text);
-          return shared / b.size >= (recap ? 0.5 : 0.7) && shared / x.set.size >= (recap ? 0.5 : 0.6);
+          return recap ? shared / b.size >= 0.5 : shared / b.size >= 0.7 && shared / x.set.size >= 0.6;
         });
+        // A recap of points made across several lines ("Like I said, cutting sugar is the most
+        // important thing."): most of its words were said already.
+        // A short line the speaker opens with "like I said" / "ulitin ko" in the second half says
+        // so itself, even when the transcript garbled its words ("every yesterday was a note").
+        const owned = recap && SAID_BEFORE.test(s.text) && s.words.length <= 12 && s.start > midSec;
+        if (!twin && recap && [...b].filter((t) => said.has(t)).length / b.size >= (owned ? 0.25 : 0.5)) {
+          const best = kept.map((x) => ({ x, n: [...b].filter((t) => x.set.has(t)).length })).sort((p, q) => q.n - p.n)[0];
+          if (best?.n) twin = best.x;
+        }
         if (twin) {
           const longer = b.size > twin.set.size + 1 && s.words.length > twin.line.words.length * 1.3;
           const [goes, stays] = longer && !twin.line.drop ? [twin.line, s] : [s, twin.line];
@@ -128,6 +151,7 @@ export function planCut(words, opts = {}) {
         }
       }
       kept.push({ line: s, set: b });
+      for (const t of b) said.add(t);
     }
   }
   // What the video is about, from what is said: words the creator keeps coming back to.
@@ -161,6 +185,18 @@ export function planCut(words, opts = {}) {
     }
     v += Math.max(0, hookScore(s.text)) * 0.5;
     v += Math.min(2, t.length / 4);
+    // The words that carry the message (numbers, strong words, the topic, the brief): a short
+    // punchline ("Consistency over intensity.") is worth more than a long warm-up.
+    const carry = s.words.reduce((a, w) => a + wordWeight(w.w, { topic, want: brief }), 0);
+    if (carry >= 2) {
+      v += Math.min(2.5, carry / 2.5);
+      if (!why.length) why.push('carries strong words');
+    }
+    // A punchline: a few words, nearly all of them strong. It is what people quote and share.
+    if (n <= 7 && carry >= 4) {
+      v += 1.5;
+      why.push('a punchline');
+    }
     if (n < 3) v -= 2;
     if (fill / Math.max(1, n) > 0.2) {
       v -= 1.5;
@@ -381,7 +417,45 @@ export function planCut(words, opts = {}) {
   }
   const estSec = segments.reduce((a, s) => a + (s.end - s.start), 0);
   const last = ordered[ordered.length - 1];
+  // What the video is about, as the editor understood it: the subject words said more than
+  // once in what stays (strong or topic words, not "every" or "saying"), the goal it was cut
+  // toward, and its main message: for a tip, a promo or news, the line it opens on; for the
+  // rest, the kept line that carries the most (never the call to action). Shown as it plays.
+  const keptWords = segments.flatMap((sg) => sg.words);
+  const counts = new Map();
+  const form = new Map();
+  for (const sk of keep) {
+    const seen = new Set();
+    for (const w of sk.words) {
+      const t = String(w.w).toLowerCase().replace(/[^a-z0-9à-ɏ'-]/g, '').replace(/^-+|-+$/g, '');
+      const st = t.length > 4 && t.endsWith('ies') ? `${t.slice(0, -3)}y` : t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t;
+      if (t.length < 3 || GENERIC.has(t) || GENERIC.has(st) || /^(nag|mag|naka|nak|pina|ipa|um)\w/.test(t) && t.length > 6 && !wordWeight(t)) continue;
+      if (wordWeight(t, { topic, want: brief }) < 2) continue;
+      seen.add(st);
+      if (!form.has(st)) form.set(st, t);
+    }
+    for (const st of seen) counts.set(st, (counts.get(st) || 0) + 1);
+  }
+  const order = [...form.keys()];
+  const about = [...counts.entries()].filter(([, c]) => c >= 2).sort((x, y) => y[1] - x[1] || order.indexOf(x[0]) - order.indexOf(y[0])).slice(0, 3).map(([st]) => form.get(st));
+  const opensOn = goal && ['teach', 'sell', 'update'].includes(goal.id) ? ordered.find((x) => !isCta(x)) || null : null;
+  const message = opensOn || [...keep].filter((x) => !isCta(x)).sort((x, y) => (y.value || 0) - (x.value || 0))[0] || null;
+  const asPlayed = (line) => {
+    const ws = keptWords.filter((w) => w.s >= line.start - 0.01 && w.e <= line.end + 0.01);
+    const t = (ws.length ? ws.map((w) => w.w).join(' ') : line.text).trim();
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
+  // Words cut inside the kept lines, by kind.
+  const wordCuts = { filler: 0, stutter: 0, repeat: 0, falseStart: 0 };
+  for (const c of cutWords) {
+    if (c.kind === 'stutter') wordCuts.stutter++;
+    else if (c.kind === 'repeat') wordCuts.repeat++;
+    else if (c.kind === 'false-start') wordCuts.falseStart++;
+    else wordCuts.filler += String(c.text).split(/\s+/).filter(Boolean).length;
+  }
   return {
+    focus: { goal: goal ? goal.label : null, about, message: message ? { text: asPlayed(message), start: message.start } : null },
+    wordCuts,
     lines,
     kept: ordered.map((s) => ({ i: s.i, start: s.start, end: s.end, text: s.text, kind: s.kind, isHook: !!s.isHook })),
     dropped,

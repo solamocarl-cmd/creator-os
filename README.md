@@ -1,4 +1,4 @@
-# Creator OS 4.4.1
+# Creator OS 4.4.2
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,32 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.4.2: the edit understands what you said
+
+- **It reads Taglish.** Tagalog and Taglish videos are read as well as English ones: greetings
+  ("welcome back sa channel ko"), announcements ("ngayon, pag-uusapan natin…"), restarts ("wait,
+  ulitin ko"), sign-offs ("yun lang muna", "salamat sa panonood") and calls to action ("i-follow niyo
+  ako", "comment ka…") are found and left out or kept at the end.
+- **More filler and repeat words cut.** Inside the lines that stay it cuts "ano,", "parang,", "alam mo
+  yun", "diba", "kumbaga", "gaya ng sabi ko", stutters like "isa, isang" and "is is", and a phrase said
+  twice ("yung una, yung unang…"). "Alam mo ba…" and "what it is is…" are left alone.
+- **Repeats and recaps.** A line that says again what was already said ("ulitin ko…", "like I said…",
+  "again…") is cut and the first time stays, even when the recap sums up points from several lines.
+  A sign-off that only sums up ("so yeah, those are the three mistakes") is cut too.
+- **The lines that carry the message stay.** Each line is scored for its strong words (numbers,
+  "biggest", "secret", "mistake", "kalaban", "pinaka…", the topic of the video), so a short punchline
+  like "Consistency over intensity." survives when the post is trimmed to length, and the strongest
+  line opens the video.
+- **Motivation and life advice have their own goal.** The Motivation and Life advice looks and series
+  use a new **Motivation or advice** format that knows motivation and advice lines, in English and
+  Tagalog.
+- **Captions light the right words.** Tagalog function words (ang, yung, mo, ka, ng, pero, kasi…) are
+  never highlighted; Tagalog strong words and numbers (isa, tatlo, sampu, sikreto, mali, taba,
+  pumayat…) and a number with its unit ("one gram", "seven hours") are.
+- **It tells you what it understood.** After an edit, the summary says what the video is about, the
+  goal it was cut for and its main message, then what it left out (the greeting, a sign-off, an
+  aside, a repeat…) and how many filler words, stutters and false starts it cut.
 
 ## New in 4.4.1: the tracks by the video
 

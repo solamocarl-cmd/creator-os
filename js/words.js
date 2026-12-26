@@ -3,6 +3,7 @@
 // { w: text, s: startSec, e: endSec } in source time.
 
 import { framesToSeconds, secondsToFrames } from './time.js';
+import { RECAP } from './goals.js';
 
 export function cleanWords(words) {
   return (words || [])
@@ -93,7 +94,7 @@ export function phrases(words, { maxWords = 4, maxSec = 1.8, gap = 0.35 } = {}) 
   };
   // Words that belong with the next one: a caption doesn't end on "a" or "the", or split
   // "200 | dollars".
-  const holds = (prev, next) => DANGLING.has(plain(prev.w)) || (/\d/.test(prev.w) && UNITS.has(plain(next.w)));
+  const holds = (prev, next) => DANGLING.has(plain(prev.w)) || ((/\d/.test(prev.w) || NUMBER_WORDS.has(plain(prev.w)) || plain(prev.w) === 'one') && UNITS.has(plain(next.w)));
   for (let i = 0; i < w.length; i++) {
     const last = cur[cur.length - 1];
     const full = cur.length > 0 && (cur.length >= maxWords || w[i].e - cur[0].s > maxSec);
@@ -249,6 +250,20 @@ export function findRetakes(words, { lookahead = 2, maxGapSec = 10 } = {}) {
       const shared = a.filter((w) => setB.has(w) && !FILLER.has(w)).length;
       const content = a.filter((w) => !FILLER.has(w)).length;
       const repeat = content >= 3 && shared / content >= 0.75 && b.length >= 0.6 * a.length;
+      // Said again on purpose ("Ulitin ko, …", "Again, …", "Like I said, …"): the first time is
+      // the real one and stays; the restatement goes.
+      if ((restart || repeat) && RECAP.test(list[j].text)) {
+        if (!out.some((x) => x.start === list[j].start)) {
+          out.push({
+            start: list[j].start,
+            end: list[j].end,
+            text: list[j].text,
+            kind: 'repeat',
+            why: `Says again what was said at ${list[i].start.toFixed(1)}s (“${short(list[i].text)}”). The first time stays.`,
+          });
+        }
+        break;
+      }
       if (restart || repeat) {
         out.push({
           start: list[i].start,
@@ -273,7 +288,7 @@ export function findRetakes(words, { lookahead = 2, maxGapSec = 10 } = {}) {
 
 const plain = (w) => String(w).toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9à-ɏ']/g, '');
 // Doubled on purpose ("very very", "no no", "bye bye") or grammatical ("that that", "had had").
-const DOUBLE_OK = new Set(['very', 'really', 'so', 'no', 'ha', 'haha', 'bye', 'yeah', 'yes', 'go', 'la', 'na', 'more', 'much', 'far', 'hey', 'oh', 'that', 'had', 'is', 'knock', 'tick', 'chop', 'step', 'again', 'over', 'round', 'on', 'out', 'blah', 'woo', 'wow']);
+const DOUBLE_OK = new Set(['very', 'really', 'so', 'no', 'ha', 'haha', 'bye', 'yeah', 'yes', 'go', 'la', 'na', 'more', 'much', 'far', 'hey', 'oh', 'that', 'had', 'knock', 'tick', 'chop', 'step', 'again', 'over', 'round', 'on', 'out', 'blah', 'woo', 'wow']);
 const DANGLING = new Set(['the', 'a', 'an', 'to', 'of', 'my', 'your', 'our', 'their', 'his', 'her', 'and', 'in', 'on', 'at', 'for', 'with', 'is', 'was', 'are', 'were', 'be', 'that', 'this', 'some', 'it\'s', 'i\'m', 'we\'re', 'from', 'about', 'into', 'by', 'or', 'but', 'so', 'if', 'like', 'just', 'gonna', 'want', 'have', 'can', 'will', 'would', 'should', 'could', 'i', 'we', 'you', 'they']);
 const BREAK_AFTER = /[,—–…-]$|\.\.\.$/;
 const FILLER_PHRASES = [
@@ -302,7 +317,30 @@ const FILLER_PHRASES = [
   [['you', 'see'], (ws, i) => /,$/.test(ws[i + 1].w) && (i === 0 || BREAK_AFTER.test(ws[i - 1].w))],
   [['kind', 'of'], (ws, i) => /,$/.test(ws[i + 1].w)],
   [['sort', 'of'], (ws, i) => /,$/.test(ws[i + 1].w)],
+  // Tagalog and Taglish: "alam mo yun" (you know), "alam mo," (not "alam mo ba", a question),
+  // ", ano," and "parang," (um, like), "diba" at the end, "kumbaga," (so to speak), and a
+  // recap opener ("Ulitin ko," "Gaya ng sabi ko,").
+  [['alam', 'mo', 'yun'], (ws, i) => i + 3 === ws.length || /,$/.test(ws[i + 2].w) || i === 0],
+  [['alam', 'mo', 'yon'], (ws, i) => i + 3 === ws.length || /,$/.test(ws[i + 2].w) || i === 0],
+  [['alam', 'mo'], (ws, i) => /,$/.test(ws[i + 1].w) && (i === 0 || BREAK_AFTER.test(ws[i - 1].w))],
+  [['ano'], (ws, i) => /,$/.test(ws[i].w) && (i === 0 || BREAK_AFTER.test(ws[i - 1].w))],
+  [['parang'], (ws, i) => /,$/.test(ws[i].w)],
+  [['diba'], (ws, i) => i + 1 === ws.length || /,$/.test(ws[i].w)],
+  [['di', 'ba'], (ws, i) => i + 2 === ws.length || /,$/.test(ws[i + 1].w)],
+  [['kumbaga'], (ws, i) => /,$/.test(ws[i].w)],
+  [['ganun'], (ws, i) => i + 1 === ws.length && i > 2],
+  [['ulitin', 'ko'], (ws, i) => i === 0 && /,$/.test(ws[1].w)],
+  [['ulit'], (ws, i) => i === 0 && /,$/.test(ws[0].w)],
+  [['again'], (ws, i) => i === 0 && /,$/.test(ws[0].w)],
+  [['gaya', 'ng', 'sabi', 'ko'], (ws, i) => i === 0],
+  [['sabi', 'ko', 'nga'], (ws, i) => i === 0],
 ];
+
+// The same word, or the same with the Tagalog linker -ng/-g added ("una" / "unang", "isa" /
+// "isang", "sampu" / "sampung"): a speaker restarting "yung una, yung unang…" says it again.
+const sameWord = (a, b) => !!a && (a === b || (a.length >= 2 && (b === `${a}ng` || a === `${b}ng` || (a.endsWith('n') && b === `${a}g`) || (b.endsWith('n') && a === `${b}g`)
+  // (A transcript often drops the g: "una, unan", "yun, yung".)
+  || (/[aeiou]$/.test(a) && b === `${a}n`) || (/[aeiou]$/.test(b) && a === `${b}n`))));
 
 export function findRedundantWords(ws, { minGainSec = 0.15 } = {}) {
   const n = ws.length;
@@ -319,7 +357,7 @@ export function findRedundantWords(ws, { minGainSec = 0.15 } = {}) {
     for (let L = Math.min(5, Math.floor((n - i) / 2)); L >= 2 && !hit; L--) {
       for (let j = i + L; j <= Math.min(n - L, i + L + 3); j++) {
         let same = true;
-        for (let k = 0; k < L && same; k++) same = p[i + k] && p[i + k] === p[j + k];
+        for (let k = 0; k < L && same; k++) same = sameWord(p[i + k], p[j + k]);
         if (!same) continue;
         // Abandoned words in between need a break (a pause, a dash, a comma) to be a restart.
         if (j > i + L && !(pauseBefore(j) >= 0.2 || BREAK_AFTER.test(ws[j - 1].w))) continue;
@@ -340,7 +378,9 @@ export function findRedundantWords(ws, { minGainSec = 0.15 } = {}) {
       }
     }
     // One word said twice: a stutter.
-    if (!hit && i + 1 < n && p[i] === p[i + 1] && !DOUBLE_OK.has(p[i]) && !/^\d+$/.test(p[i]) && ws[i + 1].s - ws[i].e < 0.7) {
+    // ("is is" is a stutter, but "what it is is…" and "the thing is is…" are how people talk.)
+    const okIsIs = p[i] === 'is' && ['it', 'this', 'that', 'what', 'thing', 'problem', 'point', 'truth'].includes(p[i - 1]);
+    if (!hit && i + 1 < n && sameWord(p[i], p[i + 1]) && !DOUBLE_OK.has(p[i]) && !okIsIs && !/^\d+$/.test(p[i]) && ws[i + 1].s - ws[i].e < 0.7) {
       hit = { from: i, to: i + 1, kind: 'stutter' };
     }
     if (!hit) {
@@ -376,20 +416,27 @@ export function findRedundantWords(ws, { minGainSec = 0.15 } = {}) {
 // lines are on topic: numbers, the words of the brief, the topic words the creator keeps
 // coming back to, and strong words ("never", "secret", "free", "mistake"…).
 
-const KEY_STOP = new Set(('the and for with that this from your you are was were have has had into over under about video clip shot make made more less very just like what when then than them they our out its not but can will i me my we us he she it is be been being do does did doing get got going gonna go goes know think want need really thing things something someone anyone people one ones there here also some any all much many way lot lots well good kind sort actually basically literally because would could should might said say says see look looking yeah okay ok right now today time times start started let lets let\'s maybe even still back down off his her him who which where while how why yes no too only both each other another such same own most few those these if or so as at by on in of to up an a am im i\'m it\'s that\'s there\'s don\'t can\'t didn\'t doesn\'t isn\'t won\'t you\'re we\'re they\'re i\'ve you\'ve i\'ll you\'ll come comes came put take took give gave try trying use using used little big new old first last next um uh like').split(' '));
-const NUMBER_WORDS = new Set(['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'fifteen', 'twenty', 'thirty', 'forty', 'fifty', 'hundred', 'thousand', 'million', 'billion', 'percent', 'half', 'double', 'triple', 'zero', 'dozen']);
+const KEY_STOP = new Set(('the and for with that this from your you are was were have has had into over under about video clip shot make made more less very just like what when then than them they our out its not but can will i me my we us he she it is be been being do does did doing get got going gonna go goes know think want need really thing things something someone anyone people one ones there here also some any all much many way lot lots well good kind sort actually basically literally because would could should might said say says see look looking yeah okay ok right now today time times start started let lets let\'s maybe even still back down off his her him who which where while how why yes no too only both each other another such same own most few those these if or so as at by on in of to up an a am im i\'m it\'s that\'s there\'s don\'t can\'t didn\'t doesn\'t isn\'t won\'t you\'re we\'re they\'re i\'ve you\'ve i\'ll you\'ll come comes came put take took give gave try trying use using used little big new old first last next um uh like'
+  // Tagalog and Taglish: articles, pronouns, linkers, "but", "so", "just", "really", fillers.
+  + ' ang mga yung ung nung nang ng sa si ni ito iyan yan yun iyon to dito diyan doon dun siya niya nila sila kami namin natin tayo kayo niyo nyo ninyo ako ikaw ka ko mo kaw mong kong nating ating aming inyong akin atin amin lang din rin naman pero kasi para kung pag kapag may meron ganun ganon talaga nga lamang pala sana daw raw kay kina sina ngayon ano tapos parang diba ba po opo oo eh ay na pa at ni alam yung isang mag nag ma pinaka sobrang kailangan dapat hindi wala ganito ganyan bawat lahat iba kaya nun noon niyan nito siguro baka medyo').split(' '));
+const NUMBER_WORDS = new Set(['isa', 'dalawa', 'dalawang', 'tatlo', 'tatlong', 'apat', 'lima', 'limang', 'anim', 'pito', 'pitong', 'walo', 'walong', 'siyam', 'sampu', 'sampung', 'daan', 'libo', 'libong', 'milyon', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'fifteen', 'twenty', 'thirty', 'forty', 'fifty', 'hundred', 'thousand', 'million', 'billion', 'percent', 'half', 'double', 'triple', 'zero', 'dozen']);
 const POWER = new Set(['never', 'always', 'best', 'worst', 'biggest', 'secret', 'secrets', 'mistake', 'mistakes', 'free', 'easy', 'easiest', 'fast', 'faster', 'fastest', 'instantly', 'every', 'everyone', 'everything', 'nobody', 'nothing', 'must', 'stop', 'huge', 'massive', 'insane', 'crazy', 'simple', 'simplest', 'proven', 'exactly', 'important', 'key', 'truth', 'wrong', 'love', 'hate', 'problem', 'results', 'money', 'save', 'cheap', 'expensive', 'worth', 'perfect', 'game-changer', 'changed', 'change', 'forever', 'guaranteed', 'only', 'real', 'fake', 'hack', 'trick', 'tip', 'rule', 'win', 'lose', 'fail', 'failed', 'success', 'amazing', 'incredible', 'unbelievable', 'dangerous', 'warning', 'avoid', 'quit', 'finally', 'shocking', 'surprising', 'ultimate',
   // Fitness, life advice and motivation.
-  'strength', 'strong', 'stronger', 'muscle', 'protein', 'calories', 'burn', 'sweat', 'core', 'discipline', 'consistency', 'consistent', 'habit', 'habits', 'mindset', 'dream', 'dreams', 'believe', 'purpose', 'focus', 'pain', 'growth', 'peace', 'respect', 'trust', 'boundaries', 'lesson', 'patience', 'confidence', 'comfort', 'excuses', 'sacrifice', 'champion', 'legacy', 'unstoppable', 'relentless', 'progress', 'transformation', 'energy', 'healthy', 'health']);
+  'strength', 'strong', 'stronger', 'muscle', 'protein', 'calories', 'burn', 'sweat', 'core', 'discipline', 'consistency', 'consistent', 'habit', 'habits', 'mindset', 'dream', 'dreams', 'believe', 'purpose', 'focus', 'pain', 'growth', 'peace', 'respect', 'trust', 'boundaries', 'lesson', 'patience', 'confidence', 'comfort', 'excuses', 'sacrifice', 'champion', 'legacy', 'unstoppable', 'relentless', 'progress', 'transformation', 'energy', 'healthy', 'health', 'intensity', 'sugar', 'fat', 'cravings', 'sleep', 'steps', 'workout', 'gym', 'diet', 'weight', 'goals', 'goal', 'selfish', 'proud', 'worth', 'deserve', 'enough', 'quit', 'win', 'winning', 'fear', 'failure', 'brave',
+  // Tagalog: strongest (pinaka-), secret, mistake, enemy, important, win, fight, dream, hard work,
+  // patience, discipline, self, fat, lose weight, strong, sleep, tired, don't, nobody, never.
+  'pinakamalaking', 'pinakamahalaga', 'pinaka-importante', 'pinakamabilis', 'pinakamadali', 'sikreto', 'mali', 'kalaban', 'importante', 'panalo', 'laban', 'pangarap', 'sipag', 'tiyaga', 'disiplina', 'sarili', 'taba', 'pumayat', 'payat', 'lakas', 'malakas', 'lumakas', 'tulog', 'pagod', 'huwag', 'wag', 'walang', 'kailanman', 'totoo', 'katotohanan', 'bilis', 'mabilis', 'bagal', 'dahan-dahan', 'tuloy', 'sumuko', 'bumangon', 'ikumpara', 'progreso', 'resulta', 'ipon', 'pera', 'kalusugan', 'tiwala', 'respeto', 'kapayapaan']);
 
-const UNITS = new Set(['dollars', 'dollar', 'bucks', 'euros', 'pounds', 'percent', 'k', 'grand', 'minutes', 'minute', 'hours', 'hour', 'days', 'day', 'weeks', 'week', 'months', 'month', 'years', 'year', 'seconds', 'times', 'steps', 'ways', 'tips', 'kilos', 'kg', 'pounds', 'miles', 'km', 'followers', 'views', 'subscribers', 'people', 'reps', 'sets', 'lbs', 'calories', 'grams', 'g', 'rounds', 'squats', 'pushups', 'push-ups', 'laps', 'pounds', 'kilograms', 'workouts']);
+const UNITS = new Set(['gram', 'pound', 'kilo', 'rep', 'set', 'cup', 'cups', 'liter', 'liters', 'litro', 'glass', 'glasses', 'baso', 'serving', 'servings', 'meal', 'meals', 'kilometer', 'mile', 'step', 'dollars', 'dollar', 'bucks', 'euros', 'pounds', 'percent', 'k', 'grand', 'minutes', 'minute', 'hours', 'hour', 'days', 'day', 'weeks', 'week', 'months', 'month', 'years', 'year', 'seconds', 'times', 'steps', 'ways', 'tips', 'kilos', 'kg', 'pounds', 'miles', 'km', 'followers', 'views', 'subscribers', 'people', 'reps', 'sets', 'lbs', 'calories', 'grams', 'g', 'rounds', 'squats', 'pushups', 'push-ups', 'laps', 'pounds', 'kilograms', 'workouts']);
 const stem = (t) => (t.length > 4 && t.endsWith('ies') ? `${t.slice(0, -3)}y` : t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t);
 
 // How much a word carries the message (0 = not at all). topic: Map(stem -> count), want: Set.
-export function wordWeight(w, { topic = null, want = null } = {}) {
+export function wordWeight(w, { topic = null, want = null, next = null } = {}) {
   const raw = String(w).trim();
   const t = plain(raw);
   if (!t) return 0;
+  // "one" is a number only with a unit after it ("one gram", "one rep"), not "the one thing".
+  if (t === 'one' && next && UNITS.has(plain(next))) return 3;
   if (/\d/.test(raw) || /[$€£%]/.test(raw) || NUMBER_WORDS.has(t)) return 3;
   if (KEY_STOP.has(t)) return 0;
   const s = stem(t);
@@ -427,7 +474,7 @@ export function wantedWords(...texts) {
  */
 export function phraseKeys(ws, ctx = {}, used = null) {
   const scored = ws.map((x, i) => {
-    let v = wordWeight(x.w, ctx);
+    let v = wordWeight(x.w, { ...ctx, next: ws[i + 1]?.w || null });
     const s = stem(plain(x.w));
     if (v === 2 && used && (used.get(s) || 0) >= 2) v = 1; // a topic word, highlighted enough
     return { i, v, s };
@@ -435,7 +482,7 @@ export function phraseKeys(ws, ctx = {}, used = null) {
   if (!scored.length) return { keys: [], score: 0 };
   const keys = [scored[0].i];
   // A number goes with its unit ("50 dollars", "3 days").
-  if (scored[0].v === 3 && /\d|^(two|three|four|five|six|seven|eight|nine|ten|twenty|hundred|thousand|million)$/.test(plain(ws[scored[0].i].w))) {
+  if (scored[0].v === 3 && (/\d/.test(ws[scored[0].i].w) || NUMBER_WORDS.has(plain(ws[scored[0].i].w)) || plain(ws[scored[0].i].w) === 'one')) {
     const u = scored[0].i + 1;
     if (u < ws.length && UNITS.has(plain(ws[u].w))) {
       keys.push(u);
