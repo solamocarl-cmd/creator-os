@@ -121,6 +121,17 @@ function startPrepare(asset) {
   return entry;
 }
 
+/** What the early start is doing for a recording now, in a few words (or ''). */
+export function preparingState(assetId) {
+  const e = preparing.get(assetId);
+  if (!e) return '';
+  const running = [...e.last.values()].filter((a) => a[1] === 'running');
+  const a = running[running.length - 1];
+  if (!a) return 'getting ready';
+  const msg = String(a[2] || '').replace(/\s*\(\d+%\)$/, '');
+  return `${msg}${a[3] ? ` ${Math.round(a[3] * 100)}%` : ''}`.trim();
+}
+
 /** Starts listening to and measuring a recording now, in the background. */
 export function prepareAhead(asset) {
   if (!asset?.id || asset.kind !== 'video' || !asset.blobId || preparing.has(asset.id)) return;
@@ -198,6 +209,12 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
     if (res.changed) {
       out = res.timeline;
       patch = res.lookPatch;
+      // The style's own look fix carries its caption face; the face already settled above
+      // (yours, or the one the look you picked sets) stays.
+      if (patch?.captionStyle && look.captionStyle && patch.captionStyle !== look.captionStyle) {
+        patch = { ...patch };
+        delete patch.captionStyle;
+      }
     }
   }
   // A title card the cut already had shows the best headline too (not a line cut off with “…”).
@@ -226,7 +243,7 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
  * you can watch it; finishPost(projectId) makes the video when you say so. styleId: the editing
  * style to cut in (else yours, else the default). seriesId: the series this post is part of.
  */
-export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared: ready = null, sound = null, watchFirst = false, styleId = null, seriesId = null } = {}) {
+export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared: ready = null, sound = null, watchFirst = false, styleId = null, seriesId = null, look: lookPatch = null, style: givenStyle = null } = {}) {
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
   const format = formatById(formatId);
@@ -239,11 +256,16 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
 
   // Edit.
   step('edit', 'running', 'Choosing the hook and cuts');
-  const project = await createProject({ title: title || shortTitle(inRange?.length ? joinWords(cleanWords(inRange).slice(0, 12)) : asset.title) || asset.title, rate: asset.rate });
+  const created = await createProject({ title: title || shortTitle(inRange?.length ? joinWords(cleanWords(inRange).slice(0, 12)) : asset.title) || asset.title, rate: asset.rate });
   // The series' style (or the one picked), on the project before the cut is styled.
-  const pickStyle = styleId ? styleById(styleId) : null;
-  const startLook = pickStyle ? { ...(project.look || {}), ...styleLook(pickStyle, project.look) } : project.look;
-  await put('projects', { ...project, look: startLook, goal, quick: { formatId, lengthSec, range, seriesId, createdAt: now() } });
+  // style: a style object (one copied from a video you dropped), else the library's by id.
+  const pickStyle = givenStyle || (styleId ? styleById(styleId) : null);
+  let startLook = pickStyle ? { ...(created.look || {}), ...styleLook(pickStyle, created.look) } : created.look;
+  // look: what the chosen look card sets on top (a caption face, its colour).
+  if (lookPatch) startLook = { ...(startLook || {}), ...lookPatch };
+  // (Everything below saves this copy back, so it carries the look: a stale copy lost it.)
+  const project = { ...created, look: startLook, goal, quick: { formatId, lengthSec, range, seriesId, createdAt: now() } };
+  await put('projects', project);
   let ai = null;
   const dnaOverrides = formatDna(formatId, lengthSec);
   if (useClaude && inRange?.length >= 6 && (await hasClaudeKey())) {
@@ -290,6 +312,11 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
       headlines = styled.headlines || [];
       // The style's look is on the project now: the soundtrack and the render use it.
       proj = await get('projects', proj.id);
+      // A name the app made up (the first words said, often a hello) becomes the headline.
+      if (!title && headlines[0]?.text) {
+        proj = { ...proj, title: shortTitle(headlines[0].text) || proj.title };
+        await put('projects', proj);
+      }
     } catch (e) {
       notesOut.push(`The editing style wasn't applied (${e.message}).`);
     }

@@ -3,7 +3,7 @@
 
 import { h, field, select, toast, fmtAgo, progressBar, dialog } from '../ui.js';
 import { getMeta, setMeta, all } from '../store.js';
-import { CLAUDE_MODELS, hasClaudeKey, setClaudeKey, testClaudeKey } from '../ai-claude.js';
+import { CLAUDE_MODELS, hasClaudeKey, claudeKeyState, setClaudeKey, testClaudeKey } from '../ai-claude.js';
 import { ASR_MODELS } from '../ai-local.js';
 import { motionChoice, setMotion, deviceReducesMotion } from '../motion.js';
 import { safetyPanel } from './safe.js';
@@ -44,17 +44,20 @@ function displayPanel() {
 }
 
 async function claudePanel(rerender) {
-  const has = await hasClaudeKey();
+  const keyState = await claudeKeyState();
+  const has = keyState !== 'none';
   const key = h('input', { type: 'password', id: 'claude-key', autocomplete: 'off', spellcheck: false, placeholder: has ? 'Key saved. Paste a new one to replace it.' : 'sk-ant-…' });
   const model = select(CLAUDE_MODELS, await getMeta('claudeModel', CLAUDE_MODELS[0][0]), { id: 'claude-model' });
   model.onchange = async () => {
     await setMeta('claudeModel', model.value);
     toast('Model saved');
   };
-  const status = h('p', { class: 'small', id: 'claude-status' }, has ? '● Key saved in this browser.' : 'No key yet. Claude features stay off until you add one.');
+  const status = h('p', { class: `small${keyState === 'refused' ? ' warn-text' : ''}`, id: 'claude-status' }, keyState === 'refused'
+    ? 'Anthropic refused this key last time, so the app is editing on its own (everything still works). Paste a new key from platform.claude.com → API keys, or tap Test once you have fixed it there.'
+    : has ? '● Key saved in this browser.' : 'No key. Optional: everything works without one. With a key, Claude also helps choose hooks and cuts, writes headlines and answers questions about your edit.');
   return h('section', { class: 'panel', id: 'settings-claude' },
     h('h2', { class: 'panel-title' }, 'Claude'),
-    h('p', { class: 'muted small' }, 'Claude reads what this app measured (shots, pauses, loudness, sample frames, transcripts) to explain references and to choose hooks and cuts. Requests go straight from this browser to Anthropic with your key and are billed to your Anthropic account. Get a key at console.anthropic.com.'),
+    h('p', { class: 'muted small' }, 'Claude reads what this app measured (shots, pauses, loudness, sample frames, transcripts) to explain references and to choose hooks and cuts. Requests go straight from this browser to Anthropic with your key and are billed to your Anthropic account. Get a key at platform.claude.com (API keys). A Claude Pro or Max subscription doesn’t include one.'),
     h('div', { class: 'form' },
       field('Anthropic API key', key),
       field('Model', model, 'Opus gives the best results. Sonnet and Haiku cost less.'),
@@ -74,6 +77,7 @@ async function claudePanel(rerender) {
           try {
             const name = await testClaudeKey();
             status.textContent = `● Key works with ${name}.`;
+            status.classList.remove('warn-text');
           } catch (err) {
             status.textContent = err.message;
           } finally {

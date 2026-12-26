@@ -57,7 +57,7 @@ export async function renderToday(view, { rerender }) {
     h('span', null, h('strong', null, title), h('span', { class: 'small muted' }, note)));
   const next = at === 3 ? { href: `#quick?draft=${drafts[0].id}`, label: drafts.length > 1 ? `Watch your edits (${drafts.length})` : 'Watch your edit' }
     : at === 4 ? { href: '#today', label: `Post it (${ready.length} ready)`, onclick: (e) => { e.preventDefault(); document.getElementById('shelf')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }
-      : { href: '#quick', label: quickRunning() ? 'See progress' : 'Record a video' };
+      : { href: '#make', label: quickRunning() ? 'See progress' : 'Make a video' };
   const quick = h('section', { class: 'panel callout today-quick' },
     h('div', null,
       h('h2', { class: 'panel-title' }, quickRunning() ? 'Your video is being edited' : 'Four steps to a post'),
@@ -90,7 +90,7 @@ export async function renderToday(view, { rerender }) {
   for (const item of plan) {
     const act = {
       share: () => sharePost(ready.find((p) => p.id === item.id)).then(rerender),
-      quick: () => (location.hash = `quick?asset=${item.id}`),
+      quick: () => (location.hash = `make?asset=${item.id}`),
       shorts: () => (location.hash = `quick?shorts=${item.id}`),
       idea: () => (location.hash = `quick?idea=${item.id}`),
       prompt: async () => {

@@ -98,6 +98,17 @@ test('captions skip hand-made captions and stay inside their clip', () => {
   assert.ok(caps.every((c) => c.start >= 60 && c.start + c.duration <= 180));
 });
 
+test('the words said under the headline keep their captions (the headline sits at the top)', () => {
+  const tl = { tracks: [
+    { id: 'main', clips: [{ id: 'a', assetId: 's', srcIn: 0, srcOut: 180, start: 0, duration: 180 }] },
+    { id: 'broll', clips: [] },
+    { id: 'captions', clips: [{ id: 'title', role: 'title', text: 'Best view in town', start: 0, duration: 90 }] },
+    { id: 'audio', clips: [] },
+  ] };
+  const caps = captionsFromTranscripts(tl, R, new Map([['s', source]]), new Map([['s', W]]));
+  assert.ok(caps.some((c) => c.start < 60), 'captions while the headline shows');
+});
+
 test('blueprint follows Claude: hook, cut sentences and title, each explained', () => {
   const words = alignToSilences(W, SILENCES);
   const { suggestions, summary } = generateSuggestions({

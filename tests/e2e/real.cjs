@@ -73,7 +73,7 @@ const check = (ok, msg) => { if (!ok) errors.push(msg); log(`${ok ? 'ok' : 'FAIL
         recordingSec: asset?.durationSec, focus: asset?.focus ?? null,
         look: (await db.get('projects', p.projectId)).look,
         main: main.map((c) => ({ srcIn: c.srcIn, srcOut: c.srcOut, zoom: c.zoom || 1, push: c.push || 0 })),
-        captions: track('captions').map((c) => ({ role: c.role || 'caption', text: c.text })),
+        captions: track('captions').map((c) => ({ role: c.role || 'caption', text: c.text, start: c.start, dur: c.duration })),
         heard: words ? words.map((x) => x.w).join(' ') : null,
         language: (await db.get('transcripts', asset?.id))?.language || null,
         edit: p.edit, caption: p.caption,

@@ -46,15 +46,17 @@ function pixelBurst(e) {
 }
 
 const ROUTES = {
+  make: { load: lazy(() => import('./screens/make.js'), 'renderMake'), nav: 'make', title: 'Make a video' },
+  more: { load: lazy(() => import('./screens/more.js'), 'renderMore'), nav: 'more', title: 'More tools' },
   today: { load: lazy(() => import('./screens/today.js'), 'renderToday'), nav: 'today', title: 'Today' },
-  quick: { load: lazy(() => import('./screens/quick.js'), 'renderQuick'), nav: 'today', title: 'Quick Post' },
-  studio: { load: lazy(() => import('./screens/studio.js'), 'renderStudio'), nav: 'studio', title: 'Studio' },
+  quick: { load: lazy(() => import('./screens/quick.js'), 'renderQuick'), nav: 'more', title: 'Quick Post' },
+  studio: { load: lazy(() => import('./screens/studio.js'), 'renderStudio'), nav: 'more', title: 'Studio' },
   projects: { load: lazy(() => import('./screens/projects.js'), 'renderProjects'), nav: 'projects', title: 'Projects' },
   project: { load: lazy(() => import('./screens/project.js'), 'renderProject'), nav: 'projects', title: 'Project' },
-  reference: { load: lazy(() => import('./screens/reference.js'), 'renderReference'), nav: 'reference', title: 'Reference Lab' },
-  footage: { load: lazy(() => import('./screens/footage.js'), 'renderFootage'), nav: 'footage', title: 'Footage Library' },
-  dna: { load: lazy(() => import('./screens/dna.js'), 'renderDna'), nav: 'dna', title: 'Editing DNA' },
-  render: { load: lazy(() => import('./screens/render.js'), 'renderRenderQueue'), nav: 'render', title: 'Render Queue' },
+  reference: { load: lazy(() => import('./screens/reference.js'), 'renderReference'), nav: 'more', title: 'Reference Lab' },
+  footage: { load: lazy(() => import('./screens/footage.js'), 'renderFootage'), nav: 'more', title: 'Footage Library' },
+  dna: { load: lazy(() => import('./screens/dna.js'), 'renderDna'), nav: 'more', title: 'Editing DNA' },
+  render: { load: lazy(() => import('./screens/render.js'), 'renderRenderQueue'), nav: 'more', title: 'Render Queue' },
   settings: { load: lazy(() => import('./screens/settings.js'), 'renderSettings'), nav: 'settings', title: 'Settings' },
 };
 
@@ -72,13 +74,10 @@ function prefetchScreens() {
 
 // [route, label, short label for the phone tab bar, what it's for, icon]
 const NAV = [
-  ['today', 'Today', 'Today', 'Your week, ready posts, and one tap to make a video', 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M8 12a4 4 0 108 0 4 4 0 10-8 0'],
-  ['studio', 'Studio', 'Studio', 'Home: your crew and the next step', 'M3 10l9-6 9 6-9 6-9-6zm0 4l9 6 9-6'],
-  ['projects', 'Projects', 'Projects', 'One project per video', 'M3 6h7l2 2h9v11H3z'],
-  ['reference', 'References', 'Learn', 'Learn pacing from a video you like', 'M4 5h16v14H4zM9 9l6 3-6 3z'],
-  ['footage', 'Footage', 'Footage', 'Your recordings, B-roll, references and music', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
-  ['dna', 'DNA', 'Style', 'Editing DNA: your editing style', 'M7 3c0 6 10 6 10 12s-10 6-10 6M17 3c0 6-10 6-10 12M8 7h8M8 17h8'],
-  ['render', 'Render', 'Render', 'Make the MP4', 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3'],
+  ['make', 'Make a video', 'Make', 'Drop your video, pick a look, it edits itself', 'M12 5v14M5 12h14'],
+  ['today', 'Today', 'Today', 'Your week, ready videos and ideas', 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M8 12a4 4 0 108 0 4 4 0 10-8 0'],
+  ['projects', 'Projects', 'Projects', 'Every video you made, to fine-tune', 'M3 6h7l2 2h9v11H3z'],
+  ['more', 'More tools', 'More', 'Footage, your style, learning from videos, the studio and more', 'M5 12h.01M12 12h.01M19 12h.01'],
 ];
 
 let cleanup = null;
@@ -105,8 +104,8 @@ function buildNav() {
 
 async function route() {
   const ticket = ++rendering;
-  const name = (location.hash || '#today').slice(1).split(/[/?]/)[0];
-  const r = ROUTES[name] || ROUTES.today;
+  const name = (location.hash || '#make').slice(1).split(/[/?]/)[0];
+  const r = ROUTES[name] || ROUTES.make;
   document.getElementById('settings-link')?.classList.toggle('active', r.nav === 'settings');
   document.querySelectorAll('.nav-item').forEach((a) => {
     const on = a.dataset.nav === r.nav;
@@ -146,8 +145,8 @@ async function route() {
 }
 
 const currentRoute = () => {
-  const name = (location.hash || '#today').slice(1).split(/[/?]/)[0];
-  return ROUTES[name] ? name : 'today';
+  const name = (location.hash || '#make').slice(1).split(/[/?]/)[0];
+  return ROUTES[name] ? name : 'make';
 };
 
 // Keyboard: ? opens help, / jumps to search where there is one.

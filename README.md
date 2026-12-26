@@ -1,4 +1,4 @@
-# Creator OS 4.3.2
+# Creator OS 4.4.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,27 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.4: drop your video, pick a look, it edits itself
+
+- **One simple path.** The app opens on **Make a video**: drop your video (or record one), pick a look,
+  press **Edit my video**, watch the edit, then make the video. Everything else (Today, Projects,
+  footage, style, the studio, settings) is under the **More** tab. The bottom bar has four tabs.
+- **Looks.** Each look is a whole edit (how fast it cuts, captions, face zooms, colour and music): Talking
+  head, Fitness tip, Motivation, Life advice, Fast cuts, Clean and minimal, Mini story, Retro film and Vlog,
+  plus every editing style under See all looks. Three are suggested for your video, each shown on a frame
+  of your own video.
+- **Copy a video you like.** Drop a TikTok or Reel you saved: the app measures its pace, pauses, captions
+  and colour, and keeps it as one of your looks.
+- **Try another look** after the edit: it takes about a second, because your video is already transcribed and measured.
+- **Better edits.** Captions now run under the headline from the first second, so the hook always has
+  captions. The look you pick keeps its own caption style. The edit is named after its headline, not
+  your opening hello. Tagalog and Taglish filler words ("ano", "tapos", "kasi") are cut, and Tagalog
+  hook words count when the hook is chosen.
+- **More accurate speech.** The default speech model is now the larger, more accurate one (about 250 MB
+  the first time), which is much better with Tagalog and Taglish.
+- **Claude is optional.** If Anthropic refuses your key, the app remembers that and keeps editing on its own,
+  and Settings says what to fix. Headings use the regular font, which is easier to read.
 
 ## New in 4.3.2
 

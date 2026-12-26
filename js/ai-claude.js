@@ -21,8 +21,22 @@ export const CLAUDE_MODELS = [
 
 export const DNA_KEYS = ['targetLengthSec', 'pacing', 'hookStrategy', 'hookSeconds', 'trimSilence', 'removeRetakes', 'punchIns', 'brollEverySec', 'brollLengthSec', 'titleCard', 'musicBed'];
 
+// A key Anthropic refused (wrong, revoked, no credit) is remembered: until you save a new one
+// or Test says it works again, the app edits on its own instead of failing on every video.
+/** True when there is a key to use (saved, and not refused by Anthropic). */
 export async function hasClaudeKey() {
-  return !!(await get('secrets', 'anthropicKey'))?.value;
+  const rec = await get('secrets', 'anthropicKey');
+  return !!rec?.value && !rec.refusedAt;
+}
+/** 'none' (no key saved), 'refused' (Anthropic said no last time) or 'ok'. */
+export async function claudeKeyState() {
+  const rec = await get('secrets', 'anthropicKey');
+  return !rec?.value ? 'none' : rec.refusedAt ? 'refused' : 'ok';
+}
+async function markKey(refused) {
+  const rec = await get('secrets', 'anthropicKey');
+  if (!rec?.value || !!rec.refusedAt === refused) return;
+  await put('secrets', { ...rec, refusedAt: refused ? now() : null });
 }
 export async function setClaudeKey(value) {
   const v = String(value || '').trim();
@@ -40,7 +54,10 @@ async function client() {
 
 function friendly(e) {
   if (!SDK) return e;
-  if (e instanceof SDK.AuthenticationError) return new Error('Anthropic rejected the API key. Check it in Settings.');
+  if (e instanceof SDK.AuthenticationError) {
+    markKey(true).catch(() => {});
+    return Object.assign(new Error('Anthropic rejected the API key. Check it in Settings.'), { keyRefused: true });
+  }
   if (e instanceof SDK.PermissionDeniedError) return new Error('This API key is not allowed to use that model. Pick another model in Settings.');
   if (e instanceof SDK.RateLimitError) return new Error('Claude is rate-limited right now. Try again in a minute.');
   if (e instanceof SDK.BadRequestError) return new Error(`Claude could not take this request: ${e.message}`);
@@ -55,6 +72,7 @@ export async function testClaudeKey() {
   const model = await getMeta('claudeModel', CLAUDE_MODELS[0][0]);
   try {
     const m = await c.models.retrieve(model);
+    await markKey(false);
     return m.display_name || m.id;
   } catch (e) {
     if (e instanceof SDK.NotFoundError) throw new Error(`This key can't use ${model}. Pick another model.`);

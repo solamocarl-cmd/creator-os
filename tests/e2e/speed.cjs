@@ -33,7 +33,7 @@ async function timed(page, title, go) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   const r = {};
-  r.first = await timed(page, 'Today', () => page.goto(URL + '#today'));
+  r.first = await timed(page, 'Make a video', () => page.goto(URL));
   log(`first visit: ${r.first.ms} ms, ${r.first.requests} requests, ${(r.first.bytes / 1024).toFixed(0)} KB`);
   // The service worker finishes saving the app for next time.
   await page.evaluate(async () => {
@@ -41,11 +41,11 @@ async function timed(page, title, go) {
     if (!navigator.serviceWorker.controller) await new Promise((res) => navigator.serviceWorker.addEventListener('controllerchange', res, { once: true }));
   });
   await page.waitForTimeout(500);
-  r.second = await timed(page, 'Today', () => page.reload());
+  r.second = await timed(page, 'Make a video', () => page.reload());
   log(`return visit: ${r.second.ms} ms, ${r.second.requests} requests (${r.second.notModified} unchanged), ${(r.second.bytes / 1024).toFixed(0)} KB`);
-  r.third = await timed(page, 'Today', () => page.reload());
+  r.third = await timed(page, 'Make a video', () => page.reload());
   log(`return visit again: ${r.third.ms} ms, ${r.third.requests} requests`);
-  for (const [hash, title] of [['#projects', 'Projects'], ['#settings', 'Settings'], ['#footage', 'Footage'], ['#quick', 'Quick Post'], ['#today', 'Today']]) {
+  for (const [hash, title] of [['#projects', 'Projects'], ['#settings', 'Settings'], ['#footage', 'Footage'], ['#quick', 'Quick Post'], ['#make', 'Make a video'], ['#today', 'Today']]) {
     const s = await timed(page, title, () => page.evaluate((h) => (location.hash = h), hash));
     r[hash] = s;
     log(`to ${title}: ${s.ms} ms, ${s.requests} requests`);
@@ -82,7 +82,7 @@ async function timed(page, title, go) {
     over('return visit', r.second.ms, 1500);
     over('return visit again', r.third.ms, 1500);
     over('return visit, no connection', r.offline.ms, 1500);
-    for (const k of ['#projects', '#settings', '#footage', '#quick', '#today']) over(`to ${k}`, r[k].ms, 800);
+    for (const k of ['#projects', '#settings', '#footage', '#quick', '#make', '#today']) over(`to ${k}`, r[k].ms, 800);
     if (r.second.requests > 3) errors.push(`a return visit asks the network for ${r.second.requests} files (budget 3)`);
   }
   console.log(errors.length ? `ERRORS:\n${errors.join('\n')}` : 'Speed checks done.');

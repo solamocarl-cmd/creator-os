@@ -4,6 +4,24 @@ import { h, dialog } from '../ui.js';
 import { setMeta } from '../store.js';
 
 const HELP = {
+  make: {
+    title: 'Make a video',
+    what: 'The simple way: your video in, an edited one out. Most videos need nothing else.',
+    steps: [
+      'Drop your video on the box (or tap it to choose one, or Record one now). The app starts listening to it straight away.',
+      'Pick a look. Each one is a whole edit: how fast it cuts, the captions, the zooms on your face, the colour and the music. The three at the top are suggested for this video; See all looks shows the rest.',
+      'Copy a video you like: drop a TikTok or Reel you saved and the app measures its pace, pauses, captions and colour, and edits yours the same way. It stays under your looks for next time.',
+      'Pick a length (Auto follows the look) and press Edit my video. You watch the edit before the video file is made.',
+      'Not quite right? Try another look: it is quicker the second time, because your video is already listened to. Fine-tune opens the full editor.',
+      'Looks good makes the video. Download or share it, and copy the caption the app wrote.',
+      'No Claude key is needed. If you add one in Settings, Claude also helps choose the hook and write headlines.',
+    ],
+  },
+  more: {
+    title: 'More tools',
+    what: 'Everything beyond the simple path: your projects, footage, style, the studio, the render queue and settings.',
+    steps: ['Tap a tool to open it. Make (the first tab) is always one tap away.'],
+  },
   today: {
     title: 'Today',
     what: 'Your posting companion: how the week is going, videos ready to post, and the quickest thing to post when you have no time.',

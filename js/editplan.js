@@ -19,10 +19,10 @@ import { hookScore } from './posts.js';
 import { countCues, tokens, lineKind, leansOnPrevious, continuesSequence } from './goals.js';
 
 const LONE_FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'uhm', 'hmm', 'mm']);
-const LEAD_FILLER = new Set([...LONE_FILLER, 'so', 'okay', 'ok', 'well', 'like', 'basically', 'anyway', 'alright', 'right', 'now']);
+const LEAD_FILLER = new Set([...LONE_FILLER, 'so', 'okay', 'ok', 'well', 'like', 'basically', 'anyway', 'alright', 'right', 'now', 'ano', 'eh', 'ayun', 'ayon', 'parang', 'tapos', 'kasi']);
 const bare = (w) => String(w).toLowerCase().replace(/[^a-z']/g, '');
 const RECAP = /^\W*(like i said|as i said|like i mentioned|as i mentioned|again|so again|once again|remember)\b[,:]?/i;
-const GREETING_WORDS = new Set(['welcome', 'back', 'channel', 'guys', 'everyone', 'everybody', 'video', 'today', 'hello', 'hey']);
+const GREETING_WORDS = new Set(['welcome', 'back', 'channel', 'guys', 'everyone', 'everybody', 'video', 'today', 'hello', 'hey', 'kumusta', 'kamusta', 'magandang']);
 
 // Breathing room kept before a word and after it (seconds), capped by the gap to the
 // neighbouring word so a cut never takes part of another word.
