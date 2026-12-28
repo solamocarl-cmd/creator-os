@@ -4,7 +4,8 @@
 
 import { secondsToFrames, framesToSeconds, formatSeconds } from './time.js';
 import { sourceDuration, newTimeline, rippleMain, getTrack, sortTrack } from './timeline.js';
-import { cleanWords, pausesFromWords, nearestGap, applyAutoCaptions, findRetakes } from './words.js';
+import { cleanWords, pausesFromWords, nearestGap, applyAutoCaptions, findRetakes, wordWeight, topicWords } from './words.js';
+import { headlinePhrase } from './headlines.js';
 import { planCut } from './editplan.js';
 import { goalById } from './goals.js';
 import { themeFor } from './soundtrack.js';
@@ -19,6 +20,8 @@ export const DEFAULT_DNA = {
   removeRetakes: true,
   punchIns: true,
   punchInZoom: 1.12,
+  keyPunch: true, // a hard punch-in as a key word (a number, a strong word) is said
+  chapters: true, // a chapter card for each point when you count them off (first, second…)
   brollEverySec: 8,
   brollLengthSec: 2.5,
   titleCard: true,
@@ -135,6 +138,78 @@ export function quietestPoint(levels, step, sec, lo, hi, reach = 1) {
     }
   }
   return best;
+}
+
+// Where you count your points off. A sentence that opens on an ordinal ("First,", "The second
+// mistake is…", "Number three:", "Pangalawa,") starts a point; "next", "finally" count once
+// there are real ordinals. The card shows what comes after the marker, said short.
+const ORDINAL = /^(first|firstly|second|secondly|third|thirdly|fourth|fifth|una|pangalawa|ikalawa|pangatlo|ikatlo|ikaapat|pang-apat|panglima|ikalima)$/;
+const SOFT_ORDINAL = /^(next|finally|lastly|last|panghuli|huli)$/;
+const NUM = /^(one|two|three|four|five|isa|dalawa|tatlo|apat|lima|[1-9]|#[1-9])$/;
+const LEAD = /^(and|so|okay|ok|now|the|my|at|tapos|so,|ang|yung|'yung)$/;
+const COUNTED = /^(tip|step|rule|mistake|reason|way|thing|lesson|habit|sign|secret|number|hack|truth)s?$/;
+const AFTER = /^(is|are|was|ay|one|thing)$/;
+const SUBJECT = /^(you|we|i|ikaw|tayo|ako)$/;
+export function findChapters(placed, rate, { after = 0.5, totalSec = Infinity, about = [] } = {}) {
+  const spoken = [];
+  for (const p of placed) {
+    if (p.isHook) continue;
+    for (const w of p.words || []) spoken.push({ w: w.w, at: framesToSeconds(p.start, rate) + (w.s - p.a) });
+  }
+  const plain = (w) => String(w || '').toLowerCase().replace(/[^\p{L}\p{N}#'-]/gu, '');
+  // Sentences of what plays, in order.
+  const sents = [];
+  let cur = [];
+  for (const x of spoken) {
+    cur.push(x);
+    if (/[.!?]["”']?$/.test(x.w)) {
+      sents.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) sents.push(cur);
+  const found = [];
+  for (const s of sents) {
+    let i = 0;
+    while (i < 2 && i < s.length - 1 && LEAD.test(plain(s[i].w))) i++;
+    const a = plain(s[i]?.w);
+    const b = plain(s[i + 1]?.w);
+    let kind = null;
+    let end = i;
+    if (ORDINAL.test(a)) kind = 'ordinal';
+    else if (a === 'number' && NUM.test(b)) { kind = 'ordinal'; end = i + 1; }
+    else if (COUNTED.test(a) && NUM.test(b)) { kind = 'ordinal'; end = i + 1; }
+    else if (/^#[1-9]$/.test(a)) kind = 'ordinal';
+    else if (SOFT_ORDINAL.test(a) && !/^(time|year|week|night)$/.test(b)) kind = 'soft';
+    if (!kind) continue;
+    // What the point is: after the marker, past "mistake is", "one is", a colon or a comma.
+    let rest = s.slice(end + 1);
+    const cutAt = rest.slice(0, 4).findIndex((w, k) => /[:,]$/.test(w.w) || (k < 3 && AFTER.test(plain(w.w))));
+    if (cutAt >= 0 && cutAt < rest.length - 2) rest = rest.slice(cutAt + 1);
+    while (rest.length > 2 && (AFTER.test(plain(rest[0].w)) || COUNTED.test(plain(rest[0].w)))) rest = rest.slice(1);
+    // "You skip the warm up" reads as "Skip the warm up" on a card.
+    if (rest.length > 3 && SUBJECT.test(plain(rest[0].w))) rest = rest.slice(1);
+    const text = headlinePhrase(rest.map((w) => w.w).join(' '), 6);
+    if (!text || text.split(/\s+/).length < 2) continue;
+    found.push({ kind, at: Math.max(0, s[0].at - 0.05), ends: s[s.length - 1].at + 0.3, said: s.slice(0, Math.min(s.length, end + 4)).map((w) => w.w).join(' '), text: text.replace(/[.!?]+$/, '') });
+  }
+  if (found.filter((f) => f.kind === 'ordinal').length < 2) return [];
+  const out = [];
+  for (const f0 of found) {
+    // A point that starts under the opening title gets its card when the title is gone, if
+    // you are still on it; else the cards would be numbered wrong, so there are none.
+    const f = f0.at < after ? { ...f0, at: after } : f0;
+    if (f0.at < after && f.ends - after < 1.2) return [];
+    const prev = out[out.length - 1];
+    // The next point comes soon: the card before it is shorter (each point keeps its card).
+    if (prev && f.at < prev.at + prev.dur + 0.3) prev.dur = Math.max(0, f.at - prev.at - 0.3);
+    if ((prev && prev.dur < 1.2) || f.at > totalSec - 1.4) return [];
+    out.push({ ...f, dur: Math.min(2.2, totalSec - f.at - 0.1) });
+  }
+  if (out.length < 2) return [];
+  // The bar's label is yours to set (the inspector); none is guessed.
+  void about;
+  return out.map((c, k) => ({ ...c, n: k + 1, of: out.length, chip: '' }));
 }
 
 // A cut between two words: the gap nearest sec, then the quietest moment inside that gap
@@ -376,6 +451,32 @@ export function generateSuggestions(input) {
     }
   }
 
+  // Key words: a hard punch-in lands on the word itself (a number, a strong word), like the
+  // reference, so the picture jumps closer exactly as it is said.
+  if (edit && dna.punchIns && dna.keyPunch !== false) {
+    const topic = topicWords(words);
+    const out = [];
+    for (const sh of shots) {
+      const ws = sh.words || [];
+      let best = null;
+      if (!sh.isHook && sh.b - sh.a >= 1.6) {
+        ws.forEach((w, k) => {
+          if (k === 0 || w.s < sh.a + 0.7 || w.s > sh.b - 0.5) return;
+          const v = wordWeight(w.w, { topic, next: ws[k + 1]?.w });
+          if (v >= 2.5 && (!best || v > best.v)) best = { k, v };
+        });
+      }
+      const cut = best ? cutBetweenWords(words, (ws[best.k - 1].e + ws[best.k].s) / 2, ws[best.k - 1].e - 0.02, ws[best.k].s + 0.02, sourceMeasures) : null;
+      if (!best || !(cut > sh.a + 0.5 && cut < sh.b - 0.4)) {
+        out.push(sh);
+        continue;
+      }
+      out.push({ ...sh, b: cut, words: ws.slice(0, best.k) });
+      out.push({ a: cut, b: sh.b, isHook: false, key: ws[best.k].w.replace(/[^\p{L}\p{N}%$#'’-]/gu, ''), why: [`“${ws.slice(best.k).map((w) => w.w).join(' ')}”`], words: ws.slice(best.k) });
+    }
+    shots.splice(0, shots.length, ...out);
+  }
+
   // Framing: every cut on the same camera changes the framing (punch in, then out), so no
   // cut reads as a jump. Where Claude marked a key line, the punch-in lands on it instead.
   let order = 0;
@@ -392,12 +493,14 @@ export function generateSuggestions(input) {
     const emph = dna.punchIns ? aiEmphasis.find((e) => a < e.end - 0.1 && b > e.start + 0.1) : null;
     let punch = false;
     if (dna.punchIns && !sh.isHook) {
-      if (emph) punch = true;
+      if (emph || sh.key) punch = true;
       else if (aiEmphasis.length) punch = false;
       else punch = !prevZoomed && shots.length > 1;
     }
     const why = [...sh.why];
-    if (punch && emph) why.push(`Punch-in of ${Z}% for emphasis. Claude: ${emph.why}`);
+    const keyZoom = Number(Math.min(1.45, dna.punchInZoom + 0.12).toFixed(2));
+    if (punch && sh.key) why.push(`Hard punch-in of ${Math.round((keyZoom - 1) * 100)}% on “${sh.key}”, the key word, as it is said.`);
+    else if (punch && emph) why.push(`Punch-in of ${Z}% for emphasis. Claude: ${emph.why}`);
     else if (punch) why.push(`Punch-in of ${Z}% so the cut from the shot before doesn't jump.`);
     if (!why.length) why.push('Kept as recorded.');
     push({
@@ -413,11 +516,12 @@ export function generateSuggestions(input) {
       srcOut,
       start: cursor,
       duration,
-      zoom: punch ? dna.punchInZoom : 1,
+      zoom: punch ? (sh.key ? keyZoom : dna.punchInZoom) : 1,
+      ...(punch && sh.key ? { keyPunch: true } : {}),
       // A line Claude marked as key: its caption is shown big.
       ...(aiEmphasis.some((e) => a < e.end - 0.1 && b > e.start + 0.1) ? { emph: true } : {}),
     });
-    placed.push({ a, b, start: cursor, isHook: sh.isHook, words: sh.words || null });
+    placed.push({ a, b, start: cursor, isHook: sh.isHook, words: sh.words || null, duration });
     prevZoomed = punch;
     cursor += duration;
   }
@@ -532,9 +636,11 @@ export function generateSuggestions(input) {
 
   // 6. Captions and graphics
   // Title card: Claude's, else the brief's first line, else the hook line said short.
+  // Whole words only, never cut off with "…": a phrase that ends well, at most six words.
   const short = (t) => {
     const w = String(t || '').replace(/[.!]+$/, '').split(/\s+/).filter(Boolean);
-    return w.length <= 8 ? w.join(' ') : `${w.slice(0, 7).join(' ')}…`;
+    if (w.length <= 6) return w.join(' ');
+    return headlinePhrase(w.join(' '), 6) || w.slice(0, 6).join(' ').replace(/[,;:]+$/, '');
   };
   const briefLine = String(brief || '').split('\n').map((x) => x.trim()).find(Boolean);
   const opening = hook?.text?.split(/(?<=[.!?])\s/)[0] || edit?.kept[0]?.text;
@@ -552,6 +658,25 @@ export function generateSuggestions(input) {
       duration: Math.min(totalFrames, secondsToFrames(hookSec, pRate)),
       text: hookLine.slice(0, 80),
     });
+  }
+  // Chapter cards: when you count your points off ("first…", "second…", "pangalawa…"), each
+  // point gets an "IN THIS VIDEO · 01 / 03" card with the point in two lines, like the reference.
+  if (edit && dna.chapters !== false) {
+    for (const c of findChapters(placed, pRate, { after: dna.titleCard && hookLine ? hookSec : 0.5, totalSec, about: edit.focus?.about || [] })) {
+      push({
+        order: order++,
+        action: 'graphic',
+        track: 'captions',
+        title: `Chapter ${c.n}`,
+        role: 'chapter',
+        instruction: 'Chapter card: the point on top, you below.',
+        rationale: `You start point ${c.n} of ${c.of} here (“${c.said}”), so it gets a chapter card with “${c.text}” on it.`,
+        start: secondsToFrames(c.at, pRate),
+        duration: secondsToFrames(c.dur, pRate),
+        text: c.text,
+        chip: c.chip,
+      });
+    }
   }
   // A call to action from the goal gets an end card only when it isn't said: when it is,
   // its captions already show it (a card would hide them).
@@ -748,6 +873,8 @@ export function suggestionsToTimeline(projectId, suggestions, existing = null, {
       suggestionId: s.id,
       ...(s.role ? { role: s.role } : {}),
       ...(s.emph ? { emph: true } : {}),
+      ...(s.chip ? { chip: s.chip } : {}),
+      ...(s.keyPunch ? { keyPunch: true } : {}),
     });
   }
   for (const t of tl.tracks) sortTrack(t);

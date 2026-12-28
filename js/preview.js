@@ -5,7 +5,7 @@ import { blobUrl } from './db.js';
 import { framesToSeconds, secondsToFrames, aspectSize, placeRect, shotFraming, pushScale, pushRect, splitHeight, splitTop, isSplit } from './time.js';
 import { voiceClean, voiceChain } from './voice.js';
 import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js';
-import { drawOverlays, overlaysAt, lookFor, loadLookFonts } from './look.js';
+import { drawOverlays, overlaysAt, lookFor, loadLookFonts, chapterAlpha } from './look.js';
 import { onAddonReady, preloadAddons } from './addons.js';
 import { gradeCanvas } from './picture.js';
 
@@ -99,7 +99,24 @@ export function drawComposite(ctx, W, H, src, frame, captions, look = null) {
     ctx.fillStyle = look?.accent || '#ffffff';
     const lh = Math.max(2, Math.round(6 * sc));
     ctx.fillRect(0, PH - Math.round(lh / 2), W, lh);
-  } else if (src) drawPicture(ctx, W, H, src, f);
+  } else if (src) {
+    drawPicture(ctx, W, H, src, f);
+    // A chapter card: you move to the bottom half (cut around your face, like the split
+    // screen), dissolving in with the dark top half the card draws (look.js drawChapter).
+    const ch = (captions || []).find((c) => c.role === 'chapter');
+    const a = ch ? chapterAlpha(ch) : 0;
+    if (a > 0.001) {
+      const PH = splitHeight(H);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.rect(0, PH, W, H - PH);
+      ctx.clip();
+      ctx.translate(0, PH - splitTop(f.point, H));
+      drawPicture(ctx, W, H, src, f);
+      ctx.restore();
+    }
+  }
   // The picture's finishing touches (brightness, contrast, colour, warmth), on the whole frame
   // before captions, like the FFmpeg worker (picture.js).
   if (look?.picture) gradeCanvas(ctx, W, H, look.picture);

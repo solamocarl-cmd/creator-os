@@ -229,7 +229,8 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
   if (style.recipe.zoom > 1 || style.recipe.push > 0) {
     out = structuredClone(out);
     for (const c of out.tracks.find((t) => t.id === 'main')?.clips || []) {
-      if (style.recipe.zoom > 1 && (c.zoom || 1) > 1) c.zoom = style.recipe.zoom;
+      // A key word's punch-in stays harder than the others.
+      if (style.recipe.zoom > 1 && (c.zoom || 1) > 1) c.zoom = c.keyPunch ? Number(Math.min(1.45, style.recipe.zoom + 0.12).toFixed(2)) : style.recipe.zoom;
       if (style.recipe.push > 0 && c.assetId && c.push == null) c.push = style.recipe.push;
     }
   }

@@ -1220,6 +1220,12 @@ async function timelineTab(body, project, { show }) {
       });
       rows.push(field('Text', text));
       const role = clip.role || (clip.title === 'Title card' ? 'title' : clip.title === 'Call to action' ? 'cta' : 'caption');
+      if (role === 'chapter') {
+        // The small label on the card's bar ("IN THIS VIDEO · Protein · 01 / 03").
+        const chip = h('input', { type: 'text', id: 'chapter-chip', value: clip.chip || '', maxlength: '24', placeholder: 'e.g. Protein' });
+        chip.addEventListener('change', () => set({ chip: chip.value.trim() || undefined }));
+        rows.push(field('Label on the bar', chip, 'The point itself is the text above; the cards number themselves (01 / 03).'));
+      }
       if (role === 'caption' && clip.words?.length) {
         // Which words are highlighted, and whether the line is shown big.
         const keys = captionKeys(clip);

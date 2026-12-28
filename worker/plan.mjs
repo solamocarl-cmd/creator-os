@@ -206,6 +206,26 @@ export function buildPlan(pkg, media, opts = {}) {
     return label;
   }
 
+  // Chapter cards (look.js drawChapter): you move to the bottom half, cut around your face like
+  // the split screen, dissolving in and out; the dark top half comes with the captions' pictures.
+  const PHc = splitHeight(H);
+  (tracks.captions || []).filter((c) => c.role === 'chapter' && String(c.text || '').trim() && c.start < totalFrames).forEach((c, i) => {
+    const end = Math.min(totalFrames, c.start + c.duration);
+    const m = mainClips.find((x) => x.assetId && assetById.get(x.assetId) && x.start <= c.start && x.start + x.duration > c.start);
+    const y = splitTop(m ? shotFraming(fit, m, assetById.get(m.assetId), W, H).point : null, H);
+    const st = sec(c.start, rate);
+    const d = sec(end - c.start, rate);
+    const label = `ch${i}`;
+    const next = `base${step + 1}`;
+    filters.push(
+      `[${base}]split=2[${label}k][${label}s]`,
+      `[${label}s]crop=w=${W}:h=${H - PHc}:x=0:y=${y},format=yuva420p,fade=t=in:st=${st}:d=0.25:alpha=1,fade=t=out:st=${Math.max(st, Number((st + d - 0.2).toFixed(6)))}:d=0.2:alpha=1[${label}u]`,
+      `[${label}k][${label}u]overlay=x=0:y=${PHc}:enable='between(t,${st},${Number((st + d).toFixed(6))})':format=auto[${next}]`,
+    );
+    base = next;
+    step++;
+  });
+
   // Captions and cards, styled like the app (Look & sound): the title card on an accent box
   // near the top, the end card on an accent box near the bottom, captions bold with an
   // outline, boxed or clean. Each fades in and out. One drawtext per line, the text read from

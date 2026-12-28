@@ -3,7 +3,7 @@
 // Taglish. Claude can write better ones when your key is set (ai-claude.js writeHeadlines).
 
 // Words a headline shouldn't end on (it would read as cut off).
-const WEAK_END = new Set('a an the to of and or but so for with in on at by from is are was were be my your our their this that these those if when ang ng sa na at ay ko mo si ni kay nang mga para pag kung kasi pero tapos yung iyong ito iyan dahil o pa po ba din rin naman daw raw nga lamang kay kina ung'.split(' '));
+const WEAK_END = new Set('a an the to of and or but so for with in on at by from is are was were be my your our their this that these those if when ang ng sa na at ay ko mo si ni kay nang mga para pag kung kasi pero tapos yung iyong ito iyan dahil o pa po ba din rin naman daw raw nga lamang kay kina ung because since than then who which where while about into very really just also every each single bawat'.split(' '));
 // Openers that are filler, dropped from the front.
 const FILLER_START = /^(so|um+|uh+|okay|ok|well|and|but|like|yeah|guys|hey|hi|ano|eh|ah|oo|so ayun|ayun|kasi|tapos|parang)\b[,\s]*/i;
 // What makes a hook: a number, talking to the viewer, a question, a warning, a promise.
