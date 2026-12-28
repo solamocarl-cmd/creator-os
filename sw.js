@@ -102,6 +102,8 @@ const SHELL = [
   './js/screens/help.js',
   './js/screens/post-ui.js',
   './js/screens/project.js',
+  './js/screens/track-view.js',
+  './js/edit-ops.js',
   './js/screens/projects.js',
   './js/screens/quick.js',
   './js/screens/recorder.js',

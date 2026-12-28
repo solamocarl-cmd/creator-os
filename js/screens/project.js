@@ -32,6 +32,8 @@ import { trimClip } from '../review.js';
 import { safeZonesBar, mixerPanel, revisionsPanel, headlinePanel } from './editor-tools.js';
 import { importFiles } from './footage.js';
 import { findFocus } from '../face.js';
+import { createTrackView } from './track-view.js';
+import { splitClip, deleteClip, duplicateClip } from '../edit-ops.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -504,7 +506,66 @@ async function timelineTab(body, project, { show }) {
     if (selected && !findClip(tl, selected)) selected = null;
     await commit(message, { history: true });
   }
-  const tracksEl = h('div', { class: 'tl' });
+  // The tracks, phone-editor style (track-view.js): the playhead in the middle, swipe and pinch,
+  // pictures and sound on the clips, handles to trim, drag to move, snapping.
+  const view = createTrackView({
+    rate: r,
+    getTimeline: () => tl,
+    getAssets: () => amap,
+    getSelected: () => selected,
+    select: (id) => {
+      selected = id;
+      paintTracks();
+      paintInspector();
+    },
+    seek: (f) => playerReady && player.seek(f),
+    preview: (f) => playerReady && player.seek(f),
+    frame: () => (playerReady ? player.frame : 0),
+    playing: () => playerReady && player.playing,
+    pause: () => playerReady && player.playing && playBtn.click(),
+    labelOf: (t, c) => {
+      const a = c.assetId ? amap.get(c.assetId) : null;
+      return t.id === 'captions' ? c.text || c.title || 'Caption' : t.id === 'fx' ? addonById(c.addon)?.label || c.title || 'Animation' : c.title || a?.title || 'Clip';
+    },
+    onClipTap: (t, c) => {
+      selected = c.id;
+      if (!player.playing && !(player.frame >= c.start && player.frame < clipEnd(c))) player.seek(seekFor(t.id, c));
+      paintTracks();
+      paintInspector();
+    },
+    getMark: () => markRange,
+    apply: async (next, message, { select: id } = {}) => {
+      tl = next;
+      if (id !== undefined) selected = findClip(tl, id) ? id : null;
+      await commit(message);
+    },
+    split: () => {
+      const f = selected ? findClip(tl, selected) : null;
+      const inside = f && player.frame > f.clip.start && player.frame < clipEnd(f.clip);
+      const target = inside ? f : (() => {
+        const m = getTrack(tl, 'main').clips.find((c) => player.frame > c.start && player.frame < clipEnd(c));
+        return m ? { track: getTrack(tl, 'main'), clip: m } : null;
+      })();
+      if (target) return split(target.track, target.clip);
+    },
+    remove: () => removeSelected(),
+    duplicate: async () => {
+      if (!selected) return;
+      const res = duplicateClip(tl, selected);
+      tl = res.timeline;
+      selected = res.id;
+      await commit('Duplicated');
+    },
+  });
+  const tracksEl = view.el;
+  let playerReady = false;
+  async function removeSelected() {
+    const f = selected ? findClip(tl, selected) : null;
+    if (!f) return;
+    selected = null;
+    tl = deleteClip(tl, f.clip.id);
+    await commit(f.track.id === 'main' ? 'Shot removed. Everything after it moved up, with its captions' : 'Clip removed');
+  }
   const inspector = h('div', { class: 'panel inspector' });
 
   // Format and framing, right at the preview: any ratio, and how pictures that don't match it
@@ -681,7 +742,8 @@ async function timelineTab(body, project, { show }) {
           tl = res.timeline;
           await commit(`${res.added} captions from the transcript. Hand-made captions were kept.`);
         } }, 'Captions from transcript'))),
-    h('div', { class: 'tl-scroll' }, tracksEl),
+    view.toolbar,
+    tracksEl,
     h('p', { class: 'small muted tl-drop-hint' }, 'Drop videos or music here: on a track at the moment you want, or on the main track to add a shot at the end.'),
     mixer.el);
   body.append(
@@ -712,9 +774,9 @@ async function timelineTab(body, project, { show }) {
     tcNow.textContent = formatTimecode(f, r);
     scrub.value = f;
     refreshSplit();
-    const ph = tracksEl.querySelector('.playhead');
-    if (ph) ph.style.left = `${(f / Math.max(1, total())) * 100}%`;
+    view.setTime(f);
   } });
+  playerReady = true;
   const total = () => Math.max(1, timelineDuration(tl));
   player.statusFor = (id) => {
     const a = amap.get(id);
@@ -989,14 +1051,9 @@ async function timelineTab(body, project, { show }) {
 
   // The marked part for a revision, over the tracks.
   function paintMark() {
-    const lane = tracksEl.querySelector('.tl-lane-overlay');
-    if (!lane) return;
-    lane.querySelector('.tl-mark')?.remove();
-    if (!markRange) return;
-    const T = total();
-    const w = Math.max(0.4, ((markRange.to - markRange.from) / T) * 100);
-    lane.append(h('div', { class: 'tl-mark', id: 'tl-mark', style: { left: `${(markRange.from / T) * 100}%`, width: `${w}%` } }));
+    view.paint();
   }
+
 
   // Drag videos or music from your computer straight onto the tracks.
   function dropTarget(e) {
@@ -1004,10 +1061,7 @@ async function timelineTab(body, project, { show }) {
     const idx = row ? [...tracksEl.querySelectorAll('.tl-row:not(.tl-ruler):not(.tl-overlay)')].indexOf(row) : -1;
     const lane = row?.querySelector('.tl-lane');
     let frame = player.frame;
-    if (lane) {
-      const rect = lane.getBoundingClientRect();
-      frame = Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))) * total());
-    }
+    if (lane) frame = Math.min(total(), view.frameAtClientX(e.clientX));
     return { trackId: idx >= 0 ? tl.tracks[idx]?.id : null, frame };
   }
   function onTracksDragOver(e) {
@@ -1086,44 +1140,7 @@ async function timelineTab(body, project, { show }) {
     const T = total();
     scrub.max = String(T - 1);
     tcTotal.textContent = formatTimecode(T, r);
-    tracksEl.replaceChildren();
-    // Ruler
-    const ruler = h('div', { class: 'tl-row tl-ruler' }, h('div', { class: 'tl-label' }), h('div', { class: 'tl-lane' }));
-    const lane0 = ruler.lastChild;
-    const totalSec = framesToSeconds(T, r);
-    const stepSec = [1, 2, 5, 10, 15, 30, 60].find((s) => totalSec / s <= 10) || 120;
-    for (let s = 0; s <= totalSec - stepSec * 0.4; s += stepSec) {
-      lane0.append(h('span', { class: 'tick mono', style: { left: `${(secondsToFrames(s, r) / T) * 100}%` } }, `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`));
-    }
-    tracksEl.append(ruler);
-    for (const t of tl.tracks) {
-      const lane = h('div', { class: 'tl-lane', onclick: (e) => {
-        if (e.target !== lane) return;
-        const rect = lane.getBoundingClientRect();
-        player.seek(Math.round(((e.clientX - rect.left) / rect.width) * T));
-      } });
-      for (const c of t.clips) {
-        const a = c.assetId ? amap.get(c.assetId) : null;
-        const label = t.id === 'captions' ? c.text || c.title : t.id === 'fx' ? addonById(c.addon)?.label || c.title || 'Animation' : c.title || a?.title || 'Clip';
-        lane.append(h('button', {
-          class: `clip clip-${t.id}${c.id === selected ? ' selected' : ''}${t.clips.some((o) => o !== c && o.start < clipEnd(c) && c.start < clipEnd(o)) ? ' overlap' : ''}${trackInfo(t.id).media && !c.assetId ? ' placeholder' : ''}`,
-          style: { left: `${(c.start / T) * 100}%`, width: `${Math.max(0.6, (c.duration / T) * 100)}%` },
-          title: `${label} · ${formatTimecode(c.start, r)}–${formatTimecode(clipEnd(c), r)}`,
-          'aria-pressed': String(c.id === selected),
-          onclick: () => {
-            selected = c.id;
-            if (!player.playing) player.seek(seekFor(t.id, c));
-            paintTracks();
-            paintInspector();
-          },
-        }, h('span', null, label)));
-      }
-      tracksEl.append(h('div', { class: 'tl-row' }, h('div', { class: 'tl-label' }, trackInfo(t.id).name), lane));
-    }
-    const ph = h('div', { class: 'playhead', 'aria-hidden': 'true' });
-    ph.style.left = `${(player.frame / T) * 100}%`;
-    tracksEl.append(h('div', { class: 'tl-row tl-overlay' }, h('div', { class: 'tl-label' }), h('div', { class: 'tl-lane-overlay' }, ph)));
-    paintMark();
+    view.paint();
   }
 
   function paintInspector() {
@@ -1278,17 +1295,7 @@ async function timelineTab(body, project, { show }) {
       h('div', { class: 'form' }, rows),
       h('div', { class: 'actions' },
         splitBtn,
-        h('button', { class: 'btn btn-small btn-danger-ghost', onclick: async () => {
-          selected = null;
-          if (track.id === 'main') {
-            // No hole: its captions and cutaways go with it and the rest moves up.
-            tl = removeMainClip(tl, clip.id);
-            await commit('Shot removed. Everything after it moved up, with its captions');
-            return;
-          }
-          track.clips = track.clips.filter((c) => c !== clip);
-          await commit('Clip removed');
-        } }, 'Remove clip')));
+        h('button', { class: 'btn btn-small btn-danger-ghost', onclick: () => removeSelected() }, 'Remove clip')));
   }
 
   // What the inspector shows for an animation: which one, where it sits, how big, mirrored.
@@ -1357,19 +1364,10 @@ async function timelineTab(body, project, { show }) {
   });
 
   async function split(track, clip) {
-    const f = player.frame;
-    if (!(f > clip.start && f < clipEnd(clip))) return;
-    const first = f - clip.start;
-    const second = { ...clip, id: uid('c'), title: `${clip.title || 'Clip'} (2)`, start: f, duration: clipEnd(clip) - f, suggestionId: null };
-    if (clip.assetId) {
-      const a = amap.get(clip.assetId);
-      const cut = clip.srcIn + convertFrames(first, r, a.rate);
-      second.srcIn = cut;
-      clip.srcOut = cut;
-    }
-    clip.duration = first;
-    track.clips.push(second);
-    selected = second.id;
+    const res = splitClip(tl, clip.id, player.frame, { rate: r, assets: amap });
+    if (!res.id) return;
+    tl = res.timeline;
+    selected = res.id;
     await commit('Split');
   }
 
@@ -1499,6 +1497,7 @@ async function timelineTab(body, project, { show }) {
   document.addEventListener('keydown', onSpace);
   return () => {
     document.removeEventListener('keydown', onSpace);
+    view.destroy();
     player.destroy();
   };
 }
