@@ -152,7 +152,7 @@ let rejectKey = false; // Anthropic answers 401 (a wrong or revoked key)
   await settle(page, 700);
   await seekSec(2.2);
   const white = await page.$eval('.preview-canvas', (c) => {
-    const d = c.getContext('2d').getImageData(Math.round(c.width * 0.3), Math.round(c.height * 0.66), Math.round(c.width * 0.4), Math.round(c.height * 0.08)).data;
+    const d = c.getContext('2d').getImageData(Math.round(c.width * 0.35), Math.round(c.height * 0.59), Math.round(c.width * 0.3), Math.round(c.height * 0.06)).data; // chest height, like the reference
     let n = 0;
     for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) n++;
     return n / (d.length / 4);

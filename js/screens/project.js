@@ -533,7 +533,14 @@ async function timelineTab(body, project, { show }) {
       paintTracks();
       paintInspector();
     },
-    getMark: () => markRange,
+    // The I/O mark is set up further down; the tracks can paint before that.
+    getMark: () => {
+      try {
+        return markRange;
+      } catch {
+        return null;
+      }
+    },
     apply: async (next, message, { select: id } = {}) => {
       tl = next;
       if (id !== undefined) selected = findClip(tl, id) ? id : null;
