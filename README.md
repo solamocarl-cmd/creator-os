@@ -1,4 +1,4 @@
-# Creator OS 4.6.0
+# Creator OS 4.7.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,25 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.7: fix the edit yourself, fast
+
+- **Export video in the editor.** Under the player: the MP4 is made right there, in this browser, and
+  downloaded, then shown with Share and Download again. Exporting the same edit again is instant
+  (the last export is kept, one per project), and when only pictures, captions or graphics changed
+  the sound isn't mixed again.
+- **A real mixer.** Voice, B-roll sound and Music & effects up to 200%, **M** to mute a group and
+  **S** to hear only it, music fades in and out (0.5 to 3 s), and fades on any audio clip. The
+  waveform on the tracks follows the levels and turns red where the sound is loud enough to
+  distort. The preview, the browser export and the FFmpeg worker all play the same mix.
+- **Delete left / Delete right** of the playhead (**Q** / **W**), like CapCut: on the main track the
+  rest of the edit closes up, with its captions and sounds.
+- **Style one caption.** Select a caption: its own style, font, text and highlight colour, outline
+  and size, and arrows to move it. **Use this spot for every caption** makes its place everyone's;
+  **Use this style for every caption** copies its look. Every caption can also move left or right
+  in Finishing touches.
+- **Voice notes.** In Revisions, tap **Voice note** (or press **V**) and say what to change, in
+  English or Filipino. It's written into the note at the playhead; check it and Add.
 
 ## New in 4.6: motion graphics like the creators you follow
 

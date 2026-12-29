@@ -1,7 +1,8 @@
 // Editor tools on the Timeline tab, next to the preview and the tracks:
 // - Safe zones: TikTok, Reels or Shorts guides over the preview, and a check that nothing
 //   (captions, cards, animations, your handle) sits under the app's buttons or description.
-// - Mixer: Voice, B-roll sound and Music & effects levels, as one step you can undo.
+// - Mixer: Voice, B-roll sound and Music & effects levels up to 200%, mute and solo, and
+//   music fades, each one step you can undo.
 // - Revisions: mark a part of the timeline, say what to change, collect them, apply them all
 //   in one step. The app does the common ones itself; Claude does the rest with your key.
 
@@ -16,7 +17,9 @@ import { hasClaudeKey, reviewWithClaude, writeHeadlines } from '../ai-claude.js'
 import { getTrack, editDuration } from '../timeline.js';
 import { framesToSeconds, secondsToFrames, formatSeconds } from '../time.js';
 import { lookFor } from '../look.js';
+import { flagsOf, setFlags, setMusicFades, isMusic, FADE_CHOICES } from '../mix.js';
 import { uid } from '../db.js';
+import { voiceNoteMode, startVoiceNote, VOICE_LANGS } from '../voice-note.js';
 
 const PLATFORM_KEY = 'creatorOs.safePlatform';
 const GUIDES_KEY = 'creatorOs.safeGuides';
@@ -115,17 +118,17 @@ export function setMix(tl, group, level) {
   const next = structuredClone(tl);
   next.mix = { voice: 1, broll: 1, music: 1, ...(next.mix || {}) };
   const old = next.mix[group] ?? 1;
-  const v = Math.max(0, Math.min(1.5, Math.round(level * 100) / 100));
+  const v = Math.max(0, Math.min(2, Math.round(level * 100) / 100));
   for (const c of getTrack(next, groupTrack[group])?.clips || []) {
     if (!c.assetId) continue;
     const vol = c.volume ?? 1;
-    c.volume = old > 0 ? Math.max(0, Math.min(1.5, Math.round((vol * v) / old * 100) / 100)) : v;
+    c.volume = old > 0 ? Math.max(0, Math.min(2, Math.round((vol * v) / old * 100) / 100)) : v;
   }
   next.mix[group] = v;
   return next;
 }
 
-/** ctx: { timeline() → tl, apply(tl, message) → Promise }. Returns { el, repaint() }. */
+/** ctx: { timeline() → tl, rate, apply(tl, message) → Promise }. Returns { el, repaint() }. */
 export function mixerPanel(ctx) {
   const rows = h('div', { class: 'mixer-rows' });
   let repaint = function paintRows() {
@@ -134,13 +137,31 @@ export function mixerPanel(ctx) {
     rows.replaceChildren(...MIX_GROUPS.map(([id, label, hint]) => {
       const n = (getTrack(tl, groupTrack[id])?.clips || []).filter((c) => c.assetId).length;
       const out = h('output', { class: 'mono small' }, `${Math.round(mix[id] * 100)}%`);
-      const input = h('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: mix[id], id: `mix-${id}`, 'aria-label': label, disabled: !n });
+      const input = h('input', { type: 'range', min: 0, max: 2, step: 0.05, value: mix[id], id: `mix-${id}`, 'aria-label': label, disabled: !n });
       input.addEventListener('input', () => (out.textContent = `${Math.round(Number(input.value) * 100)}%`));
       input.addEventListener('change', () => ctx.apply(setMix(ctx.timeline(), id, Number(input.value)), `${label} at ${Math.round(Number(input.value) * 100)}%. Undo takes it back.`));
       input.addEventListener('dblclick', () => ctx.apply(setMix(ctx.timeline(), id, 1), `${label} back to 100%.`));
-      return h('div', { class: 'mixer-row' }, h('label', { for: `mix-${id}`, title: hint }, label), input, out, h('span', { class: 'small muted' }, n ? `${n} clip${n === 1 ? '' : 's'}` : 'none'));
+      const f = flagsOf(tl, id);
+      const flag = (key, text, title) => h('button', {
+        type: 'button', class: `btn btn-small mix-flag mix-${key}${f[key] ? ' on' : ''}`, id: `mix-${key}-${id}`, title, disabled: !n,
+        'aria-pressed': f[key] ? 'true' : 'false',
+        onclick: () => ctx.apply(setFlags(ctx.timeline(), id, { [key]: !f[key] }), f[key] ? `${label}: ${key === 'mute' ? 'sound back on' : 'solo off'}. Undo takes it back.` : `${label}: ${key === 'mute' ? 'muted' : 'solo, everything else is quiet'}. Undo takes it back.`),
+      }, text);
+      return h('div', { class: `mixer-row${f.mute ? ' muted' : ''}` }, h('label', { for: `mix-${id}`, title: hint }, label), input, out,
+        flag('mute', 'M', `Mute ${label.toLowerCase()}`), flag('solo', 'S', `Solo: hear only ${label.toLowerCase()}`),
+        h('span', { class: 'small muted' }, n ? `${n} clip${n === 1 ? '' : 's'}` : 'none'));
     }));
+    // Music fades: on the soundtrack and any music on the audio track.
+    const music = (getTrack(tl, 'audio')?.clips || []).filter((c) => isMusic(c, ctx.rate));
+    const cur = (k) => String(music.find((c) => c[k] > 0)?.[k] || 0);
+    const fadeSel = (k, label) => {
+      const sel = select(FADE_CHOICES.map((v) => [String(v), v ? `${v} s` : 'None']), cur(k), { id: `mix-${k}`, disabled: !music.length, 'aria-label': label });
+      sel.addEventListener('change', () => ctx.apply(setMusicFades(ctx.timeline(), ctx.rate, { [k]: Number(sel.value) }), Number(sel.value) ? `Music ${k === 'fadeIn' ? 'fades in' : 'fades out'} over ${sel.value} s. Undo takes it back.` : `No music ${k === 'fadeIn' ? 'fade-in' : 'fade-out'}. Undo takes it back.`));
+      return h('label', { class: 'small' }, `${label} `, sel);
+    };
+    fades.replaceChildren(fadeSel('fadeIn', 'Music fade in'), fadeSel('fadeOut', 'Music fade out'));
   };
+  const fades = h('div', { class: 'mixer-fades control-group', id: 'mixer-fades' });
   const clean = h('input', { type: 'checkbox', id: 'voice-clean' });
   clean.addEventListener('change', () => {
     const next = structuredClone(ctx.timeline());
@@ -157,7 +178,8 @@ export function mixerPanel(ctx) {
   const el = h('div', { class: 'mixer', id: 'mixer' }, h('h3', { class: 'small strong' }, 'Mixer'),
     h('label', { class: 'check voice-clean' }, clean, ' Clean up my voice', h('span', { class: 'small muted' }, ' (less rumble and room noise between words, clearer, an even level)')),
     rows,
-    h('p', { class: 'small muted' }, 'Moves every clip of the group together; double-click a slider for 100%. Music still dips while you talk.'));
+    fades,
+    h('p', { class: 'small muted' }, 'A slider moves every clip of the group together, up to 200%; double-click it for 100%. M mutes a group, S plays only that group. The waveform on the tracks follows, and turns red where the sound is loud enough to distort. Music still dips while you talk.'));
   return { el, repaint };
 }
 
@@ -250,6 +272,44 @@ export function revisionsPanel(ctx) {
     clearMark();
     await save();
   }
+  // Voice note: say the revision instead of typing it. It is written into the note at the
+  // playhead (or the marked part); stop, check it, Add. Like typing, nothing changes until Add.
+  const mode = voiceNoteMode();
+  const langSel = select(VOICE_LANGS, localStorage.getItem('creatorOS.voiceLang') || (navigator.language?.startsWith('fil') || navigator.language?.startsWith('tl') ? 'fil-PH' : 'en-US'), { id: 'rev-voice-lang', 'aria-label': 'Language of the voice note' });
+  langSel.addEventListener('change', () => localStorage.setItem('creatorOS.voiceLang', langSel.value));
+  const micBtn = h('button', { type: 'button', class: 'btn btn-small rev-mic', id: 'rev-voice', disabled: !mode, title: mode ? 'Say the revision (V)' : 'This browser can\'t record a voice note. Type it instead.', 'aria-pressed': 'false' }, '🎙 Voice note');
+  const voiceState = h('span', { class: 'small muted', id: 'rev-voice-state', 'aria-live': 'polite' });
+  let listening = null;
+  let before = '';
+  function toggleVoice() {
+    if (!mode) return toast('This browser can\'t record a voice note. Type it instead.', 'error', 4000);
+    if (listening) {
+      listening.stop();
+      return;
+    }
+    if (mark.from === null) markText.textContent = `At ${formatSeconds(sec(ctx.playhead()))}`;
+    before = note.value.trim();
+    micBtn.setAttribute('aria-pressed', 'true');
+    micBtn.classList.add('on');
+    micBtn.textContent = '■ Stop';
+    listening = startVoiceNote({
+      lang: langSel.value,
+      onText: (text) => (note.value = [before, text].filter(Boolean).join(' ')),
+      onState: (st, message) => {
+        voiceState.textContent = st === 'listening' ? 'Listening… say what should change, then Stop.' : st === 'writing' ? message : st === 'error' ? message : note.value.trim() ? 'Check it, then Add.' : 'Nothing heard. Try again, or type it.';
+        voiceState.className = `small ${st === 'error' ? 'error-text' : 'muted'}`;
+        if (st === 'done' || st === 'error') {
+          listening = null;
+          micBtn.setAttribute('aria-pressed', 'false');
+          micBtn.classList.remove('on');
+          micBtn.textContent = '🎙 Voice note';
+          if (st === 'done' && note.value.trim()) note.focus();
+        }
+      },
+    });
+  }
+  micBtn.addEventListener('click', toggleVoice);
+
   async function remove(id) {
     project.revisions = project.revisions.filter((r) => r.id !== id);
     await save();
@@ -321,7 +381,7 @@ export function revisionsPanel(ctx) {
   paintList();
   const el = h('details', { class: 'panel revisions', id: 'revisions', open: true },
     h('summary', { class: 'panel-title' }, 'Revisions'),
-    h('p', { class: 'small muted' }, 'Mark a part of the timeline (I and O keys, or the buttons), say what to change, Add. Collect all your notes, then apply them all at once: one step, one Undo.'),
+    h('p', { class: 'small muted' }, 'Mark a part of the timeline (I and O keys, or the buttons), say what to change (type it, or tap Voice note and say it: V), Add. Collect all your notes, then apply them all at once: one step, one Undo.'),
     h('div', { class: 'rev-mark-row' },
       h('button', { type: 'button', class: 'btn btn-small', id: 'rev-in', onclick: markIn, title: 'Mark in (I)' }, 'Mark in'),
       h('button', { type: 'button', class: 'btn btn-small', id: 'rev-out', onclick: markOut, title: 'Mark out (O)' }, 'Mark out'),
@@ -329,8 +389,9 @@ export function revisionsPanel(ctx) {
       h('button', { type: 'button', class: 'btn btn-small btn-ghost', onclick: clearMark }, 'Clear'),
       markText),
     h('div', { class: 'rev-add-row' }, note, h('button', { type: 'button', class: 'btn btn-small', id: 'rev-add', onclick: add }, 'Add')),
+    h('div', { class: 'rev-voice-row control-group' }, micBtn, langSel, voiceState),
     list, h('div', { class: 'row-actions' }, applyBtn), status);
-  return { el, markIn, markOut, refresh: paintList };
+  return { el, markIn, markOut, toggleVoice, refresh: paintList };
 }
 
 // ---- The headline (the hook at the top) ---------------------------------------------------

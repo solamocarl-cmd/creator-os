@@ -8,6 +8,7 @@ import { timelineDuration, activeClipsAt, sourceSecondsAt } from './timeline.js'
 import { drawOverlays, overlaysAt, lookFor, loadLookFonts, chapterAlpha } from './look.js';
 import { onAddonReady, preloadAddons } from './addons.js';
 import { gradeCanvas } from './picture.js';
+import { clipGain, fadeAt } from './mix.js';
 
 export function wrapCaption(ctx, text, maxWidth) {
   const words = String(text).replace(/\s+/g, ' ').trim().split(' ');
@@ -256,6 +257,12 @@ export class TimelinePlayer {
     for (const rec of this.els.values()) this.route(rec);
   }
 
+  // How loud a clip plays at a frame: its volume, its track's level (mute, solo) and its fades.
+  gainAt(trackId, c, frame) {
+    const r = this.project.rate;
+    return clipGain(this.timeline, trackId, c) * fadeAt(c, framesToSeconds(frame - c.start, r), framesToSeconds(c.duration, r));
+  }
+
   // Which element plays what at a frame.
   plan(frame) {
     const active = activeClipsAt(this.timeline, frame);
@@ -267,13 +274,13 @@ export class TimelinePlayer {
       const rec = this.els.get(c.assetId);
       const t = sourceSecondsAt(c, frame, r, rec.asset.rate);
       const isMain = (active.main || []).includes(c);
-      want.set(c.assetId, { t, volume: isMain ? c.volume ?? 1 : 0, clip: c });
+      want.set(c.assetId, { t, volume: isMain ? this.gainAt('main', c, frame) : 0, clip: c });
     }
     for (const c of active.audio || []) {
       if (!c.assetId || !this.els.has(c.assetId)) continue;
       const rec = this.els.get(c.assetId);
       const prev = want.get(c.assetId);
-      want.set(c.assetId, { t: sourceSecondsAt(c, frame, r, rec.asset.rate), volume: (prev?.volume || 0) + (c.volume ?? 1), clip: c });
+      want.set(c.assetId, { t: sourceSecondsAt(c, frame, r, rec.asset.rate), volume: (prev?.volume || 0) + this.gainAt('audio', c, frame), clip: c });
     }
     this.planFrame = frame;
     // A split B-roll keeps you on screen: the main clip under it is drawn in the bottom half.

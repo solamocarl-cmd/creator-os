@@ -12,6 +12,7 @@ import { voiceClean, voiceChain, gateSamples } from './voice.js';
 import { overlaysAt, lookFor, loadLookFonts } from './look.js';
 import { preloadAddons } from './addons.js';
 import { normalize } from './loudness.js';
+import { clipGain, fadesOf } from './mix.js';
 import { openVideo, closeVideo, seek } from './media.js';
 
 const SR = 48000;
@@ -118,6 +119,16 @@ async function decodeRange(src, start, end) {
   return out;
 }
 
+// The last render's finished sound (one, kept for this session): a render again with the same
+// sound skips decoding and mixing. The key is everything the mix depends on.
+let lastMix = null;
+export function audioKey(timeline, rate, total, settings = {}) {
+  const pick = (id) => (timeline.tracks.find((t) => t.id === id)?.clips || [])
+    .filter((c) => c.assetId)
+    .map((c) => [c.assetId, c.srcIn, c.start, c.duration, c.volume ?? 1, c.fadeIn || 0, c.fadeOut || 0]);
+  return JSON.stringify([rate.num, rate.den, total, pick('main'), pick('audio'), timeline.mixFlags || null, timeline.voice || null, settings.loudnessTarget, settings.truePeak]);
+}
+
 // Offline mix: main clips' own sound plus the audio track. B-roll is silent, as in the worker.
 async function mixAudio(timeline, rate, totalSec, sources, onStep) {
   const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: Math.max(1, Math.ceil(totalSec * SR)), sampleRate: SR });
@@ -129,7 +140,7 @@ async function mixAudio(timeline, rate, totalSec, sources, onStep) {
   const clips = [
     ...(timeline.tracks.find((t) => t.id === 'main')?.clips || []),
     ...(timeline.tracks.find((t) => t.id === 'audio')?.clips || []),
-  ].filter((c) => c.assetId && sources.get(c.assetId)?.audio && (c.volume ?? 1) > 0);
+  ].filter((c) => c.assetId && sources.get(c.assetId)?.audio && clipGain(timeline, mainIds.has(c.id) ? 'main' : 'audio', c) > 0);
   let i = 0;
   for (const c of clips) {
     onStep(i++ / Math.max(1, clips.length));
@@ -143,11 +154,14 @@ async function mixAudio(timeline, rate, totalSec, sources, onStep) {
     const node = new AudioBufferSourceNode(ctx, { buffer: buf });
     const gain = new GainNode(ctx, { gain: 0 });
     const t0 = framesToSeconds(c.start, rate);
-    const v = c.volume ?? 1;
-    // 4 ms fades at each cut avoid clicks.
+    const v = clipGain(timeline, mainIds.has(c.id) ? 'main' : 'audio', c);
+    // 4 ms fades at each cut avoid clicks; the clip's own fades (the mixer) are longer.
+    const { fadeIn, fadeOut } = fadesOf(c, dur);
+    const fi = Math.max(0.004, fadeIn);
+    const fo = Math.max(0.004, fadeOut);
     gain.gain.setValueAtTime(0, t0);
-    gain.gain.linearRampToValueAtTime(v, t0 + 0.004);
-    gain.gain.setValueAtTime(v, Math.max(t0 + 0.004, t0 + dur - 0.004));
+    gain.gain.linearRampToValueAtTime(v, t0 + fi);
+    gain.gain.setValueAtTime(v, Math.max(t0 + fi, t0 + dur - fo));
     gain.gain.linearRampToValueAtTime(0, t0 + dur);
     node.connect(gain).connect(isVoice ? voiceBus : ctx.destination);
     node.start(t0, 0, dur);
@@ -190,18 +204,29 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
     if (signal?.aborted) throw new DOMException('Render cancelled', 'AbortError');
   };
 
-  // 1. Audio first: it is small, and loudness must be measured on the whole mix.
-  onProgress(0.01, 'Mixing audio');
-  let mix;
-  try {
-    mix = await mixAudio(timeline, rate, totalSec, sources, (f) => onProgress(0.01 + f * 0.09, 'Mixing audio'));
-    check();
-  } catch (e) {
-    for (const src of sources.values()) closeSource(src);
-    throw e;
+  // 1. Audio first: it is small, and loudness must be measured on the whole mix. A render
+  // again where only pictures, captions or graphics changed reuses the last mix.
+  const aKey = audioKey(timeline, rate, total, s);
+  let chans;
+  let loud;
+  if (lastMix?.key === aKey) {
+    onProgress(0.1, 'The sound is unchanged since the last render: reusing its mix');
+    chans = lastMix.chans.map((c) => c.slice());
+    loud = lastMix.loud;
+  } else {
+    onProgress(0.01, 'Mixing audio');
+    let mix;
+    try {
+      mix = await mixAudio(timeline, rate, totalSec, sources, (f) => onProgress(0.01 + f * 0.09, 'Mixing audio'));
+      check();
+    } catch (e) {
+      for (const src of sources.values()) closeSource(src);
+      throw e;
+    }
+    chans = [mix.getChannelData(0), mix.getChannelData(1)];
+    loud = normalize(chans, SR, { target: s.loudnessTarget, peakDb: s.truePeak });
+    lastMix = { key: aKey, chans: chans.map((c) => c.slice()), loud };
   }
-  const chans = [mix.getChannelData(0), mix.getChannelData(1)];
-  const loud = normalize(chans, SR, { target: s.loudnessTarget, peakDb: s.truePeak });
   onProgress(0.12, 'Encoding video');
 
   // 2. Encoder and muxer.
@@ -217,7 +242,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
   let audioSent = 0;
   const sendAudioUntil = async (sec) => {
     if (!audioSource) return;
-    const end = Math.min(mix.length, Math.round(sec * SR));
+    const end = Math.min(chans[0].length, Math.round(sec * SR));
     while (audioSent < end) {
       const n = Math.min(SR, end - audioSent);
       const b = new AudioBuffer({ length: n, sampleRate: SR, numberOfChannels: 2 });

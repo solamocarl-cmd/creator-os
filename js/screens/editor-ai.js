@@ -11,7 +11,7 @@ import { reviewEdit, applyFix, actionsToFixes, editSheet, AREAS } from '../revie
 import { hasClaudeKey, reviewWithClaude } from '../ai-claude.js';
 import { formatSeconds, secondsToFrames, framesToSeconds } from '../time.js';
 import { editDuration } from '../timeline.js';
-import { lookFor, captionPlace, CAPTION_SIZE_RANGE, CAPTION_Y_RANGE } from '../look.js';
+import { lookFor, captionPlace, CAPTION_SIZE_RANGE, CAPTION_Y_RANGE, CAPTION_X_RANGE } from '../look.js';
 import { styleChooser } from './styles-ui.js';
 import { styleLook } from '../edit-styles.js';
 import { pictureOf, isNeutral, PICTURE_PRESETS, PICTURE_RANGE, DEFAULT_PICTURE, describePicture } from '../picture.js';
@@ -235,6 +235,14 @@ export function finishingPanel(ctx) {
   const picNote = h('p', { class: 'small muted', id: 'pic-note' });
   const size = h('input', { type: 'range', min: CAPTION_SIZE_RANGE[0], max: CAPTION_SIZE_RANGE[1], step: 0.05, id: 'cap-size', 'aria-label': 'Caption size' });
   const ypos = h('input', { type: 'range', min: CAPTION_Y_RANGE[0], max: CAPTION_Y_RANGE[1], step: 0.01, id: 'cap-y', 'aria-label': 'Caption height' });
+  const xpos = h('input', { type: 'range', min: CAPTION_X_RANGE[0], max: CAPTION_X_RANGE[1], step: 0.01, id: 'cap-x', 'aria-label': 'Caption left or right' });
+  const xOut = h('output', { class: 'mono small' });
+  const xText = (v) => (Math.abs(v) < 0.005 ? 'centre' : v < 0 ? `${Math.round(-v * 100)}% left` : `${Math.round(v * 100)}% right`);
+  xpos.addEventListener('input', () => {
+    xOut.textContent = xText(Number(xpos.value));
+    ctx.live({ captionX: Number(xpos.value) });
+  });
+  xpos.addEventListener('change', () => ctx.save({ captionX: Number(xpos.value) }, `Captions ${xText(Number(xpos.value))}`));
   const sizeOut = h('output', { class: 'mono small' });
   const yOut = h('output', { class: 'mono small' });
   const yText = (v) => (Math.abs(v) < 0.005 ? 'usual' : v < 0 ? `${Math.round(-v * 100)}% higher` : `${Math.round(v * 100)}% lower`);
@@ -266,6 +274,8 @@ export function finishingPanel(ctx) {
     ypos.value = place.y;
     sizeOut.textContent = `${Math.round(place.size * 100)}%`;
     yOut.textContent = yText(place.y);
+    xpos.value = place.x;
+    xOut.textContent = xText(place.x);
   }
   repaint();
   const row = (k) => h('label', { class: 'fin-row small' }, h('span', null, LABEL[k]), sliders[k], outs[k]);
@@ -281,7 +291,9 @@ export function finishingPanel(ctx) {
         h('h3', { class: 'small strong' }, 'Captions'),
         h('label', { class: 'fin-row small' }, h('span', null, 'Size'), size, sizeOut),
         h('label', { class: 'fin-row small' }, h('span', null, 'Height'), ypos, yOut),
-        h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-small', type: 'button', id: 'cap-reset', onclick: () => ctx.save({ captionSize: 1, captionY: 0 }, 'Captions back to their usual size and place') }, 'Usual size and place')),
+        h('label', { class: 'fin-row small' }, h('span', null, 'Left – right'), xpos, xOut),
+        h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-small', type: 'button', id: 'cap-reset', onclick: () => ctx.save({ captionSize: 1, captionY: 0, captionX: 0 }, 'Captions back to their usual size and place') }, 'Usual size and place')),
+        h('p', { class: 'small muted' }, 'This moves every caption. To style or move one caption on its own, select it on the tracks.'),
         h('p', { class: 'small muted' }, 'Title and end cards stay put. To trim a shot by a single frame, select it: the clip panel has frame-by-frame buttons.'))));
   return { el, repaint };
 }

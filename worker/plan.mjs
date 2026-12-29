@@ -5,6 +5,7 @@ import { stableStringify } from '../js/timeline.js';
 import { DEFAULT_LOOK, inkOn, captionPlace } from '../js/look.js';
 import { pictureFilter } from '../js/picture.js';
 import { voiceClean, voiceFilters } from '../js/voice.js';
+import { clipGain, fadesOf } from '../js/mix.js';
 import { createHash } from 'node:crypto';
 
 export const DEFAULT_SETTINGS = {
@@ -176,7 +177,7 @@ export function buildPlan(pkg, media, opts = {}) {
     }
     base = next;
     step++;
-    if (track === 'main' && m.hasAudio) audioLabels.push(audioChain(idx, c, rate, frames, voiceClean(pkg.timeline)));
+    if (track === 'main' && m.hasAudio) audioLabels.push(audioChain(idx, c, rate, frames, voiceClean(pkg.timeline), 'main'));
   }
 
   for (const c of audioOnly) {
@@ -195,13 +196,17 @@ export function buildPlan(pkg, media, opts = {}) {
     audioLabels.push(audioChain(idx, c, rate, Math.min(c.duration, totalFrames - c.start)));
   }
 
-  function audioChain(idx, c, r, frames, voice = false) {
+  function audioChain(idx, c, r, frames, voice = false, track = 'audio') {
     const label = `a${audioLabels.length}`;
     const delayMs = Math.round((c.start * r.den * 1000) / r.num);
-    const vol = Math.max(0, Math.min(2, Number(c.volume ?? 1)));
+    const vol = clipGain(pkg.timeline, track, c);
+    // The mixer's fades, inside the clip (afade times are from the clip's own start).
+    const dur = Number(sec(frames, r));
+    const { fadeIn, fadeOut } = fadesOf(c, dur);
+    const fades = `${fadeIn > 0 ? `afade=t=in:st=0:d=${fadeIn},` : ''}${fadeOut > 0 ? `afade=t=out:st=${Number((dur - fadeOut).toFixed(6))}:d=${fadeOut},` : ''}`;
     filters.push(
       `[${idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
-      `atrim=end=${sec(frames, r)},asetpts=PTS-STARTPTS,${voice ? `${voiceFilters()},` : ''}volume=${vol},adelay=${delayMs}:all=1[${label}]`,
+      `atrim=end=${sec(frames, r)},asetpts=PTS-STARTPTS,${voice ? `${voiceFilters()},` : ''}volume=${vol},${fades}adelay=${delayMs}:all=1[${label}]`,
     );
     return label;
   }

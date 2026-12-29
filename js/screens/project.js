@@ -19,7 +19,7 @@ import {
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../soundtrack-build.js';
 import { MOODS, themeFor } from '../soundtrack.js';
-import { CAPTION_STYLES, ACCENTS, lookOf, lookFor, captionKeys, KIND_MOOD } from '../look.js';
+import { CAPTION_STYLES, ACCENTS, lookOf, lookFor, captionKeys, KIND_MOOD, CAPTION_FONTS, CAPTION_INKS, cleanCaptionStyle, captionPlace, CAPTION_X_RANGE, CAPTION_Y_RANGE, CAPTION_SIZE_RANGE } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
 import { ADDONS, ADDON_THUMBS, DEFAULT_ACCENT, addonById, addonPlacement, addonFrame, sheetCell, loadAddon, loadLayers, drawLayers, suggestAddons } from '../addons.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
@@ -33,8 +33,9 @@ import { safeZonesBar, mixerPanel, revisionsPanel, headlinePanel } from './edito
 import { importFiles } from './footage.js';
 import { findFocus } from '../face.js';
 import { createTrackView } from './track-view.js';
-import { splitClip, deleteClip, duplicateClip } from '../edit-ops.js';
+import { splitClip, deleteClip, duplicateClip, trimClip as trimEdge } from '../edit-ops.js';
 import { ICONS, iconFor } from '../icons.js';
+import { FADE_CHOICES } from '../mix.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -556,6 +557,26 @@ async function timelineTab(body, project, { show }) {
       })();
       if (target) return split(target.track, target.clip);
     },
+    // Q / W: cut away the part of the clip before or after the playhead (the picked clip, or
+    // the shot under the playhead). On the main track the rest of the edit closes up.
+    cutSide: async (side) => {
+      const f = selected ? findClip(tl, selected) : null;
+      const at = player.frame;
+      const inside = f && at > f.clip.start && at < clipEnd(f.clip);
+      const m = inside ? null : getTrack(tl, 'main').clips.find((c) => at > c.start && at < clipEnd(c));
+      const target = inside ? f : m ? { track: getTrack(tl, 'main'), clip: m } : null;
+      if (!target) return toast('Put the playhead inside a clip first.', 'error', 3000);
+      const { track, clip } = target;
+      const ctx = { rate: r, assets: amap };
+      tl = side === 'left' ? trimEdge(tl, clip.id, 'in', at, ctx) : trimEdge(tl, clip.id, 'out', at, ctx);
+      selected = clip.id;
+      const main = track.id === 'main';
+      await commit(side === 'left'
+        ? main ? 'Deleted the part before the playhead. The edit closed up.' : 'Deleted the part before the playhead'
+        : main ? 'Deleted the part after the playhead. The edit closed up.' : 'Deleted the part after the playhead');
+      // The shot now starts where the cut part began: the playhead goes there.
+      if (side === 'left') player.seek(findClip(tl, clip.id)?.clip.start ?? at);
+    },
     remove: () => removeSelected(),
     duplicate: async () => {
       if (!selected) return;
@@ -566,6 +587,18 @@ async function timelineTab(body, project, { show }) {
     },
   });
   const tracksEl = view.el;
+  // Export straight from the editor: the MP4 is made here, in this browser, and downloaded.
+  // Exporting the same edit again is instant; see export-ui.js.
+  const exportBtn = h('button', { class: 'btn btn-primary btn-small', id: 'tl-export', type: 'button', title: 'Make the MP4 of this edit and download it', onclick: async () => {
+    if (player.playing) playBtn.click();
+    exportBtn.disabled = true;
+    try {
+      const { exportVideo } = await import('./export-ui.js');
+      await exportVideo(project, tl, amap, { from: 'editor' });
+    } finally {
+      exportBtn.disabled = false;
+    }
+  } }, 'Export video');
   let playerReady = false;
   async function removeSelected() {
     const f = selected ? findClip(tl, selected) : null;
@@ -693,7 +726,7 @@ async function timelineTab(body, project, { show }) {
       await commit(message);
     },
   });
-  const mixer = mixerPanel({ timeline: () => tl, apply: (next, message) => applyEdit(next, message) });
+  const mixer = mixerPanel({ timeline: () => tl, rate: r, apply: (next, message) => applyEdit(next, message) });
   let markRange = null;
   const headline = headlinePanel({
     project,
@@ -761,7 +794,8 @@ async function timelineTab(body, project, { show }) {
       h('div', { class: 'tl-left' },
         h('section', { class: 'panel player', id: 'tl-player' }, canvasWrap,
           h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn)),
-          scrub),
+          scrub,
+          exportBtn),
         h('section', { class: 'panel tl-setup', id: 'tl-setup' }, frameRow, safe.el)),
       h('div', { class: 'tl-right' }, tracksPanel, inspector)),
     h('div', { class: 'tl-more', id: 'tl-more' },
@@ -875,7 +909,7 @@ async function timelineTab(body, project, { show }) {
       const L = lookOf(project);
       const brand = { captionStyle: L.captionStyle, accent: L.accent, handle: L.handle || '', emojis: L.emojis, keyWords: L.keyWords, punchText: L.punchText, progressBar: L.progressBar };
       // The finishing touches travel with your brand: the picture and the captions' size and height.
-      for (const k of ['picture', 'captionSize', 'captionY']) if (L[k] !== undefined) brand[k] = L[k];
+      for (const k of ['picture', 'captionSize', 'captionY', 'captionX']) if (L[k] !== undefined) brand[k] = L[k];
       const cur = await activeDna();
       await saveDnaVersion({ ...cur.prefs, look: brand }, 'Saved my caption look as my brand');
       brandNote.textContent = 'Saved. Every new video starts with this look. You can still change it per video.';
@@ -1153,6 +1187,69 @@ async function timelineTab(body, project, { show }) {
     view.paint();
   }
 
+  // One caption styled on its own: its style, font, colours, outline, size and place. Each
+  // change is one step you can undo. The place can then be used for every caption.
+  function captionStyler(clip, set) {
+    const cs = clip.cs || {};
+    const put = (patch, message) => set({ cs: cleanCaptionStyle({ ...cs, ...patch }) }, message);
+    const styleSel = select([['', 'The video’s style'], ...CAPTION_STYLES.filter(([id]) => id !== 'brand').map(([id, label]) => [id, label.split(':')[0]])], cs.style || '', { id: 'cs-style', 'aria-label': 'Caption style' });
+    styleSel.addEventListener('change', () => put({ style: styleSel.value || undefined }, 'Style changed for this caption'));
+    const fontSel = select(CAPTION_FONTS, cs.font || '', { id: 'cs-font', 'aria-label': 'Font' });
+    fontSel.addEventListener('change', () => put({ font: fontSel.value || undefined }, 'Font changed for this caption'));
+    const outlineSel = select([['', 'Normal'], ['thick', 'Thick'], ['none', 'None']], cs.outline || '', { id: 'cs-outline', 'aria-label': 'Outline' });
+    outlineSel.addEventListener('change', () => put({ outline: outlineSel.value || undefined }, 'Outline changed for this caption'));
+    const swatches = (key, label, colours) => h('div', { class: 'cs-swatches', role: 'group', 'aria-label': label, id: `cs-${key}` },
+      h('button', { type: 'button', class: `cs-swatch cs-auto${!cs[key] ? ' on' : ''}`, title: 'As the video', 'aria-pressed': String(!cs[key]), onclick: () => put({ [key]: undefined }, `${label}: as the video`) }, 'Auto'),
+      ...colours.map((c) => h('button', { type: 'button', class: `cs-swatch${cs[key] === c ? ' on' : ''}`, title: c, 'aria-label': `${label} ${c}`, 'aria-pressed': String(cs[key] === c), dataset: { colour: c }, style: { background: c }, onclick: () => put({ [key]: c }, `${label} changed for this caption`) })));
+    const size = h('input', { type: 'range', min: 0.6, max: 1.8, step: 0.05, value: cs.size || 1, id: 'cs-size', 'aria-label': 'Size of this caption' });
+    const sizeOut = h('output', { class: 'mono small' }, `${Math.round((cs.size || 1) * 100)}%`);
+    size.addEventListener('input', () => {
+      sizeOut.textContent = `${Math.round(size.value * 100)}%`;
+      clip.cs = cleanCaptionStyle({ ...cs, size: Number(size.value) });
+      player.redraw();
+    });
+    size.addEventListener('change', () => put({ size: Number(size.value) }, `This caption at ${Math.round(size.value * 100)}%`));
+    const STEP = 0.02;
+    const nudge = (dx, dy, label) => h('button', { type: 'button', class: 'btn btn-small cs-nudge', id: `cs-${label}`, title: `Move this caption ${label}`, 'aria-label': `Move this caption ${label}`,
+      onclick: () => put({ x: (cs.x || 0) + dx, y: (cs.y || 0) + dy }, `Moved this caption ${label}`) }, { left: '←', right: '→', up: '↑', down: '↓' }[label]);
+    const moved = !!(cs.x || cs.y || (cs.size && cs.size !== 1));
+    const styled = !!(cs.style || cs.font || cs.ink || cs.accent || cs.outline);
+    const allCaps = () => getTrack(tl, 'captions').clips.filter((c) => (!c.role || c.role === 'caption') && c.title !== 'Title card' && c.title !== 'Call to action');
+    const useSpot = h('button', { type: 'button', class: 'btn btn-small', id: 'cs-use-spot', disabled: !moved, onclick: async () => {
+      // This caption's place becomes where every caption sits; their own nudges are cleared.
+      const place = captionPlace(project.look);
+      const clampTo = ([a, b], v) => Math.max(a, Math.min(b, v));
+      project.look = { ...(project.look || {}),
+        captionX: clampTo(CAPTION_X_RANGE, place.x + (cs.x || 0)),
+        captionY: clampTo(CAPTION_Y_RANGE, place.y + (cs.y || 0)),
+        captionSize: clampTo(CAPTION_SIZE_RANGE, place.size * (cs.size || 1)) };
+      for (const c of allCaps()) if (c.cs) c.cs = cleanCaptionStyle({ ...c.cs, x: 0, y: 0, size: 1 });
+      await saveProject(project);
+      player.setProject(project);
+      finishing.repaint();
+      await commit('Every caption now sits in this spot');
+    } }, 'Use this spot for every caption');
+    const useStyle = h('button', { type: 'button', class: 'btn btn-small', id: 'cs-use-style', disabled: !styled, onclick: async () => {
+      const pick = { style: cs.style, font: cs.font, ink: cs.ink, accent: cs.accent, outline: cs.outline };
+      for (const c of allCaps()) c.cs = cleanCaptionStyle({ ...(c.cs || {}), ...pick });
+      await commit('Every caption now has this style');
+    } }, 'Use this style for every caption');
+    const reset = h('button', { type: 'button', class: 'btn btn-small btn-ghost', id: 'cs-reset', disabled: !clip.cs, onclick: () => set({ cs: undefined }, 'This caption looks like the others again') }, 'Like the others');
+    return h('details', { class: 'cs-panel', id: 'cs-panel', open: !!clip.cs },
+      h('summary', { class: 'small strong' }, 'Style this caption'),
+      h('div', { class: 'form' },
+        field('Style', styleSel),
+        field('Font', fontSel),
+        field('Text colour', swatches('ink', 'Text colour', CAPTION_INKS)),
+        field('Highlight colour', swatches('accent', 'Highlight colour', CAPTION_INKS.filter((c) => c !== '#FFFFFF' && c !== '#111111'))),
+        field('Outline', outlineSel),
+        field('Size', h('div', { class: 'range-row' }, size, sizeOut)),
+        field('Move', h('div', { class: 'control-group cs-move' }, nudge(-STEP, 0, 'left'), nudge(0, -STEP, 'up'), nudge(0, STEP, 'down'), nudge(STEP, 0, 'right'),
+          h('button', { type: 'button', class: 'btn btn-small', id: 'cs-centre', disabled: !(cs.x || cs.y), onclick: () => put({ x: 0, y: 0 }, 'This caption back in its place') }, 'Back in place')),
+          'Moves only this caption. Then you can use its spot for all of them.'),
+        h('div', { class: 'row-actions' }, useSpot, useStyle, reset)));
+  }
+
   function paintInspector() {
     inspector.replaceChildren();
     canvas.classList.toggle('can-move', !!(selected && findClip(tl, selected)?.track.id === 'fx'));
@@ -1265,6 +1362,7 @@ async function timelineTab(body, project, { show }) {
         big.addEventListener('change', () => set({ emph: big.checked || undefined }));
         rows.push(h('label', { class: 'check' }, big, ' Show big: the key word slams in (punch text)'));
       }
+      if (role === 'caption') rows.push(captionStyler(clip, set));
     }
     if (track.id === 'fx') rows.push(...animationControls(clip, set));
     if (track.id === 'main' || track.id === 'broll') {
@@ -1306,11 +1404,19 @@ async function timelineTab(body, project, { show }) {
       }
     }
     if (track.id === 'main' || track.id === 'audio') {
-      const vol = h('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: clip.volume ?? 1, 'aria-label': 'Volume' });
+      const vol = h('input', { type: 'range', min: 0, max: 2, step: 0.05, value: clip.volume ?? 1, 'aria-label': 'Volume' });
       const out = h('output', { class: 'mono small' }, `${Math.round((clip.volume ?? 1) * 100)}%`);
       vol.addEventListener('input', () => (out.textContent = `${Math.round(vol.value * 100)}%`));
       vol.addEventListener('change', () => set({ volume: Number(vol.value) }));
-      rows.push(field('Volume', h('div', { class: 'range-row' }, vol, out)));
+      rows.push(field('Volume', h('div', { class: 'range-row' }, vol, out), 'Up to 200%. The mixer on the left moves a whole group, and mutes or solos it.'));
+      if (track.id === 'audio') {
+        const fade = (k, label) => {
+          const sel = select(FADE_CHOICES.map((v) => [String(v), v ? `${v} s` : 'None']), String(clip[k] || 0), { id: `clip-${k}`, 'aria-label': label });
+          sel.addEventListener('change', () => set(Number(sel.value) ? { [k]: Number(sel.value) } : { [k]: undefined }));
+          return h('label', { class: 'small' }, `${label} `, sel);
+        };
+        rows.push(field('Fades', h('div', { class: 'control-group' }, fade('fadeIn', 'Fade in'), fade('fadeOut', 'Fade out'))));
+      }
     }
     const splitBtn = h('button', { class: 'btn btn-small', onclick: () => split(track, clip), title: 'Move the playhead inside this clip to split it' }, 'Split at playhead');
     refreshSplit = () => (splitBtn.disabled = !(player.frame > clip.start && player.frame < clipEnd(clip)));
@@ -1531,6 +1637,13 @@ async function timelineTab(body, project, { show }) {
         else stepHistory(undoStack, redoStack, 'Undone');
         return;
       }
+    }
+    // V: a voice note (say the revision).
+    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.key === 'v') {
+      e.preventDefault();
+      if (player.playing) playBtn.click();
+      revisions.toggleVoice();
+      return;
     }
     // I and O mark a part of the timeline for a revision.
     if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && (e.key === 'i' || e.key === 'o')) {
