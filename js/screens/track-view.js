@@ -11,7 +11,10 @@ import { trimClip, moveClip, moveMainClip, snapPoints, snapTo } from '../edit-op
 import { grabFramesAt } from '../media.js';
 import { get } from '../db.js';
 
-const LANE_H = { main: 58, broll: 40, captions: 30, fx: 30, audio: 38 };
+const LANE_H = { main: 58, broll: 40, graphics: 30, captions: 30, fx: 30, audio: 38 };
+// Clips on the captions track drawn in their own Graphics lane.
+const GRAPHIC_ROLES = new Set(['icon', 'big', 'chapter', 'title', 'cta']);
+const isGraphic = (c) => GRAPHIC_ROLES.has(c.role) || (!c.role && (c.title === 'Title card' || c.title === 'Call to action'));
 const PPS_MIN = 6;
 const PPS_MAX = 480;
 const SNAP_PX = 9;
@@ -229,15 +232,24 @@ export function createTrackView(opts) {
       opts.seek(clamp(Math.round(((x - P) / pps) * fps), 0, timelineEnd()));
     });
     rows.push(ruler);
-    for (const t of tl.tracks) {
-      const info = trackInfo(t.id);
-      labels.append(h('div', { class: `tl-label tv-label tv-label-${t.id}`, style: { height: `${LANE_H[t.id] || 34}px` } }, info.name));
-      const lane = h('div', { class: `tl-lane tv-lane tv-lane-${t.id}`, dataset: { track: t.id }, style: { height: `${LANE_H[t.id] || 34}px` } });
+    const addLane = (t, key, name, clips) => {
+      labels.append(h('div', { class: `tl-label tv-label tv-label-${key}`, style: { height: `${LANE_H[key] || 34}px` } }, name));
+      const lane = h('div', { class: `tl-lane tv-lane tv-lane-${key}`, dataset: { track: t.id }, style: { height: `${LANE_H[key] || 34}px` } });
       lane.addEventListener('click', (e) => {
         if (e.target === lane && sel) opts.select(null);
       });
-      for (const c of t.clips) lane.append(clipEl(t, c, assets, sel, P, tl));
+      for (const c of clips) lane.append(clipEl(t, c, assets, sel, P, tl, clips));
       rows.push(h('div', { class: 'tl-row tv-row', style: { width: `${width}px` } }, lane));
+    };
+    for (const t of tl.tracks) {
+      const info = trackInfo(t.id);
+      if (t.id === 'captions') {
+        // Like a phone editor: graphics (icons, big words, chapter cards, the title) get their
+        // own lane over the captions, so each is easy to tap even where they overlap in time.
+        const graphics = t.clips.filter(isGraphic);
+        if (graphics.length) addLane(t, 'graphics', 'Graphics', graphics);
+        addLane(t, 'captions', info.name, t.clips.filter((c) => !isGraphic(c)));
+      } else addLane(t, t.id, info.name, t.clips);
     }
     const mark = opts.getMark?.();
     const overlay = h('div', { class: 'tl-row tl-overlay tv-overlay', style: { width: `${width}px` } }, h('div', { class: 'tl-lane-overlay' }, snapLine,
@@ -267,13 +279,13 @@ export function createTrackView(opts) {
   }
   listeners.add(schedulePaint);
 
-  function clipEl(t, c, assets, sel, P, tl) {
+  function clipEl(t, c, assets, sel, P, tl, siblings = t.clips) {
     const a = c.assetId ? assets.get(c.assetId) : null;
     const left = P + (c.start / fps) * pps;
     const w = Math.max(4, (c.duration / fps) * pps);
     const isSel = c.id === sel;
     const label = opts.labelOf(t, c);
-    const overlap = t.clips.some((o) => o !== c && o.start < clipEnd(c) && c.start < clipEnd(o));
+    const overlap = siblings.some((o) => o !== c && o.start < clipEnd(c) && c.start < clipEnd(o));
     const node = h('button', {
       class: `clip clip-${t.id} tv-clip${isSel ? ' selected' : ''}${overlap ? ' overlap' : ''}${trackInfo(t.id).media && !c.assetId ? ' placeholder' : ''}${c.role ? ` role-${c.role}` : ''}`,
       type: 'button',

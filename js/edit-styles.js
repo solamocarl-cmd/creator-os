@@ -27,6 +27,7 @@ export const MINE = ['mine', 'My styles'];
 //   look        caption style, key words, punch text, caption size, picture finish
 //   mood, sfx   the soundtrack
 //   captions    true: every word captioned
+//   graphics    false: no icons or big words (the style keeps the picture clean)
 // measure: what a reference in this style typically measures (average shot length, seconds;
 //   share of the video with sound activity), used to match a reference to styles.
 // yours: the parts of the style the app can't do, and what to do instead.
@@ -37,7 +38,7 @@ export const EDIT_STYLES = [
     // picture changing every 3-5 s (wide and close in turn), one word at a time on a white box,
     // a two-line headline at the top for the opening seconds, big key words, sound on the cuts.
     id: 'creator-explainer', group: 'ref', name: 'Talking-head explainer (like your 2 videos)',
-    what: 'Starts on your first word, cuts every breath, wide and close in turn, a hard punch-in on each key word, one word at a time on a white box, a two-line headline as the hook, a chapter card for each point.',
+    what: 'Starts on your first word, cuts every breath, wide and close in turn, a hard punch-in on each key word, one word at a time on a white box, a two-line headline as the hook, big words on the strongest lines, icons that pop in on key words, a chapter card for each point.',
     recipe: { maxShotSec: 4, punchSec: 3, pauseSec: 0.25, captions: true, mood: 'upbeat', sfx: true, zoom: 1.2, push: 0.05, hook: 'headline', hookSec: 4,
       look: { captionStyle: 'word', keyWords: true, punchText: false, captionSize: 1, titleLook: 'headline', emojis: false, picture: { brightness: 0.01, contrast: 1.08, saturation: 1.08, warmth: 0.05 } } },
     measure: { shotSec: [2.5, 5], active: [0.85, 1] },
@@ -46,7 +47,7 @@ export const EDIT_STYLES = [
   {
     id: 'mini-doc', group: 'story', name: 'Documentary / mini-doc',
     what: 'Voice-over narration over B-roll and photos, slow zooms, quiet suspense under the story.',
-    recipe: { maxShotSec: 6, punchSec: null, pauseSec: 0.9, captions: true, mood: 'cinematic', sfx: false, zoom: 1.06,
+    recipe: { graphics: false, maxShotSec: 6, punchSec: null, pauseSec: 0.9, captions: true, mood: 'cinematic', sfx: false, zoom: 1.06,
       look: { captionStyle: 'clean', keyWords: true, punchText: false, captionSize: 0.9, picture: { brightness: -0.02, contrast: 1.1, saturation: 0.85, warmth: 0.15 } } },
     measure: { shotSec: [3, 7], active: [0.75, 1] },
     yours: ['Record the narration as your main take and put archive clips and photos on the B-roll track: they cover the picture while your voice carries on.', 'A slow zoom on a still photo: set the B-roll clip’s Zoom above 100%. The app holds it; it doesn’t animate it over time.'],
@@ -62,7 +63,7 @@ export const EDIT_STYLES = [
   {
     id: 'silent-vlog', group: 'story', name: 'Silent vlog / day in the life',
     what: 'Crisp natural sounds (coffee pouring, typing, footsteps), a soft, airy picture and very little text.',
-    recipe: { maxShotSec: 5, punchSec: null, pauseSec: null, captions: false, mood: 'gentle', sfx: false, musicVolume: 0.15,
+    recipe: { graphics: false, maxShotSec: 5, punchSec: null, pauseSec: null, captions: false, mood: 'gentle', sfx: false, musicVolume: 0.15,
       look: { captionStyle: 'clean', keyWords: false, punchText: false, captionSize: 0.8, emojis: false, picture: { brightness: 0.03, contrast: 0.92, saturation: 0.9, warmth: 0.25 } } },
     measure: { shotSec: [1.5, 5], active: [0, 0.55] },
     yours: ['Film close to the sound: the app keeps your clips’ own sound and lays the music quietly under it.', 'Keep shots to a few seconds each: cut them on the Timeline, or let “Apply the style” punch in on the long ones.'],
@@ -142,7 +143,7 @@ export const EDIT_STYLES = [
   {
     id: 'retro-film', group: 'effects', name: 'Retro film (VHS, 8 mm, digicam)',
     what: 'Faded, warm tones and a nostalgic, home-video feel.',
-    recipe: { maxShotSec: 4, punchSec: null, pauseSec: 0.6, captions: true, mood: 'chill', sfx: false,
+    recipe: { graphics: false, maxShotSec: 4, punchSec: null, pauseSec: 0.6, captions: true, mood: 'chill', sfx: false,
       look: { captionStyle: 'clean', keyWords: false, punchText: false, captionSize: 0.85, picture: { brightness: 0.04, contrast: 0.86, saturation: 0.72, warmth: 0.6 } } },
     measure: { shotSec: [1.5, 5], active: [0.2, 0.9] },
     yours: ['The faded warm finish is the app’s; grain, light leaks, a date stamp and halation aren’t in it yet.'],
@@ -150,7 +151,7 @@ export const EDIT_STYLES = [
   {
     id: 'amv', group: 'effects', name: 'Anime / fandom edit (AMV)',
     what: 'Beat-synced hits, glow and colour splits, slow motion and aggressive transitions.',
-    recipe: { maxShotSec: 1.8, punchSec: 1.5, pauseSec: 0.25, captions: false, mood: 'tension', sfx: true, zoom: 1.18,
+    recipe: { graphics: false, maxShotSec: 1.8, punchSec: 1.5, pauseSec: 0.25, captions: false, mood: 'tension', sfx: true, zoom: 1.18,
       look: { captionStyle: 'motivation', keyWords: true, punchText: true, captionSize: 1.2, picture: { brightness: -0.02, contrast: 1.25, saturation: 1.3, warmth: -0.1 } } },
     measure: { shotSec: [0.2, 1.2], active: [0, 1] },
     yours: ['Shakes, glow, RGB splits and frame-blended slow motion aren’t in the app. It gives the fast cut, the hard punch-ins and the hits.'],

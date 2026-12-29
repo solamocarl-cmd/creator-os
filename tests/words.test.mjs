@@ -72,7 +72,8 @@ test('blueprint with a transcript: sentence hook, word cuts, captions', () => {
   for (const s of suggestions) s.status = 'approved';
   const assets = new Map([['s', source]]);
   const tl = suggestionsToTimeline('p', suggestions, null, { captions: { projectRate: R, assets, transcripts: new Map([['s', words]]) } });
-  const caps = tl.tracks.find((t) => t.id === 'captions').clips;
+  // (Icons and big words sit on the captions track too; the captions stay under them.)
+  const caps = tl.tracks.find((t) => t.id === 'captions').clips.filter((c) => c.role !== 'icon' && c.role !== 'big');
   assert.ok(caps.length >= 8, `captions ${caps.length}`);
   assert.equal(caps[0].text, 'The lights downtown are incredible.');
   // A little air (about 0.12 s) is kept before the first word so it is not clipped.

@@ -1,4 +1,4 @@
-# Creator OS 4.5.0
+# Creator OS 4.6.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,26 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.6: motion graphics like the creators you follow
+
+- **Icons that pop in.** When you say a word with a picture (idea, protein, workout, sleep, water,
+  money, goal, mindset, discipline, mistake, progress…, in English and Tagalog), a glass tile with a
+  3D icon pops in over your chest with the word under it, glowing in your accent colour, then
+  floats away. 26 icons, picked for fitness, life, motivation and advice talk.
+- **Big words.** The strongest phrases land in two big lines over the chest: the lead-in in white,
+  the strong word big in your colour ("PROTECT YOUR / SLEEP"). Each word rises out of a blur as you
+  say it; the coloured line lands with a little bounce.
+- **Captions step aside** while an icon or big words are up (the graphic says the words), and come
+  back right after. Delete one and its captions are there again.
+- **Spaced out, never busy.** About one icon every 6 seconds and big words every 9 at most, never two
+  at once, clear of the title and the chapter cards. Phrases start at a natural break and keep a
+  number with its unit ("walong oras", "30 grams").
+- **Yours to change.** Icons and big words get their own Graphics lane over the captions. Tap one to
+  pick another icon or retype the words (a | starts the coloured line); **+ Icon** and
+  **+ Big words** add one at the playhead from the word you say there. Turn either off in Editing
+  DNA. Documentary, silent vlog, retro film and anime styles leave them out.
+- The same in the preview, the in-browser export and the FFmpeg worker.
 
 ## New in 4.5: edit on the tracks like a phone editor, and the reference look
 

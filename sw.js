@@ -4,7 +4,7 @@
 // the first time you transcribe or index footage, then kept (WASM here, models in the
 // transformers cache) so those features work offline afterwards.
 
-const VERSION = 'creator-os-v4.5.0';
+const VERSION = 'creator-os-v4.6.0';
 
 // Cross-origin isolation, so the video converter can use every CPU core (about 3x faster).
 // GitHub Pages can't send these headers, so the worker adds them to the app's own responses.
@@ -104,6 +104,8 @@ const SHELL = [
   './js/screens/project.js',
   './js/screens/track-view.js',
   './js/edit-ops.js',
+  './js/icons.js',
+  './js/motion-graphics.js',
   './js/screens/projects.js',
   './js/screens/quick.js',
   './js/screens/recorder.js',

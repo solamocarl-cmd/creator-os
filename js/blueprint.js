@@ -6,6 +6,8 @@ import { secondsToFrames, framesToSeconds, formatSeconds } from './time.js';
 import { sourceDuration, newTimeline, rippleMain, getTrack, sortTrack } from './timeline.js';
 import { cleanWords, pausesFromWords, nearestGap, applyAutoCaptions, findRetakes, wordWeight, topicWords } from './words.js';
 import { headlinePhrase } from './headlines.js';
+import { findMotionGraphics } from './motion-graphics.js';
+import { iconById } from './icons.js';
 import { planCut } from './editplan.js';
 import { goalById } from './goals.js';
 import { themeFor } from './soundtrack.js';
@@ -22,6 +24,8 @@ export const DEFAULT_DNA = {
   punchInZoom: 1.12,
   keyPunch: true, // a hard punch-in as a key word (a number, a strong word) is said
   chapters: true, // a chapter card for each point when you count them off (first, second…)
+  icons: true, // a glass icon tile pops in on a word with a picture (idea, protein, sleep, money…)
+  bigWords: true, // big two-line words over the chest on the strongest phrases
   brollEverySec: 8,
   brollLengthSec: 2.5,
   titleCard: true,
@@ -661,6 +665,7 @@ export function generateSuggestions(input) {
   }
   // Chapter cards: when you count your points off ("first…", "second…", "pangalawa…"), each
   // point gets an "IN THIS VIDEO · 01 / 03" card with the point in two lines, like the reference.
+  const chapterSpans = [];
   if (edit && dna.chapters !== false) {
     for (const c of findChapters(placed, pRate, { after: dna.titleCard && hookLine ? hookSec : 0.5, totalSec, about: edit.focus?.about || [] })) {
       push({
@@ -675,6 +680,43 @@ export function generateSuggestions(input) {
         duration: secondsToFrames(c.dur, pRate),
         text: c.text,
         chip: c.chip,
+      });
+      chapterSpans.push({ at: c.at, dur: c.dur });
+    }
+  }
+  // Motion graphics, like the reference creators: big words on the strongest phrases and glass
+  // icon tiles on words with a picture, spaced out and clear of the chapter cards.
+  if (edit && words && (dna.icons !== false || dna.bigWords !== false)) {
+    const titleSec = dna.titleCard && hookLine ? hookSec : 0;
+    const mg = findMotionGraphics(placed, pRate, { totalSec, after: titleSec + 0.3, avoid: chapterSpans, icons: dna.icons !== false, bigWords: dna.bigWords !== false });
+    for (const b of mg.bigs) {
+      push({
+        order: order++,
+        action: 'graphic',
+        track: 'captions',
+        title: 'Big words',
+        role: 'big',
+        instruction: 'Big words over the chest: the lead-in in white, the strong word in your colour.',
+        rationale: `“${b.said}” lands on a strong word, so it gets big words that rise in as you say them.`,
+        start: secondsToFrames(b.at, pRate),
+        duration: secondsToFrames(b.dur, pRate),
+        text: b.text,
+        words: b.words,
+      });
+    }
+    for (const ic of mg.icons) {
+      push({
+        order: order++,
+        action: 'graphic',
+        track: 'captions',
+        title: `Icon: ${iconById(ic.icon)?.name || ic.icon}`,
+        role: 'icon',
+        icon: ic.icon,
+        instruction: 'A glass icon tile that pops in as the word is said.',
+        rationale: `You say “${ic.said}”, so a ${iconById(ic.icon)?.name.toLowerCase() || 'icon'} pops in with it.`,
+        start: secondsToFrames(ic.at, pRate),
+        duration: secondsToFrames(ic.dur, pRate),
+        text: ic.label,
       });
     }
   }
@@ -875,6 +917,8 @@ export function suggestionsToTimeline(projectId, suggestions, existing = null, {
       ...(s.emph ? { emph: true } : {}),
       ...(s.chip ? { chip: s.chip } : {}),
       ...(s.keyPunch ? { keyPunch: true } : {}),
+      ...(s.icon ? { icon: s.icon } : {}),
+      ...(s.role === 'big' && s.words?.length ? { words: s.words } : {}),
     });
   }
   for (const t of tl.tracks) sortTrack(t);

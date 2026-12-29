@@ -34,6 +34,7 @@ import { importFiles } from './footage.js';
 import { findFocus } from '../face.js';
 import { createTrackView } from './track-view.js';
 import { splitClip, deleteClip, duplicateClip } from '../edit-ops.js';
+import { ICONS, iconFor } from '../icons.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -733,6 +734,8 @@ async function timelineTab(body, project, { show }) {
         h('button', { class: 'btn btn-small', onclick: () => addClip('broll') }, '+ B-roll'),
         h('button', { class: 'btn btn-small', onclick: () => addClip('captions') }, '+ Caption'),
         h('button', { class: 'btn btn-small', id: 'add-animation', onclick: () => addClip('fx') }, '+ Animation'),
+        h('button', { class: 'btn btn-small', id: 'add-icon', onclick: () => addGraphic('icon') }, '+ Icon'),
+        h('button', { class: 'btn btn-small', id: 'add-big', onclick: () => addGraphic('big') }, '+ Big words'),
         h('button', { class: 'btn btn-small', onclick: () => addClip('audio') }, '+ Audio'),
         h('button', { class: 'btn btn-small', onclick: async () => {
           tl = rippleMain(tl);
@@ -1221,7 +1224,7 @@ async function timelineTab(body, project, { show }) {
       text.addEventListener('change', () => {
         // The words keep their timing when only their spelling changed; otherwise the caption
         // shows the new text without word timing.
-        const next = text.value.trim().split(/\s+/).filter(Boolean);
+        const next = text.value.trim().split(/\s+/).filter((x) => x && x !== '|');
         const words = clip.words?.length === next.length ? clip.words.map((w, i) => ({ ...w, w: next[i] })) : null;
         set({ text: text.value, words, ...(words ? {} : { kw: undefined }) });
       });
@@ -1232,6 +1235,15 @@ async function timelineTab(body, project, { show }) {
         const chip = h('input', { type: 'text', id: 'chapter-chip', value: clip.chip || '', maxlength: '24', placeholder: 'e.g. Protein' });
         chip.addEventListener('change', () => set({ chip: chip.value.trim() || undefined }));
         rows.push(field('Label on the bar', chip, 'The point itself is the text above; the cards number themselves (01 / 03).'));
+      }
+      if (role === 'icon') {
+        // The picture on the tile; the text is the word under it.
+        const pick = select(ICONS.map((i) => [i.id, i.name]), clip.icon || 'bulb', { id: 'icon-pick', 'aria-label': 'Icon' });
+        pick.addEventListener('change', () => set({ icon: pick.value, title: `Icon: ${ICONS.find((i) => i.id === pick.value)?.name || pick.value}` }));
+        rows.push(field('Icon', pick, 'The text above is the word under the tile. It pops in as you say it; captions step aside while it is up.'));
+      }
+      if (role === 'big') {
+        rows.push(h('p', { class: 'small muted', id: 'big-help' }, 'Put a | where the big coloured line starts, e.g. “still creating | bad edit”. Without one, the last word is in colour. Captions step aside while it is up.'));
       }
       if (role === 'caption' && clip.words?.length) {
         // Which words are highlighted, and whether the line is shown big.
@@ -1405,6 +1417,29 @@ async function timelineTab(body, project, { show }) {
     const r0 = canvas.getBoundingClientRect();
     if (r0.bottom < 40 || r0.top > innerHeight - 40) canvas.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     return c;
+  }
+
+  // An icon or big words at the playhead, from the word being said there when there is one.
+  async function addGraphic(kind) {
+    const t = getTrack(tl, 'captions');
+    const at = player.frame;
+    const said = t.clips.find((c) => !c.role && c.words?.length && at >= c.start && at < c.start + c.duration);
+    const wordsHere = said ? said.words.map((w) => w.w.replace(/[^\p{L}\p{N}'’$%-]/gu, '')).filter(Boolean) : [];
+    let c;
+    if (kind === 'icon') {
+      // The word being said at the playhead first, then the nearest one with a picture.
+      const sec = said ? framesToSeconds(at - said.start, r) : 0;
+      const near = said ? said.words.map((w, i) => ({ w: wordsHere[i] || '', d: sec >= w.a && sec <= w.b ? 0 : Math.min(Math.abs(sec - w.a), Math.abs(sec - w.b)) })).sort((x, y) => x.d - y.d) : [];
+      const hit = near.map((x) => [x.w, iconFor(x.w)]).find(([, id]) => id);
+      const icon = hit ? hit[1] : 'bulb';
+      c = { role: 'icon', icon, text: hit ? hit[0].toLowerCase() : 'idea', title: `Icon: ${ICONS.find((i) => i.id === icon)?.name}`, duration: secondsToFrames(1.5, r) };
+    } else {
+      const ws = wordsHere.length >= 2 ? wordsHere.slice(0, 5) : ['your', 'big', 'words'];
+      c = { role: 'big', text: [...ws.slice(0, -1), '|', ws[ws.length - 1]].join(' '), title: 'Big words', duration: secondsToFrames(2, r) };
+    }
+    t.clips.push({ id: uid('c'), assetId: null, srcIn: null, srcOut: null, start: at, zoom: 1, volume: 1, ...c });
+    selected = t.clips[t.clips.length - 1].id;
+    await commit(kind === 'icon' ? 'Added an icon' : 'Added big words');
   }
 
   async function addClip(trackId) {
