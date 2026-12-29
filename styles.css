@@ -488,7 +488,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
   #tracks-panel { order: 2; }
   .tl-right > .inspector { order: 3; }
   #tl-setup { order: 4; }
-  #tl-player .preview-canvas { max-height: 30vh; }
+  #tl-player .preview-canvas { max-height: 26vh; }
+  /* Export video under the scrub bar; the preview is a little shorter so the player isn't taller. */
+  #tl-player #tl-export { margin-top: 4px; min-height: 34px; }
   /* One row: play, the time, undo and redo. */
   #tl-player .transport { gap: 6px; flex-wrap: nowrap; }
   #tl-player .play-btn { min-width: 0; padding: 6px 14px; min-height: 36px; }

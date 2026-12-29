@@ -73,6 +73,18 @@ const seek = async (page, sec, fps) => {
 const frameNow = (page) => page.$eval('.scrub', (el) => Number(el.value));
 async function click(page, sel) {
   await page.locator(sel).scrollIntoViewIfNeeded();
+  // On a phone the player stays on top as you scroll: bring the button out from under it.
+  await page.evaluate((s) => {
+    const e = document.querySelector(s);
+    const p = document.querySelector('#tl-player');
+    if (!e || !p || getComputedStyle(p).position !== 'sticky') return;
+    const top = p.getBoundingClientRect().bottom + 8;
+    const b = e.getBoundingClientRect();
+    const nav = document.querySelector('#nav')?.getBoundingClientRect().top || innerHeight;
+    if (b.top < top) window.scrollBy(0, b.top - top);
+    else if (b.bottom > nav - 8) window.scrollBy(0, b.bottom - nav + 40);
+  }, sel);
+  await settle(page, 150);
   await page.waitForFunction((s) => { const e = document.querySelector(s); if (!e) return false; const b = e.getBoundingClientRect(); const t = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !t?.closest('.toasts'); }, sel, { timeout: 12000 }).catch(() => {});
   await page.locator(sel).click();
   await settle(page, 350);
