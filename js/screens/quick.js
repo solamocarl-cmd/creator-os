@@ -95,7 +95,7 @@ async function start(asset, opts) {
         emit();
       } });
     } else {
-      const made = await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief || '', action: opts.action, title: (opts.brief || '').split('\n')[0], useClaude: opts.useClaude, sound: opts.sound, styleId: opts.styleId, style: opts.style || null, look: opts.look || null, seriesId: opts.seriesId, watchFirst: opts.watchFirst, onStep });
+      const made = await makePost(asset, { formatId: opts.formatId, lengthSec: opts.lengthSec, brief: opts.brief || '', action: opts.action, title: (opts.brief || '').split('\n')[0], useClaude: opts.useClaude, sound: opts.sound, styleId: opts.styleId, style: opts.style || null, look: opts.look || null, seriesId: opts.seriesId, template: opts.template || null, watchFirst: opts.watchFirst, onStep });
       if (made.draft) run.draft = { projectId: made.projectId, edit: made.edit };
       else run.posts = [made];
     }

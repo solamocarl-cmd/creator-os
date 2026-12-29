@@ -1,4 +1,4 @@
-# Creator OS 4.7.0
+# Creator OS 4.8.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,25 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.8: templates for fitness, motivation and life advice
+
+- **A Templates tab** with 11 formats that keep coming back on TikTok, Reels and Shorts in your
+  niche: *Workout in 4 moves*, *Myth vs fact*, *3 mistakes killing your progress*, *Do this, not
+  that* and *Day 1 vs now* (fitness); *Hard truth*, *If you need to hear this today* and *3 rules I
+  live by* (motivation); *Things I wish I knew at 20*, *Answering your question* and *POV* (life
+  advice). The formats are the idea; the designs are the app's own.
+- **Every template has motion graphics**: a headline hook, chapter cards with their own label
+  and chip (MYTH, FACT, MOVE, RULE, LESSON…), big words, icons, animated captions, and animations
+  (a 3-2-1, a cross on a myth and a tick on a fact, a comment bubble, sparkles, confetti, Follow,
+  a heart, a bell).
+- **A preview for each**, playing those motion graphics on a stand-in of you talking, or over one
+  of your own videos. Tap one to watch it bigger, pause and scrub, and read what to say.
+- **Use one**: *Use with my video* opens Make with it picked; *Record with the script* puts its
+  script on the teleprompter; *Put it on a video I made* restyles one you already edited (the
+  edit before is kept as a version).
+- **It listens to you**: say "Myth…" and "Fact…", "Don't…" and "Instead…", "Before…" and "Now…",
+  or count your points off, and each one gets its card and its animation in the edit.
 
 ## New in 4.7: fix the edit yourself, fast
 

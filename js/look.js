@@ -438,7 +438,7 @@ export function frameKey(items, look = DEFAULT_LOOK) {
     const t = it.t ?? 10;
     const role = it.role || 'caption';
     if (role === 'chapter') {
-      parts.push(['chapter', it.text, it.n || 0, it.of || 0, it.chip || '', q(chapterAlpha(it), 1 / 60), q(chapterRise(t), 0.02)].join('|'));
+      parts.push(['chapter', it.text, it.n || 0, it.of || 0, it.chip || '', chapterLabel(L), q(chapterAlpha(it), 1 / 60), q(chapterRise(t), 0.02)].join('|'));
       continue;
     }
     if (role === 'icon') {
@@ -889,6 +889,11 @@ function drawBig(ctx, W, H, it, L, base) {
  * a chip, 01 / 04) and the point in two lines (white, then your accent colour); you move to
  * the bottom half (preview.js drawComposite), and it all dissolves in.
  */
+/** The label on a chapter card's bar. */
+export function chapterLabel(L) {
+  return String(L?.chapterLabel || '').trim().toUpperCase().slice(0, 18) || 'IN THIS VIDEO';
+}
+
 function drawChapter(ctx, W, H, it, L, base) {
   const a = chapterAlpha(it);
   if (a <= 0.001) return;
@@ -925,7 +930,8 @@ function drawChapter(ctx, W, H, it, L, base) {
   ctx.textBaseline = 'middle';
   ctx.font = `700 ${fs}px ${FONT}`;
   ctx.fillStyle = 'rgba(255,255,255,0.62)';
-  const labelW = spacedText(ctx, 'IN THIS VIDEO', barX + fs * 0.9, barY, fs * 0.32);
+  // The label: a template's ("MYTH VS FACT", "WORKOUT"), else IN THIS VIDEO.
+  const labelW = spacedText(ctx, chapterLabel(L), barX + fs * 0.9, barY, fs * 0.32);
   const count = it.of ? `${String(it.n || 1).padStart(2, '0')} / ${String(it.of).padStart(2, '0')}` : '';
   ctx.fillStyle = L.accent;
   const countW = count ? spacedText(ctx, count, barX + barW - fs * 0.9, barY, fs * 0.12, 'right') : 0;

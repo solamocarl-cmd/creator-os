@@ -5,6 +5,7 @@ import { h } from '../ui.js';
 const TOOLS = [
   ['today', 'Today', 'Your week, your ready videos, ideas and what to post next.'],
   ['projects', 'Projects', 'Every video you made. Open one to fine-tune it on the timeline.'],
+  ['templates', 'Templates', 'Formats for fitness, motivation and life advice, each with a preview of its motion graphics.'],
   ['quick', 'Quick Post (all options)', 'The full set of choices: series, kind of post, several posts from one recording.'],
   ['footage', 'Footage', 'Your recordings, B-roll, music and the videos you copied.'],
   ['reference', 'Learn from a video', 'Measure a video you like in detail: cuts, pace, sound, colour.'],

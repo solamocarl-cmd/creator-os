@@ -40,7 +40,7 @@ async function choose(page, button, file) {
   await page.waitForSelector('#make-drop');
   check(/Make a video/.test(await page.textContent('#view h1')), 'the app opens on “Make a video”');
   const nav = await page.$$eval('.nav-item', (els) => els.map((e) => e.dataset.nav));
-  check(nav.join(',') === 'make,today,projects,more', `four tabs: ${nav.join(', ')}`);
+  check(nav.join(',') === 'make,templates,today,projects,more', `five tabs: ${nav.join(', ')}`);
   check(await page.locator('.nav-item[data-nav="make"].active').count() === 1, 'Make is the active tab');
   check(await page.isDisabled('#make-go') && /Add your video first/.test(await page.textContent('#make-go-why')), 'Edit my video says why it can’t start yet');
   check(await page.locator('#make-suggested .look-card').count() === 3, 'three looks are suggested before there is a video');

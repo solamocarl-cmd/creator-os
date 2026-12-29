@@ -3,7 +3,8 @@
 // it, then make the video. Everything else in the app is under More.
 
 import { h, toast } from '../ui.js';
-import { listAssets, get, getMeta, setMeta } from '../store.js';
+import { listAssets, get, getMeta, setMeta, activeDna } from '../store.js';
+import { templateById, lookFromTemplate, templateScript } from '../templates.js';
 import { frameUrl } from '../db.js';
 import { state } from '../state.js';
 import { quickRun as run, startQuick, watchPanel, editDoneCard } from './quick.js';
@@ -101,7 +102,14 @@ export async function renderMake(view) {
   let thumbImg = null;
   let showAll = false;
   const keyState = await claudeKeyState();
-  const findLook = (id) => lookById(id) || mine.find((m) => m.id === id) || moreLooks().find((m) => m.id === id) || null;
+  const brandAccent = (await activeDna())?.prefs?.look?.accent || null;
+  // A template (from the Templates screen) is a look too: tpl:<id>.
+  const tplOf = (id) => (String(id || '').startsWith('tpl:') ? templateById(String(id).slice(4)) : null);
+  const findLook = (id) => lookById(id) || mine.find((m) => m.id === id) || moreLooks().find((m) => m.id === id) || (tplOf(id) ? lookFromTemplate(tplOf(id), { brandAccent }) : null);
+  if (templateById(q.template)) {
+    lookId = `tpl:${q.template}`;
+    await setMeta('makeLook', lookId);
+  }
   if (!findLook(lookId)) lookId = 'talking-head';
 
   // 1. The video.
@@ -127,10 +135,15 @@ export async function renderMake(view) {
     h('strong', null, 'Copy a video you like'),
     h('span', { class: 'small muted' }, 'Drop a TikTok or Reel you saved. The app copies its pace, pauses, captions, colour and music.'));
   const suggestNote = h('p', { class: 'small muted', id: 'make-suggest-note' });
+  // The template you picked: what it does and what to say.
+  const tplBox = h('div', { class: 'make-template', id: 'make-template', hidden: true });
+  const tplLink = h('a', { class: 'make-copy make-templates-link', id: 'make-templates-link', href: '#templates' },
+    h('strong', null, 'Templates for fitness, motivation and life advice'),
+    h('span', { class: 'small muted' }, 'Myth vs fact, a workout in 4 moves, the hard truth, things I wish I knew… Each with a preview of its motion graphics.'));
   const step2 = h('section', { class: 'panel make-step', id: 'make-step-look' },
     h('h2', { class: 'make-step-title' }, h('span', { class: 'make-num' }, '2'), 'Pick a look'),
-    suggestNote, suggestRow,
-    copyBtn, refInput, copyStatus, mineRow,
+    tplBox, suggestNote, suggestRow,
+    tplLink, copyBtn, refInput, copyStatus, mineRow,
     h('div', { class: 'actions' }, allBtn), allRow);
 
   // 3. Length and go.
@@ -166,7 +179,28 @@ export async function renderMake(view) {
     return card;
   }
 
+  function paintTemplate() {
+    const t = tplOf(lookId);
+    tplBox.hidden = !t;
+    if (!t) return tplBox.replaceChildren();
+    tplBox.replaceChildren(
+      h('p', { class: 'make-template-name' }, h('span', { 'aria-hidden': 'true' }, `${t.emoji} `), h('strong', null, `Template: ${t.name}`)),
+      h('p', { class: 'small' }, t.what),
+      h('details', { class: 'make-more', open: !chosen }, h('summary', { class: 'small' }, 'What to say'),
+        h('ol', { class: 'tpl-script small' }, ...t.script.map((l) => h('li', null, l))),
+        ...(t.tips || []).map((x) => h('p', { class: 'small muted' }, x))),
+      h('div', { class: 'actions' },
+        h('a', { class: 'btn btn-small', href: `#templates?open=${encodeURIComponent(t.id)}`, id: 'make-template-preview' }, 'See its preview'),
+        h('button', { type: 'button', class: 'btn btn-small', id: 'make-template-off', onclick: async () => {
+          lookId = 'talking-head';
+          await setMeta('makeLook', lookId);
+          paintLooks();
+          paintGo();
+        } }, 'No template')));
+  }
+
   async function paintLooks() {
+    paintTemplate();
     await fonts;
     const analysis = chosen ? await get('analyses', chosen.id) : null;
     const tr = chosen ? await get('transcripts', chosen.id) : null;
@@ -348,6 +382,7 @@ export async function renderMake(view) {
       styleId: look.style ? null : look.styleId,
       style: look.style || null,
       look: look.look || null,
+      template: look.template || null,
       watchFirst: true,
     });
     progress.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -445,7 +480,7 @@ export async function renderMake(view) {
   // Wiring.
   drop.addEventListener('click', async () => addVideo(await pickFiles({ accept: 'video/*', multiple: false }), 'file'));
   copyBtn.addEventListener('click', async () => copyVideo(await pickFiles({ accept: 'video/*', multiple: false })));
-  recBtn.addEventListener('click', async () => addVideo([await openRecorder({ title: 'My video' })].filter(Boolean), 'record'));
+  recBtn.addEventListener('click', async () => addVideo([await openRecorder({ title: tplOf(lookId)?.name || 'My video', script: templateScript(tplOf(lookId)) })].filter(Boolean), 'record'));
   for (const [zone, fn] of [[step1, addVideo], [copyBtn, copyVideo]]) {
     zone.addEventListener('dragover', (e) => {
       e.preventDefault();
