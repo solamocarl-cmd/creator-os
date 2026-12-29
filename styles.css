@@ -495,9 +495,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
   #tl-player .transport .mono { font-size: 0.74rem; white-space: nowrap; }
   #tl-player .undo-btns { margin-left: auto; flex: 0 0 auto; }
   #tl-player .undo-btns .btn { padding: 6px 9px; min-height: 36px; }
-  #tracks-panel .tl-lane { height: 34px; }
-  #tracks-panel .tl-row { grid-template-columns: 74px minmax(0, 1fr); gap: 6px; }
-  #tracks-panel .tl-label { font-size: 0.72rem; line-height: 1.15; }
   /* The track buttons in one row you can swipe, so the lanes start right away. */
   #tracks-panel .panel-head { flex-wrap: wrap; }
   #tracks-panel .head-actions { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
@@ -512,41 +509,79 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .scrub { width: 100%; }
 .inspector { align-content: start; }
 .tl-scroll { overflow-x: auto; }
-.tl { position: relative; min-width: 560px; display: grid; gap: 6px; }
-.tl-row { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 8px; align-items: stretch; }
-.tl-label { font-size: 0.8rem; color: var(--muted); font-weight: 600; display: flex; align-items: center; }
-.tl-lane { position: relative; height: 40px; background: var(--bg); border-radius: var(--r-sm); border: 1px solid var(--line); cursor: crosshair; }
-.tl-ruler .tl-lane { height: 20px; background: transparent; border: 0; cursor: default; }
-.tick { position: absolute; top: 2px; font-size: 0.7rem; color: var(--muted); transform: translateX(-1px); padding-left: 3px; border-left: 1px solid var(--line); }
-.clip {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  border-radius: 4px;
-  border: 1px solid transparent;
-  padding: 0 6px;
-  font: 600 0.72rem var(--font);
-  color: #0b0f14;
-  text-align: left;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  min-width: 4px;
-}
+/* ---- Tracks (track-view.js): the playhead stays in the middle, the tracks slide under it ---- */
+.tl { position: relative; }
+.tv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0; background: #0d1015; border-radius: var(--r-sm); border: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
+.tv-labels { display: grid; align-content: start; gap: 4px; padding: 0 6px 8px; border-right: 1px solid rgba(255,255,255,0.08); }
+.tv-label-ruler { height: 24px; }
+.tv-label { font-size: 0.72rem; color: #9aa4b2; font-weight: 600; display: flex; align-items: center; gap: 4px; line-height: 1.1; }
+.tv-label::before { content: ''; }
+.tv-label-main::before { content: '🎬'; }
+.tv-label-broll::before { content: '🎞'; }
+.tv-label-captions::before { content: 'T'; font-weight: 800; color: #ffd166; }
+.tv-label-fx::before { content: '✦'; color: #ff8fb8; }
+.tv-label-audio::before { content: '♪'; color: #c39bff; }
+.tv-stage { position: relative; min-width: 0; }
+.tv-viewport { overflow-x: auto; overflow-y: hidden; touch-action: pan-x; scrollbar-width: thin; padding-bottom: 8px; outline: none; }
+.tv-viewport::-webkit-scrollbar { height: 6px; }
+.tv-viewport::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 3px; }
+.tv-content { position: relative; display: grid; gap: 4px; align-content: start; }
+.tv-row { position: relative; display: block; }
+.tv-ruler { height: 24px; position: relative; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.tv-ruler .tick { position: absolute; bottom: 0; height: 5px; border-left: 1px solid rgba(255,255,255,0.22); padding: 0; top: auto; }
+.tv-ruler .tick.major { height: 10px; border-left-color: rgba(255,255,255,0.5); }
+.tv-ruler .tick i { position: absolute; bottom: 10px; left: 3px; font-style: normal; font-size: 0.66rem; color: #9aa4b2; white-space: nowrap; }
+.tv-lane { position: relative; background: rgba(255,255,255,0.035); border: 0; border-radius: 6px; cursor: default; }
+.clip { position: absolute; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; min-width: 4px; font: 600 0.72rem var(--font); }
 .clip span { overflow: hidden; text-overflow: ellipsis; display: block; }
-.clip-main { background: var(--main); }
-.clip-broll { background: var(--broll); }
-.clip-captions { background: var(--captions); }
-.clip-audio { background: var(--audio); }
-.clip-fx { background: var(--fx); }
-@media (prefers-color-scheme: light) { .clip { color: #fff; } }
-.clip.selected { outline: 2px solid var(--fg); outline-offset: 1px; z-index: 2; }
-.clip.overlap { box-shadow: inset 0 0 0 2px var(--err); }
-.clip.placeholder { background: repeating-linear-gradient(45deg, var(--surface-2) 0 6px, transparent 6px 12px); color: var(--muted); border: 1px dashed var(--muted); }
-.tl-overlay { position: absolute; inset: 0; pointer-events: none; }
-.tl-lane-overlay { position: relative; }
-.playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--err); transform: translateX(-1px); }
+.tv .clip { top: 0; bottom: 0; border-radius: 6px; padding: 0; border: 0; color: #fff; background-clip: padding-box; touch-action: pan-x; transition: box-shadow 0.12s; }
+.tv .clip-main { background: #23324d; }
+.tv .clip-broll { background: #12413c; }
+.tv .clip-captions { background: #6b5517; color: #fff6dc; }
+.tv .clip-captions.role-title, .tv .clip-captions.role-cta { background: #7a3e12; }
+.tv .clip-captions.role-chapter { background: #145a52; color: #dffcf6; }
+.tv .clip-fx { background: #6b2a46; }
+.tv .clip-audio { background: #3a2a62; }
+.tv .clip + .clip { box-shadow: inset 1px 0 0 rgba(0,0,0,0.6); }
+.tv .clip.placeholder { background: repeating-linear-gradient(45deg, #222 0 6px, #181818 6px 12px); color: #aaa; border: 1px dashed #555; }
+.tv .clip.overlap { box-shadow: inset 0 0 0 2px var(--err); }
+.tv-strip { position: absolute; left: 0; right: 0; top: 0; overflow: hidden; pointer-events: none; }
+.tv-strip img { position: absolute; top: 0; height: 100%; object-fit: cover; opacity: 0.92; }
+.tv-wave { position: absolute; left: 0; bottom: 0; pointer-events: none; opacity: 0.85; }
+.clip-main .tv-wave { background: rgba(0,0,0,0.35); }
+.tv-name { position: absolute; left: 6px; top: 3px; right: 6px; font: 600 0.7rem var(--font); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0,0,0,0.9); pointer-events: none; }
+.clip-captions .tv-name, .clip-fx .tv-name { top: 50%; transform: translateY(-50%); }
+.tv .clip.selected { outline: none; box-shadow: 0 0 0 2px #fff, 0 4px 14px rgba(0,0,0,0.5); z-index: 3; overflow: visible; touch-action: none; cursor: grab; }
+.tv .clip.selected .tv-strip, .tv .clip.selected .tv-wave { border-radius: 6px; }
+.tv .clip.dragging { opacity: 0.85; z-index: 6; cursor: grabbing; box-shadow: 0 0 0 2px #fff, 0 10px 24px rgba(0,0,0,0.6); }
+.tv-h { position: absolute; top: -2px; bottom: -2px; width: 16px; background: #fff; cursor: ew-resize; touch-action: none; z-index: 4; display: block; }
+.tv-h::after { content: ''; position: absolute; left: 7px; top: 30%; bottom: 30%; width: 2px; border-radius: 1px; background: #111; }
+.tv-h-in { left: -16px; border-radius: 6px 0 0 6px; }
+.tv-h-out { right: -16px; border-radius: 0 6px 6px 0; }
+.tv-dur { position: absolute; right: 4px; bottom: 2px; font-size: 0.62rem; background: rgba(0,0,0,0.65); color: #fff; padding: 0 4px; border-radius: 3px; pointer-events: none; }
+.tv-overlay { position: absolute; inset: 0; pointer-events: none; }
+.tv-overlay .tl-lane-overlay { position: absolute; inset: 0; }
+.tv-snapline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #ffd21f; z-index: 7; }
+.tv-playhead { position: absolute; top: 0; bottom: 8px; left: 50%; width: 2px; background: #fff; transform: translateX(-1px); pointer-events: none; z-index: 8; box-shadow: 0 0 6px rgba(0,0,0,0.6); }
+.tv-playhead::before { content: ''; position: absolute; top: 0; left: -5px; width: 12px; height: 10px; background: #fff; border-radius: 2px 2px 6px 6px; }
+.tv-tip { position: absolute; top: -26px; transform: translateX(-50%); background: #fff; color: #000; font-size: 0.72rem; padding: 2px 7px; border-radius: 4px; z-index: 9; pointer-events: none; white-space: nowrap; }
+.tl-mark { position: absolute; top: 0; bottom: 0; background: rgba(255, 210, 31, 0.18); border: 1px solid rgba(255, 210, 31, 0.7); border-radius: 4px; }
+.tv-toolbar { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.tv-toolbar::-webkit-scrollbar { display: none; }
+.tv-toolbar .tv-btn { flex: 0 0 auto; min-height: 34px; }
+.tv-spacer { flex: 1 1 auto; min-width: 6px; }
+.tv-toolbar input.tv-zoom { width: 120px; min-width: 70px; flex: 0 1 120px; accent-color: var(--accent); }
+@media (max-width: 859px) {
+  /* On a phone the track names are icons, so the tracks get the width. */
+  .tv { grid-template-columns: 32px minmax(0, 1fr); }
+  .tv-labels { padding: 0 4px 8px; }
+  .tv-label { font-size: 0; justify-content: center; }
+  .tv-label::before { font-size: 0.95rem; }
+  .tv-toolbar input.tv-zoom { width: 80px; flex-basis: 80px; }
+}
+@media (prefers-color-scheme: light) {
+  .tv { background: #14181f; }
+}
 .versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .versions li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .version-note { min-width: 0; overflow-wrap: anywhere; }
@@ -1061,7 +1096,6 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .mixer-rows { display: grid; gap: 6px; }
 .mixer-row { display: grid; grid-template-columns: minmax(110px, 9rem) 1fr 3.2rem 4.5rem; align-items: center; gap: 8px; }
 .mixer-row input[type=range] { width: 100%; }
-.tl-mark { position: absolute; top: 0; bottom: 0; background: rgba(76, 201, 240, 0.22); border-left: 2px solid var(--accent-2); border-right: 2px solid var(--accent-2); min-width: 3px; box-sizing: border-box; }
 .revisions summary { cursor: pointer; }
 .rev-mark-row, .rev-add-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .rev-add-row textarea { flex: 1 1 260px; min-height: 2.6em; }

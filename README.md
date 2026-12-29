@@ -1,4 +1,4 @@
-# Creator OS 4.4.2
+# Creator OS 4.5.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,28 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.5: edit on the tracks like a phone editor, and the reference look
+
+- **Tracks you edit by hand.** The playhead stays in the middle and the tracks slide under it:
+  swipe to move through the video, pinch (or Ctrl + scroll, the slider, + / −, Fit) to zoom. Shots
+  show their pictures and their sound; music shows its sound.
+- **Tap, trim, drag.** Tap a clip to pick it: drag its white handles to trim it (the shots after
+  it move up, and the captions of a trimmed part go with it), drag it to move it, drag a shot to
+  put it elsewhere in the order (its captions come along). Edges snap to the playhead and other
+  clips, with a guide line.
+- **Split, Delete, Duplicate** buttons, and keys: S or Ctrl+B splits, Delete deletes, Ctrl+D
+  duplicates, arrows step a frame (Shift: a second).
+- **Captions like the reference.** One word at a time, as you said it (no capitals the
+  transcriber added, the comma kept), black on a small white box at chest height, popping in.
+  Key words get your accent colour. Never a second word stacked above.
+- **A hard punch-in on each key word.** The picture jumps closer exactly as a number or a strong
+  word is said, then back out on the next cut.
+- **Chapter cards.** When you count your points off ("first…", "second…", "number three",
+  "una…", "pangalawa…"), each gets an "IN THIS VIDEO · 01 / 03" card: the point in two lines on
+  a dark top half, you in the bottom half, dissolving in. Edit the text or the bar's label in the
+  inspector; the cards number themselves.
+- **The hook is whole words.** The title card never ends in "…" or on a word like "because".
 
 ## New in 4.4.2: the edit understands what you said
 

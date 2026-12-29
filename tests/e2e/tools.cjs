@@ -152,7 +152,7 @@ let rejectKey = false; // Anthropic answers 401 (a wrong or revoked key)
   await settle(page, 700);
   await seekSec(2.2);
   const white = await page.$eval('.preview-canvas', (c) => {
-    const d = c.getContext('2d').getImageData(Math.round(c.width * 0.3), Math.round(c.height * 0.66), Math.round(c.width * 0.4), Math.round(c.height * 0.08)).data;
+    const d = c.getContext('2d').getImageData(Math.round(c.width * 0.35), Math.round(c.height * 0.59), Math.round(c.width * 0.3), Math.round(c.height * 0.06)).data; // chest height, like the reference
     let n = 0;
     for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) n++;
     return n / (d.length / 4);
@@ -176,7 +176,7 @@ let rejectKey = false; // Anthropic answers 401 (a wrong or revoked key)
   const r0 = await state();
   const len0 = r0.main.reduce((s, c) => s + c.duration, 0);
   await seekSec(7.2);
-  await page.locator('.tl-scroll').click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.locator('.tl-scroll').focus().catch(() => {});
   await page.keyboard.press('i');
   await seekSec(8.6);
   await page.keyboard.press('o');
@@ -251,7 +251,10 @@ let rejectKey = false; // Anthropic answers 401 (a wrong or revoked key)
     const r = lane.getBoundingClientRect();
     const dt = new DataTransfer();
     dt.items.add(file);
-    const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width * 0.25, clientY: r.top + r.height / 2 };
+    // A quarter of the way into the video, wherever the tracks are scrolled to.
+    const view = document.querySelector('.tv').trackView;
+    const total = Number(document.querySelector('.scrub').max) + 1;
+    const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: view.clientXOfFrame(Math.round(total * 0.25)), clientY: r.top + r.height / 2 };
     lane.dispatchEvent(new DragEvent('dragover', at));
     lane.dispatchEvent(new DragEvent('drop', at));
   });

@@ -219,6 +219,7 @@ export function renderableSnapshot(timeline, project) {
           auto: c.auto || undefined,
           emph: c.emph && t.id === 'captions' ? true : undefined,
           kw: c.kw && t.id === 'captions' ? 1 : undefined,
+          chip: c.role === 'chapter' && c.chip ? c.chip : undefined,
           addon: c.addon || undefined,
           x: c.addon && Number.isFinite(c.x) ? c.x : undefined,
           y: c.addon && Number.isFinite(c.y) ? c.y : undefined,

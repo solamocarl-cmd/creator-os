@@ -37,9 +37,9 @@ export const EDIT_STYLES = [
     // picture changing every 3-5 s (wide and close in turn), one word at a time on a white box,
     // a two-line headline at the top for the opening seconds, big key words, sound on the cuts.
     id: 'creator-explainer', group: 'ref', name: 'Talking-head explainer (like your 2 videos)',
-    what: 'Starts on your first word, cuts every breath, wide and close in turn every few seconds, one word at a time on a white box, a two-line headline at the top as the hook.',
+    what: 'Starts on your first word, cuts every breath, wide and close in turn, a hard punch-in on each key word, one word at a time on a white box, a two-line headline as the hook, a chapter card for each point.',
     recipe: { maxShotSec: 4, punchSec: 3, pauseSec: 0.25, captions: true, mood: 'upbeat', sfx: true, zoom: 1.2, push: 0.05, hook: 'headline', hookSec: 4,
-      look: { captionStyle: 'word', keyWords: true, punchText: true, captionSize: 1, titleLook: 'headline', emojis: false, picture: { brightness: 0.01, contrast: 1.08, saturation: 1.08, warmth: 0.05 } } },
+      look: { captionStyle: 'word', keyWords: true, punchText: false, captionSize: 1, titleLook: 'headline', emojis: false, picture: { brightness: 0.01, contrast: 1.08, saturation: 1.08, warmth: 0.05 } } },
     measure: { shotSec: [2.5, 5], active: [0.85, 1] },
     yours: ['Talk straight to the camera, close enough that the close shot is your face: the app switches wide and close on your sentence breaks.', 'The split screen (a graphic on top, you below) and the chapter bar of the reference: put screenshots or clips on the B-roll track where you explain them; the app cuts to them full screen.'],
   },

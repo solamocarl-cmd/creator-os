@@ -5,7 +5,7 @@
 // (addons.js) under them. Drawn on a canvas by the
 // preview and the in-browser renderer from the same code, so what you see is what you get.
 
-import { framesToSeconds } from './time.js';
+import { framesToSeconds, splitHeight } from './time.js';
 import { activeClipsAt } from './timeline.js';
 import { addonById, addonFrame, addonAlpha, addonPlacement, drawAddon } from './addons.js';
 import { wordWeight } from './words.js';
@@ -222,7 +222,12 @@ export function overlaysAt(timeline, f, rate) {
     dur: framesToSeconds(c.duration, rate),
   }));
   const caps = (on.captions || []).filter((c) => String(c.text || '').trim());
+  // Chapter cards are numbered in the order they come (01 / 04), so deleting one renumbers.
+  const chapters = caps.some((c) => c.role === 'chapter')
+    ? (timeline.tracks.find((x) => x.id === 'captions')?.clips || []).filter((c) => c.role === 'chapter').sort((a, b) => a.start - b.start)
+    : [];
   return [...fx, ...caps.map((c) => ({
+    ...(c.role === 'chapter' ? { n: chapters.indexOf(c) + 1, of: chapters.length, chip: c.chip || '' } : {}),
     text: c.text,
     role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : c.auto ? 'caption' : 'caption'),
     auto: !!c.auto,
@@ -325,6 +330,41 @@ export function emojiPop(it, t) {
   return { emoji: e.emoji, grow: 0.3 + 0.7 * ease.outBack(p / 0.3), tilt: Math.sin(p * 6) * 0.08 * Math.exp(-p * 2) };
 }
 
+// One word at a time means one line at a time: when the next line starts while the last is
+// still fading out, only the new one shows (never a second word stacked above).
+function shownItems(items, L) {
+  const all = items || [];
+  if (L.captionStyle !== 'word') return all;
+  const caps = all.filter((it) => (it.role || 'caption') === 'caption');
+  if (caps.length < 2) return all;
+  const newest = caps.reduce((a, b) => ((b.t ?? 10) < (a.t ?? 10) ? b : a));
+  return all.filter((it) => (it.role || 'caption') !== 'caption' || it === newest);
+}
+
+/** How far in a chapter card is (0..1): a quick dissolve in, and out at its end. */
+export function chapterAlpha(it) {
+  const t = it.t ?? 10;
+  const dur = it.dur ?? 20;
+  return Math.min(clamp01(t / 0.25), clamp01((dur - t) / 0.2));
+}
+
+// The heading's rise into place (0 = in place).
+function chapterRise(t) {
+  return 1 - ease.outCubic(clamp01(t / 0.35));
+}
+
+/**
+ * As it was said: a word the transcriber capitalised ("Own", "The") shows in lower case, like
+ * the reference captions; "I", acronyms (AI, CTA) and numbers stay as they are.
+ */
+export function spokenCase(w) {
+  const s = String(w || '');
+  if (/^I(['’][a-z]+)?[,.!?…]*$/.test(s)) return s;
+  const letters = s.replace(/[^\p{L}]/gu, '');
+  if (letters.length >= 2 && letters === letters.toUpperCase()) return s;
+  return s.toLowerCase();
+}
+
 /**
  * A key for what drawOverlays would draw (without the progress bar): two frames with the
  * same key look the same. Lets a renderer draw each distinct picture once: a caption that
@@ -334,9 +374,13 @@ export function frameKey(items, look = DEFAULT_LOOK) {
   const L = resolveLook(look);
   const q = (x, step) => Math.round(x / step);
   const parts = [];
-  for (const it of items || []) {
+  for (const it of shownItems(items, L)) {
     const t = it.t ?? 10;
     const role = it.role || 'caption';
+    if (role === 'chapter') {
+      parts.push(['chapter', it.text, it.n || 0, it.of || 0, it.chip || '', q(chapterAlpha(it), 1 / 60), q(chapterRise(t), 0.02)].join('|'));
+      continue;
+    }
     if (role === 'addon') {
       const a = addonById(it.addon);
       const k = addonFrame(a, t);
@@ -431,10 +475,18 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   const L = resolveLook(look);
   const base = Math.min(W, H);
   ctx.save();
-  for (const it of items || []) {
+  // Chapter cards first: the captions sit on top of them.
+  const shown = shownItems(items, L);
+  const ordered = [...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter')];
+  for (const it of ordered) {
     const t = it.t ?? 10;
     const dur = it.dur ?? 20;
     const role = it.role || 'caption';
+    if (role === 'chapter') {
+      ctx.globalAlpha = 1;
+      drawChapter(ctx, W, H, it, L, base);
+      continue;
+    }
     if (role === 'addon') {
       ctx.globalAlpha = 1;
       drawAddon(ctx, W, H, it, L.accent);
@@ -577,36 +629,158 @@ export function oneWord(it, t) {
     k = Math.min(words.length - 1, Math.max(0, Math.floor(t / per)));
     since = t - k * per;
   }
-  return { k, w: words[k].w, pop: clamp01(since / 0.14), key: !!it.words?.length && captionKeys(it).has(k) };
+  return { k, w: words[k].w, pop: clamp01(since / 0.1), key: !!it.words?.length && captionKeys(it).has(k) };
 }
 
 function drawWord(ctx, W, H, it, t, m, L, base) {
   const one = oneWord(it, t);
   if (!one.w) return;
-  const size = Math.round(base * 0.066);
-  ctx.font = `900 ${size}px ${FONT}`;
+  // Like the reference: the word as spoken (case and comma kept), black on a small white box at
+  // chest height, popping in as it is said. A key word gets your accent colour.
+  const text = spokenCase(one.w);
+  const size = Math.round(base * 0.056);
+  ctx.font = `800 ${size}px ${FONT}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   // Long words shrink to fit, never off the frame.
-  const width = ctx.measureText(one.w).width;
-  const fit = Math.min(1, (W * 0.8) / Math.max(1, width));
-  const padX = size * 0.34;
-  const boxW = width * fit + padX * 2;
-  const boxH = size * 1.32 * fit;
-  const grow = 0.84 + 0.16 * ease.outBack(one.pop);
+  const width = ctx.measureText(text).width;
+  const fit = Math.min(1, (W * 0.8) / Math.max(1, width + size * 0.6));
+  const padX = size * 0.3;
+  const boxW = width + padX * 2;
+  const boxH = size * 1.32;
+  const grow = 0.72 + 0.28 * ease.outBack(one.pop);
   const key = L.keyWords && one.key;
   ctx.save();
-  ctx.translate(W / 2, H * 0.7 + m.dy * H);
+  ctx.translate(W / 2, H * 0.62 + m.dy * H);
   ctx.scale(grow * fit, grow * fit);
-  ctx.shadowColor = 'rgba(0,0,0,0.4)';
-  ctx.shadowBlur = size * 0.25;
-  ctx.shadowOffsetY = size * 0.08;
+  ctx.shadowColor = 'rgba(0,0,0,0.28)';
+  ctx.shadowBlur = size * 0.2;
+  ctx.shadowOffsetY = size * 0.05;
   ctx.fillStyle = key ? L.accent : '#fff';
-  roundRect(ctx, -boxW / fit / 2, -boxH / fit / 2, boxW / fit, boxH / fit, size * 0.22);
+  roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, size * 0.16);
   ctx.fill();
   ctx.shadowColor = 'transparent';
-  ctx.fillStyle = key ? inkOn(L.accent) : '#111';
-  ctx.fillText(one.w, 0, size * 0.04);
+  ctx.fillStyle = key ? inkOn(L.accent) : '#0b0b0b';
+  ctx.fillText(text, 0, size * 0.04);
+  ctx.restore();
+}
+
+// A colour with see-through: '#RRGGBB' and 0..1.
+function tint(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  const n = m ? parseInt(m[1], 16) : 0xffffff;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// Text with letters spaced out, centred or left-aligned at x; returns its width.
+function spacedText(ctx, text, x, y, gap, align = 'left') {
+  const chars = [...String(text)];
+  const w = chars.reduce((s, c) => s + ctx.measureText(c).width, 0) + gap * Math.max(0, chars.length - 1);
+  let at = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  ctx.textAlign = 'left';
+  for (const c of chars) {
+    ctx.fillText(c, at, y);
+    at += ctx.measureText(c).width + gap;
+  }
+  return w;
+}
+
+/**
+ * A chapter card, like the reference: the top half goes dark with a bar ("IN THIS VIDEO",
+ * a chip, 01 / 04) and the point in two lines (white, then your accent colour); you move to
+ * the bottom half (preview.js drawComposite), and it all dissolves in.
+ */
+function drawChapter(ctx, W, H, it, L, base) {
+  const a = chapterAlpha(it);
+  if (a <= 0.001) return;
+  const t = it.t ?? 10;
+  const PH = splitHeight(H);
+  const feather = Math.round(H * 0.05);
+  ctx.save();
+  ctx.globalAlpha = a;
+  const g = ctx.createLinearGradient(0, 0, 0, PH + feather);
+  const edge = PH / (PH + feather);
+  g.addColorStop(0, '#040708');
+  g.addColorStop(edge * 0.7, '#0a1316');
+  g.addColorStop(edge, 'rgba(10,19,22,0.97)');
+  g.addColorStop(1, 'rgba(10,19,22,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, PH + feather);
+  // A soft glow of your colour behind the heading.
+  const glow = ctx.createRadialGradient(W / 2, PH * 0.62, 0, W / 2, PH * 0.62, W * 0.75);
+  glow.addColorStop(0, tint(L.accent, 0.11));
+  glow.addColorStop(1, tint(L.accent, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, PH);
+
+  // The bar: a thin outline with the label, the chip and the count.
+  const fs = Math.round(base * 0.024);
+  const barY = PH * 0.34;
+  const barX = W * 0.07;
+  const barW = W * 0.86;
+  const barH = fs * 2.2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = Math.max(1, base * 0.0018);
+  roundRect(ctx, barX, barY - barH / 2, barW, barH, barH * 0.22);
+  ctx.stroke();
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 ${fs}px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.62)';
+  const labelW = spacedText(ctx, 'IN THIS VIDEO', barX + fs * 0.9, barY, fs * 0.32);
+  const count = it.of ? `${String(it.n || 1).padStart(2, '0')} / ${String(it.of).padStart(2, '0')}` : '';
+  ctx.fillStyle = L.accent;
+  const countW = count ? spacedText(ctx, count, barX + barW - fs * 0.9, barY, fs * 0.12, 'right') : 0;
+  const chip = String(it.chip || '').trim();
+  if (chip) {
+    const cx = barX + fs * 0.9 + labelW + fs * 1.1;
+    const room = barX + barW - fs * 0.9 - countW - fs * 1.1 - cx;
+    ctx.font = `700 ${fs}px ${FONT}`;
+    let label = chip;
+    while (label.length > 3 && ctx.measureText(label).width + fs * 1.9 > room) label = label.slice(0, -1);
+    if (label !== chip) label = label.replace(/\s+\S*$/, '') || label;
+    const cw = ctx.measureText(label).width + fs * 1.9;
+    if (cw <= room + 0.5) {
+      ctx.fillStyle = '#fff';
+      roundRect(ctx, cx, barY - fs * 0.78, cw, fs * 1.56, fs * 0.3);
+      ctx.fill();
+      ctx.fillStyle = L.accent;
+      ctx.beginPath();
+      ctx.arc(cx + fs * 0.6, barY, fs * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0b0b0b';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, cx + fs * 1.05, barY + fs * 0.03);
+    }
+  }
+
+  // The heading: two even lines, white then your colour, rising into place.
+  const words = String(it.text || '').toUpperCase().split(/\s+/).filter(Boolean);
+  let size = Math.round(base * 0.088);
+  ctx.font = `900 ${size}px ${FONT}`;
+  let lines = [words.join(' ')];
+  if (words.length > 1) {
+    let best = null;
+    for (let i = 1; i < words.length; i++) {
+      const pair = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+      const wide = Math.max(...pair.map((x) => ctx.measureText(x).width));
+      if (!best || wide < best.wide) best = { pair, wide };
+    }
+    lines = best.pair;
+  }
+  const maxW = W * 0.84;
+  const wide = Math.max(...lines.map((x) => ctx.measureText(x).width));
+  if (wide > maxW) {
+    size = Math.floor((size * maxW) / wide);
+    ctx.font = `900 ${size}px ${FONT}`;
+  }
+  const lineH = size * 1.06;
+  const cy = PH * 0.64 + chapterRise(t) * H * 0.012;
+  ctx.textAlign = 'center';
+  lines.forEach((line, j) => {
+    const y = cy + (j - (lines.length - 1) / 2) * lineH;
+    ctx.fillStyle = j === lines.length - 1 && lines.length > 1 ? L.accent : '#fff';
+    ctx.fillText(line, W / 2, y);
+  });
   ctx.restore();
 }
 
@@ -980,8 +1154,8 @@ function drawHeadline(ctx, W, H, text, m, L, base) {
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = size * 0.3;
     ctx.shadowOffsetY = size * 0.08;
-    ctx.lineWidth = Math.max(3, size * 0.16);
-    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    ctx.lineWidth = Math.max(2, size * 0.07);
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
     ctx.strokeText(line, 0, y);
     ctx.shadowColor = 'transparent';
     ctx.fillStyle = j === lines.length - 1 && lines.length > 1 ? L.accent : '#fff';
