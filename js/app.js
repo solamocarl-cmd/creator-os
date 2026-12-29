@@ -48,6 +48,7 @@ function pixelBurst(e) {
 const ROUTES = {
   make: { load: lazy(() => import('./screens/make.js'), 'renderMake'), nav: 'make', title: 'Make a video' },
   more: { load: lazy(() => import('./screens/more.js'), 'renderMore'), nav: 'more', title: 'More tools' },
+  templates: { load: lazy(() => import('./screens/templates.js'), 'renderTemplates'), nav: 'templates', title: 'Templates' },
   today: { load: lazy(() => import('./screens/today.js'), 'renderToday'), nav: 'today', title: 'Today' },
   quick: { load: lazy(() => import('./screens/quick.js'), 'renderQuick'), nav: 'more', title: 'Quick Post' },
   studio: { load: lazy(() => import('./screens/studio.js'), 'renderStudio'), nav: 'more', title: 'Studio' },
@@ -75,6 +76,7 @@ function prefetchScreens() {
 // [route, label, short label for the phone tab bar, what it's for, icon]
 const NAV = [
   ['make', 'Make a video', 'Make', 'Drop your video, pick a look, it edits itself', 'M12 5v14M5 12h14'],
+  ['templates', 'Templates', 'Templates', 'Formats for fitness, motivation and life advice, with previews', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
   ['today', 'Today', 'Today', 'Your week, ready videos and ideas', 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M8 12a4 4 0 108 0 4 4 0 10-8 0'],
   ['projects', 'Projects', 'Projects', 'Every video you made, to fine-tune', 'M3 6h7l2 2h9v11H3z'],
   ['more', 'More tools', 'More', 'Footage, your style, learning from videos, the studio and more', 'M5 12h.01M12 12h.01M19 12h.01'],

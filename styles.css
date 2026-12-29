@@ -153,7 +153,9 @@ code { font-size: 0.88em; background: var(--surface-2); padding: 1px 5px; border
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  /* The tabs share the width of the phone. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   background: var(--bg-2);
   border-top: 1px solid var(--line);
   padding: 4px max(4px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 4px) max(4px, env(safe-area-inset-left, 0px));
@@ -1258,3 +1260,42 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .cs-move .cs-nudge { min-width: 2.4rem; font-weight: 700; }
 
 #tl-export { width: 100%; margin-top: 8px; min-height: 36px; }
+
+/* ---- Templates ---------------------------------------------------------------------------- */
+.tpl-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.tpl-head .style-tabs { margin: 0; }
+.tpl-bg-label { display: flex; align-items: center; gap: 8px; }
+.tpl-bg-label select { max-width: 16rem; }
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px; margin-top: 16px; }
+.tpl-card { display: grid; grid-template-columns: 9fr 11fr; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); align-items: start; }
+.tpl-screen { position: relative; display: block; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: #000; cursor: pointer; aspect-ratio: 9 / 16; }
+.tpl-canvas { display: block; width: 100%; height: 100%; }
+.tpl-play { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: rgba(0,0,0,0.55); color: #fff; font-size: 0.9rem; }
+.tpl-screen:hover .tpl-play, .tpl-screen:focus-visible .tpl-play { background: var(--accent); color: #111; }
+.tpl-info { display: grid; gap: 6px; min-width: 0; }
+.tpl-name { margin: 0; font-size: 1.02rem; line-height: 1.25; }
+.tpl-seen, .tpl-what { margin: 0; }
+.tpl-motion { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; padding: 0; list-style: none; }
+.tpl-motion li { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, var(--surface-2)); font-size: 0.72rem; line-height: 1.5; }
+.tpl-actions { display: grid; gap: 6px; margin-top: 4px; }
+.tpl-actions .btn { width: 100%; justify-content: center; text-align: center; }
+.tpl-actions select { width: 100%; }
+.tpl-big { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.tpl-big-player { display: grid; gap: 8px; }
+.tpl-big-canvas { display: block; width: 100%; aspect-ratio: 9 / 16; height: auto; border-radius: 12px; background: #000; max-height: 70vh; object-fit: contain; }
+.tpl-big-bar { display: flex; align-items: center; gap: 8px; }
+.tpl-big-bar input[type="range"] { flex: 1; min-width: 0; }
+.tpl-big-side { display: grid; gap: 8px; align-content: start; }
+.tpl-big-side h3 { margin: 6px 0 0; }
+.tpl-script { margin: 0; padding-left: 1.3rem; display: grid; gap: 3px; }
+.make-template { display: grid; gap: 6px; padding: 12px 14px; margin-bottom: 12px; border: 2px solid var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.make-template p { margin: 0; }
+.make-templates-link { margin-bottom: 10px; text-decoration: none; }
+@media (max-width: 720px) {
+  .tpl-big { grid-template-columns: 1fr; }
+  .tpl-big-canvas { max-height: 62vh; width: auto; margin: 0 auto; }
+}
+@media (max-width: 420px) {
+  .tpl-card { grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; }
+  .tpl-seen { display: none; }
+}

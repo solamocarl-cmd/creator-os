@@ -11,10 +11,23 @@ const HELP = {
       'Drop your video on the box (or tap it to choose one, or Record one now). The app starts listening to it straight away.',
       'Pick a look. Each one is a whole edit: how fast it cuts, the captions, the zooms on your face, the colour and the music. The three at the top are suggested for this video; See all looks shows the rest.',
       'Copy a video you like: drop a TikTok or Reel you saved and the app measures its pace, pauses, captions and colour, and edits yours the same way. It stays under your looks for next time.',
+      'Templates (in Pick a look, or the Templates tab): a format for fitness, motivation or life advice, like Myth vs fact or Things I wish I knew. With one picked, Record one now puts its script on the teleprompter.',
       'Pick a length (Auto follows the look) and press Edit my video. You watch the edit before the video file is made.',
       'Not quite right? Try another look: it is quicker the second time, because your video is already listened to. Fine-tune opens the full editor.',
       'Looks good makes the video. Download or share it, and copy the caption the app wrote.',
       'No Claude key is needed. If you add one in Settings, Claude also helps choose the hook and write headlines.',
+    ],
+  },
+  templates: {
+    title: 'Templates',
+    what: 'Formats that work for fitness tips, motivation and life advice, each a whole edit with its own motion graphics.',
+    steps: [
+      'Each preview plays the template: the headline, the cards, big words, icons and animations. Tap it to watch it bigger, pause and scrub, and read what to say.',
+      'Play the previews on: pick one of your videos to see the templates over it instead of the stand-in.',
+      'Use with my video opens Make with the template picked. Record with the script opens the camera with the script on the teleprompter.',
+      'Say the words the template listens for (“Myth…”, “Fact…”, “Don’t…”, “Instead…”, or “first”, “second”): each gets its card and its animation.',
+      'Put it on a video I made gives a video you already edited the template’s look, cards and animations. The edit before it is kept as a version.',
+      'Templates use your brand colour (My style). Without one, each shows in its own colour.',
     ],
   },
   more: {

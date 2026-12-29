@@ -4,6 +4,7 @@
 // a failure says which step stopped and why. Steps that can't run (no transcript model
 // offline, no Claude key) are skipped with a note, and the post is still made.
 
+import { templateById, applyTemplate } from './templates.js';
 import { get, put, uid, now, all } from './db.js';
 import { runJob } from './jobs.js';
 import {
@@ -250,7 +251,9 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
  * you can watch it; finishPost(projectId) makes the video when you say so. styleId: the editing
  * style to cut in (else yours, else the default). seriesId: the series this post is part of.
  */
-export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared: ready = null, sound = null, watchFirst = false, styleId = null, seriesId = null, look: lookPatch = null, style: givenStyle = null } = {}) {
+export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared: ready = null, sound = null, watchFirst = false, styleId = null, seriesId = null, look: lookPatch = null, style: givenStyle = null, template: templateId = null } = {}) {
+  // A template (templates.js): its cards and animations go on the edit once it is styled.
+  const tpl = templateId ? templateById(templateId) : null;
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
   const format = formatById(formatId);
@@ -271,7 +274,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   // look: what the chosen look card sets on top (a caption face, its colour).
   if (lookPatch) startLook = { ...(startLook || {}), ...lookPatch };
   // (Everything below saves this copy back, so it carries the look: a stale copy lost it.)
-  const project = { ...created, look: startLook, goal, quick: { formatId, lengthSec, range, seriesId, createdAt: now() } };
+  const project = { ...created, look: startLook, goal, quick: { formatId, lengthSec, range, seriesId, templateId: tpl?.id || null, createdAt: now() }, ...(tpl ? { template: tpl.id } : {}) };
   await put('projects', project);
   let ai = null;
   const dnaOverrides = formatDna(formatId, lengthSec);
@@ -326,6 +329,15 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
       }
     } catch (e) {
       notesOut.push(`The editing style wasn't applied (${e.message}).`);
+    }
+    // The template: its look back on top of the style's, its cards and animations on the edit.
+    if (tpl) {
+      const res = applyTemplate(tl, tpl, proj.rate);
+      tl = res.timeline;
+      proj = { ...(await get('projects', proj.id)) };
+      proj.look = { ...(proj.look || {}), ...(lookPatch || {}), template: tpl.id };
+      await put('projects', proj);
+      notesOut.push(`${tpl.name} template: ${res.added.cards ? `${res.added.cards} card${res.added.cards === 1 ? '' : 's'} from what you said, ` : ''}${res.added.animations} animation${res.added.animations === 1 ? '' : 's'}.`);
     }
     await saveTimeline(tl);
     await put('blueprints', { ...bp, status: 'applied' });

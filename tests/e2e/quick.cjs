@@ -277,7 +277,7 @@ async function waitForRun(page, timeout = 600000) {
   const overflow = await pp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(overflow <= 1, `no sideways scrolling on a phone (${overflow} px)`);
   const navItems = await pp.$$eval('.nav-item', (els) => els.map((e) => e.getBoundingClientRect().width));
-  check(navItems.length === 4 && navItems.every((w) => w >= 44), `the phone tab bar fits its 4 tabs (${navItems.map((w) => Math.round(w)).join(', ')})`);
+  check(navItems.length === 5 && navItems.every((w) => w >= 44), `the phone tab bar fits its 5 tabs (${navItems.map((w) => Math.round(w)).join(', ')})`);
   await pp.screenshot({ path: path.join(S, 'today-phone.png'), fullPage: true });
   await pp.goto(URL + '#quick');
   await pp.waitForSelector('#quick-go');
