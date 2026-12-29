@@ -682,7 +682,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   const c = text.captions;
   const feel = { calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[emotion];
   const summary = [
-    `A ${feel} video`,
+    `${/^[aeiou]/.test(feel) ? 'An' : 'A'} ${feel} video`,
     c.onScreen ? `with ${c.words <= 2.4 ? 'a word or two' : `about ${Math.round(c.words)} words`} of ${c.style} captions ${c.position === 'lower' ? 'low' : c.position === 'bottom' ? 'at the bottom' : c.position === 'middle' ? 'in the middle' : 'high'} on screen${c.highlight ? ', key words in its colour' : ''}` : 'with no captions',
     text.headline.onScreen ? 'a headline over the opening' : '',
     amount !== 'none' ? `${amount === 'heavy' ? 'lots of' : 'some'} graphics` : '',

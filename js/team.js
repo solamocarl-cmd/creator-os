@@ -443,7 +443,7 @@ export function applyDesign(timeline, design, lines, rate, { template = null, sp
 
   const graphicsAt = () => caps.clips.filter((c) => ['big', 'icon', 'chapter'].includes(c.role)).map((c) => [S(c.start), S(c.start + c.duration)]);
   const clear = (a, b, gap) => graphicsAt().every(([s, e]) => b + gap <= s || a >= e + gap);
-  const fxBusy = (a, b) => fx.clips.some((c) => a < S(c.start + c.duration) && S(c.start) < b);
+  const fxBusy = (a, b) => fx.clips.some((c) => !c.transition && a < S(c.start + c.duration) && S(c.start) < b);
   let lastAnim = -Infinity;
 
   for (const b of beats) {

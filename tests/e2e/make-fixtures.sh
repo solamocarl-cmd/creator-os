@@ -2,6 +2,7 @@
 # Generates synthetic test media with FFmpeg into tests/e2e/fixtures.
 set -euo pipefail
 cd "$(dirname "$0")"
+here="$(pwd)"
 mkdir -p fixtures && cd fixtures
 q="-hide_banner -loglevel error -y"
 # 20 s talking clip at 30000/1001 with pauses at 6-7.5 s and 11-12.2 s and a loud stretch at 14-17 s
@@ -59,4 +60,16 @@ rm -f phone-tmp.mov
 # A longer, full-size phone clip (HEVC 1080×1920, 15 s), long enough to watch it convert.
 ffmpeg $q -f lavfi -i "testsrc2=s=1080x1920:r=30:d=15" -f lavfi -i "sine=f=330:d=15" \
   -c:v libx265 -x265-params log-level=error -preset ultrafast -tag:v hvc1 -pix_fmt yuv420p -c:a aac -shortest phone-hevc-tall.mp4
+# A styled reference (12 s) with known features, for the free reference reader: captions 56%
+# down, white with the last word yellow and a thick black outline; a headline at the top for
+# 3 s; four shots with cuts at 3, 6 and 9 s, the one at 6 s a 1.2x punch-in; a white flash on
+# each cut; a music bed at 120 bpm; a whoosh on each cut.
+pat() { echo "geq=lum='128+70*sin(X/$1+$3)*cos(Y/$2)':cb='128+40*sin(Y/90)':cr='128+40*cos(X/70+$3)'"; }
+ffmpeg $q -f lavfi -i "color=s=540x960:r=30:d=3,format=yuv420p,$(pat 31 47 0)" \
+  -f lavfi -i "color=s=540x960:r=30:d=3,format=yuv420p,$(pat 23 29 1.5)" \
+  -f lavfi -i "color=s=540x960:r=30:d=3,format=yuv420p,$(pat 23 29 1.5),crop=450:800,scale=540:960" \
+  -f lavfi -i "color=s=540x960:r=30:d=3,format=yuv420p,$(pat 41 19 3)" \
+  -f lavfi -i "aevalsrc='0.12*sin(2*PI*220*t)+0.09*sin(2*PI*330*t)+0.5*exp(-30*mod(t,0.5))*sin(2*PI*60*t)+0.5*(random(0)*2-1)*lt(mod(t+0.02,3),0.14)*gt(t,1)':s=44100:d=12" \
+  -filter_complex "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0,setsar=1,$(python3 "$here/make-reference.py")[v]" \
+  -map "[v]" -map 4:a -c:v libx264 -pix_fmt yuv420p -r 30 -c:a aac styled.mp4
 echo "Fixtures written to $(pwd)"

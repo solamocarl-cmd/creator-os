@@ -265,8 +265,24 @@ export function emojiFor(text) {
 
 // Graphics and captions at frame f, each with how long it has been up (t) and its length.
 // Animations (the Animations track) come first, so captions are drawn over them.
+// A transition on a cut (an Animations clip with `transition`, centred on the cut): a white
+// flash or a dip to black, strongest right at the cut.
+export const TRANSITIONS = [['flash', 'White flash'], ['dip', 'Dip to black']];
+export function transitionAlpha(it) {
+  const dur = Math.max(0.04, it.dur ?? 0.3);
+  // A short hold at full strength around the cut, so the cut frame itself is at the peak.
+  const x = clamp01((1 - Math.abs((it.t ?? 0) - dur / 2) / (dur / 2)) * 1.3);
+  return it.transition === 'dip' ? clamp01(x * 1.35) : 0.9 * x ** 1.6;
+}
+
 export function overlaysAt(timeline, f, rate) {
   const on = activeClipsAt(timeline, f);
+  const trans = (on.fx || []).filter((c) => c.transition === 'flash' || c.transition === 'dip').map((c) => ({
+    role: 'transition',
+    transition: c.transition,
+    t: framesToSeconds(f - c.start, rate),
+    dur: framesToSeconds(c.duration, rate),
+  }));
   const fx = (on.fx || []).filter((c) => addonById(c.addon)).sort((a, b) => a.start - b.start).map((c) => ({
     role: 'addon',
     addon: c.addon,
@@ -282,7 +298,7 @@ export function overlaysAt(timeline, f, rate) {
   const chapters = caps.some((c) => c.role === 'chapter')
     ? (timeline.tracks.find((x) => x.id === 'captions')?.clips || []).filter((c) => c.role === 'chapter').sort((a, b) => a.start - b.start)
     : [];
-  return [...fx, ...caps.map((c) => ({
+  return [...trans, ...fx, ...caps.map((c) => ({
     ...(c.role === 'chapter' ? { n: chapters.indexOf(c) + 1, of: chapters.length, chip: c.chip || '' } : {}),
     ...(c.role === 'icon' ? { icon: c.icon || '' } : {}),
     ...(c.cs && (!c.role || c.role === 'caption') ? { cs: c.cs } : {}),
@@ -455,6 +471,11 @@ export function frameKey(items, look = DEFAULT_LOOK) {
       parts.push(['big', it.text, q(b.out, 1 / 60), b.p.map((x) => q(x, 0.04)).join(',')].join('|'));
       continue;
     }
+    if (role === 'transition') {
+      const a = transitionAlpha(it);
+      if (a > 0.004) parts.push(`tr|${it.transition}|${q(a, 1 / 128)}`);
+      continue;
+    }
     if (role === 'addon') {
       const a = addonById(it.addon);
       const k = addonFrame(a, t);
@@ -559,12 +580,22 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   ctx.save();
   // Chapter cards first: the captions sit on top of them.
   const shown = shownItems(items, L);
-  const ordered = [...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter')];
+  const ordered = [...shown.filter((it) => it.role === 'transition'), ...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter' && it.role !== 'transition')];
   const cardUp = shown.some((it) => it.role === 'chapter' && chapterAlpha(it) > 0.05);
   for (const it of ordered) {
     const t = it.t ?? 10;
     const dur = it.dur ?? 20;
     const role = it.role || 'caption';
+    if (role === 'transition') {
+      // On the picture, under the words.
+      const a = transitionAlpha(it);
+      if (a <= 0.004) continue;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = it.transition === 'dip' ? '#000' : '#fff';
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+      continue;
+    }
     if (role === 'chapter') {
       ctx.globalAlpha = 1;
       drawChapter(ctx, W, H, it, L, base);

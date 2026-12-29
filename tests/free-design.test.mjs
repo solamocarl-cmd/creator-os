@@ -68,7 +68,7 @@ test('free designer: as much as the reference, no more', () => {
   const none = designByRules(lines, { spec: { graphics: { amount: 'none' } } });
   assert.equal(none.beats.filter((x) => x.graphic !== 'none').length, 0, 'a clean reference gets a clean edit');
   const out = applyDesign(edit(lines), none, lines, R30, { spoken });
-  assert.equal(out.added.big + out.added.icon, 0);
+  assert.equal(out.added.big + out.added.icon + out.added.animation + out.added.card, 0);
   const light = designByRules(lines, { spec: { graphics: { amount: 'light', bigWords: true, icons: true } }, emotion: 'calm' });
   const heavy = designByRules(lines, { spec: { graphics: { amount: 'heavy', bigWords: true, icons: true, chapterCards: true } }, emotion: 'hype' });
   const n = (d) => d.beats.filter((x) => x.graphic !== 'none').length;
@@ -95,4 +95,47 @@ test('free designer: Tagalog and Taglish', () => {
   const out = applyDesign(edit(ls), d, ls, R30, { spoken: tl });
   assert.ok(out.added.card >= 2, JSON.stringify(out.rejected));
   assert.ok(caps(out.timeline).length > ls.length);
+});
+
+import { addTransitions, keepMyBrand, applyWish } from '../js/free-design.js';
+import { overlaysAt, frameKey, transitionAlpha } from '../js/look.js';
+import { checkTimeline } from '../js/timeline.js';
+
+test('transitions: a flash on the cuts, strongest on the cut, in every renderer’s overlay', () => {
+  const tl = edit(lines);
+  // Four cuts: at 3, 6, 6.5 (too close) and 12 s.
+  tl.tracks[0].clips = [0, 3, 6, 6.5, 12].map((s, i, a) => ({ id: `m${i}`, assetId: 'a', srcIn: F(s), srcOut: F(a[i + 1] ?? 23), start: F(s), duration: F((a[i + 1] ?? 23) - s), zoom: 1 }));
+  const out = addTransitions(tl, { kind: 'flash', share: 1 }, R30);
+  const tr = fx(out).filter((c) => c.transition);
+  assert.deepEqual(tr.map((c) => c.start + Math.floor(c.duration / 2)), [F(3), F(6), F(12)], 'centred on the cuts, not two in a second');
+  const half = addTransitions(tl, { kind: 'dip', share: 0.5 }, R30);
+  assert.equal(fx(half).filter((c) => c.transition === 'dip').length, 2);
+  // Strongest right at the cut, gone at its ends.
+  const at = (f) => overlaysAt(out, f, R30).find((x) => x.role === 'transition');
+  assert.ok(transitionAlpha(at(F(3))) > 0.8);
+  assert.ok(!at(F(3) - 6) || transitionAlpha(at(F(3) - 6)) < 0.05);
+  assert.match(frameKey(overlaysAt(out, F(3), R30)), /tr\|flash/);
+  assert.ok(!checkTimeline(out, { rate: R30 }, new Map()).some((i) => i.code === 'no-animation'), 'a transition is not an empty animation');
+  // Running it again replaces, not doubles.
+  assert.equal(fx(addTransitions(out, { kind: 'flash', share: 1 }, R30)).filter((c) => c.transition).length, 3);
+});
+
+test('make it mine: keep my brand, and wishes in plain words', () => {
+  const copied = { name: 'Like ref', what: 'Copied.', recipe: { maxShotSec: 3, punchSec: 2, pauseSec: 0.4, zoom: 1.1, music: true, mood: 'upbeat', look: { captionStyle: 'boxed', accent: '#FF0000', captionSize: 1, captionY: -0.1 } }, spec: { graphics: { amount: 'light' } } };
+  const b = keepMyBrand(copied, { captionStyle: 'fitness', accent: '#C6FF00', handle: 'yourname' });
+  assert.equal(b.recipe.look.captionStyle, 'fitness');
+  assert.equal(b.recipe.look.accent, '#C6FF00');
+  assert.equal(b.recipe.look.handle, 'yourname');
+  assert.equal(b.recipe.look.captionY, -0.1, 'the reference’s layout stays');
+  assert.equal(b.recipe.maxShotSec, 3, 'and its pace');
+  assert.equal(keepMyBrand(copied, null), copied);
+  const w = applyWish(copied, 'captions bigger, walang music, warmer, more graphics, faster').style;
+  assert.equal(w.recipe.look.captionSize, 1.15);
+  assert.equal(w.recipe.music, false);
+  assert.ok(w.recipe.look.picture.warmth > 0.3);
+  assert.equal(w.spec.graphics.amount, 'heavy');
+  assert.ok(w.recipe.maxShotSec < 3);
+  assert.equal(copied.recipe.music, true, 'the copy is not changed in place');
+  assert.deepEqual(applyWish(copied, 'flash transitions, yellow').did, ['flash transitions', 'yellow colour']);
+  assert.deepEqual(applyWish(copied, 'hello').did, []);
 });

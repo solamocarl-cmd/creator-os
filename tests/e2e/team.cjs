@@ -135,7 +135,7 @@ async function makeOne(page, file) {
   // ---- Without a key: the app's rules, and Make and Studio say so.
   await page.goto(`${URL}#make`);
   await page.waitForSelector('#make-team');
-  check(/AI team off/.test(await page.textContent('#make-team')), 'without a key, Make says the AI team is off');
+  check(/Free mode/.test(await page.textContent('#make-team')), 'without a key, Make says it edits free on the device');
   await page.goto(`${URL}#studio`);
   await page.waitForSelector('.roster-who');
   const offWho = await page.$$eval('.roster-who', (ws) => ws.map((w) => w.textContent));

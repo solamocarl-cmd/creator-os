@@ -312,7 +312,7 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
           if (a.previewUnsupported) add('warning', 'no-browser-decode', `This browser shows a black picture for “${a.title}” (${a.codec || 'unknown codec'}), so it can't preview or render it here. Press “Convert so it plays” in the Footage Library to make an H.264 copy on this device.`, { ...where });
         }
       } else if (t.id === 'fx') {
-        if (!c.addon) add('warning', 'no-animation', `“${name}” on Animations at ${tc(c.start)} has no animation picked.`, where);
+        if (!c.addon && !c.transition) add('warning', 'no-animation', `“${name}” on Animations at ${tc(c.start)} has no animation picked.`, where);
       } else if (!String(c.text || '').trim()) {
         add('warning', 'empty-caption', `Caption “${name}” at ${tc(c.start)} has no text.`, where);
       }
