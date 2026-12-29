@@ -184,7 +184,7 @@ export async function watchPanel(projectId) {
 function counters(st) {
   const box = (id, n, label) => h('div', { class: 'crew-count', dataset: { count: id } }, h('strong', null, st ? String(n) : '–'), h('span', { class: 'small muted' }, label));
   return h('div', { class: 'crew-counts', id: 'quick-counts' },
-    box('cuts', st?.cuts, 'cuts'), box('captions', st?.captions, 'captions'), box('sfx', st?.sfx, 'sound effects'), box('graphics', (st?.animations || 0) + (st?.cards || 0), 'graphics'));
+    box('cuts', st?.cuts, 'cuts'), box('captions', st?.captions, 'captions'), box('sfx', st?.sfx, 'sound effects'), box('graphics', (st?.animations || 0) + (st?.cards || 0) + (st?.graphics || 0), 'graphics'));
 }
 
 // "Edit done": the recording's length and the post's, and what was done to get there.

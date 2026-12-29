@@ -168,6 +168,12 @@ export function removeMainClip(timeline, clipId) {
       if (c.soundtrack) continue;
       if (c.start >= to) c.start -= len;
       else if (c.start >= from) c.start = from;
+      else if (!c.assetId && t.id !== 'audio' && clipEnd(c) > from) {
+        // Text or a graphic that runs into the removed shot loses that part (an icon that
+        // started just before it would otherwise hang past the end of the video).
+        const end = clipEnd(c) <= to ? from : clipEnd(c) - len;
+        c.duration = Math.max(1, end - c.start);
+      }
     }
     sortTrack(t);
   }
@@ -220,6 +226,7 @@ export function renderableSnapshot(timeline, project) {
           emph: c.emph && t.id === 'captions' ? true : undefined,
           kw: c.kw && t.id === 'captions' ? 1 : undefined,
           chip: c.role === 'chapter' && c.chip ? c.chip : undefined,
+          icon: c.role === 'icon' && c.icon ? c.icon : undefined,
           addon: c.addon || undefined,
           x: c.addon && Number.isFinite(c.x) ? c.x : undefined,
           y: c.addon && Number.isFinite(c.y) ? c.y : undefined,
@@ -312,10 +319,13 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
       }
     }
 
-    // Overlaps (animations may sit on top of each other).
-    for (let i = 1; i < clips.length && t.id !== 'fx'; i++) {
-      const prev = clips[i - 1];
-      const cur = clips[i];
+    // Overlaps (animations may sit on top of each other; on the captions track, icons, big
+    // words, chapter cards and the title sit on top of the captions by design).
+    const LAYERED = new Set(['icon', 'big', 'chapter', 'title']);
+    const flat = t.id === 'captions' ? clips.filter((c) => !LAYERED.has(c.role)) : clips;
+    for (let i = 1; i < flat.length && t.id !== 'fx'; i++) {
+      const prev = flat[i - 1];
+      const cur = flat[i];
       if (cur.start < clipEnd(prev)) {
         const sev = t.id === 'main' ? 'error' : 'warning';
         add(sev, 'overlap', `On ${info.name}, “${cur.title || 'clip'}” starts at ${tc(cur.start)} before “${prev.title || 'clip'}” ends at ${tc(clipEnd(prev))}.`, { trackId: t.id, clipId: cur.id, frame: cur.start });

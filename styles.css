@@ -540,6 +540,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .tv .clip-captions { background: #6b5517; color: #fff6dc; }
 .tv .clip-captions.role-title, .tv .clip-captions.role-cta { background: #7a3e12; }
 .tv .clip-captions.role-chapter { background: #145a52; color: #dffcf6; }
+.tv .clip-captions.role-icon { background: #3b2f8f; color: #e9e5ff; }
+.tv .clip-captions.role-big { background: #8a3b12; color: #fff1e6; }
+.tv-lane-graphics { background: rgba(124,140,255,0.06); }
 .tv .clip-fx { background: #6b2a46; }
 .tv .clip-audio { background: #3a2a62; }
 .tv .clip + .clip { box-shadow: inset 1px 0 0 rgba(0,0,0,0.6); }

@@ -234,6 +234,12 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
       if (style.recipe.push > 0 && c.assetId && c.push == null) c.push = style.recipe.push;
     }
   }
+  // A style that keeps the picture clean (a documentary, a silent vlog) has no icons or big words.
+  if (style.recipe.graphics === false) {
+    out = structuredClone(out);
+    const caps = out.tracks.find((t) => t.id === 'captions');
+    if (caps) caps.clips = caps.clips.filter((c) => c.role !== 'icon' && c.role !== 'big');
+  }
   await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) }, headlines });
   return { timeline: out, style, headlines };
 }

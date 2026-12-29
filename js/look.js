@@ -9,6 +9,8 @@ import { framesToSeconds, splitHeight } from './time.js';
 import { activeClipsAt } from './timeline.js';
 import { addonById, addonFrame, addonAlpha, addonPlacement, drawAddon } from './addons.js';
 import { wordWeight } from './words.js';
+import { drawIconTile, iconMotion, iconById } from './icons.js';
+import { bigLines } from './motion-graphics.js';
 
 export const CAPTION_STYLES = [
   ['bold', 'Bold: word by word, the one being said highlighted'],
@@ -228,6 +230,7 @@ export function overlaysAt(timeline, f, rate) {
     : [];
   return [...fx, ...caps.map((c) => ({
     ...(c.role === 'chapter' ? { n: chapters.indexOf(c) + 1, of: chapters.length, chip: c.chip || '' } : {}),
+    ...(c.role === 'icon' ? { icon: c.icon || '' } : {}),
     text: c.text,
     role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : c.auto ? 'caption' : 'caption'),
     auto: !!c.auto,
@@ -333,7 +336,11 @@ export function emojiPop(it, t) {
 // One word at a time means one line at a time: when the next line starts while the last is
 // still fading out, only the new one shows (never a second word stacked above).
 function shownItems(items, L) {
-  const all = items || [];
+  let all = items || [];
+  // While an icon or big words are up, they say the words: the captions step aside.
+  if (all.some((it) => (it.role === 'icon' && iconById(it.icon)) || (it.role === 'big' && String(it.text || '').trim()))) {
+    all = all.filter((it) => (it.role || 'caption') !== 'caption');
+  }
   if (L.captionStyle !== 'word') return all;
   const caps = all.filter((it) => (it.role || 'caption') === 'caption');
   if (caps.length < 2) return all;
@@ -379,6 +386,18 @@ export function frameKey(items, look = DEFAULT_LOOK) {
     const role = it.role || 'caption';
     if (role === 'chapter') {
       parts.push(['chapter', it.text, it.n || 0, it.of || 0, it.chip || '', q(chapterAlpha(it), 1 / 60), q(chapterRise(t), 0.02)].join('|'));
+      continue;
+    }
+    if (role === 'icon') {
+      const m = iconMotion(t, it.dur ?? 1.6);
+      if (!iconById(it.icon) || m.alpha <= 0.001) continue;
+      parts.push(['icon', it.icon, it.text, q(m.alpha, 1 / 120), q(m.scale, 0.004), q(m.dy, 0.0004), q(m.tilt, 0.003)].join('|'));
+      continue;
+    }
+    if (role === 'big') {
+      const b = bigState(it);
+      if (!b) continue;
+      parts.push(['big', it.text, q(b.out, 1 / 60), b.p.map((x) => q(x, 0.04)).join(',')].join('|'));
       continue;
     }
     if (role === 'addon') {
@@ -490,6 +509,16 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     if (role === 'addon') {
       ctx.globalAlpha = 1;
       drawAddon(ctx, W, H, it, L.accent);
+      continue;
+    }
+    if (role === 'icon') {
+      ctx.globalAlpha = 1;
+      drawIconTile(ctx, W, H, { icon: it.icon, label: it.text, t, dur }, L.accent);
+      continue;
+    }
+    if (role === 'big') {
+      ctx.globalAlpha = 1;
+      drawBig(ctx, W, H, it, L, base);
       continue;
     }
     const m = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, dur);
@@ -683,6 +712,100 @@ function spacedText(ctx, text, x, y, gap, align = 'left') {
     at += ctx.measureText(c).width + gap;
   }
   return w;
+}
+
+// ---- Big words ("STILL CREATING / BAD EDIT") -----------------------------------------------
+
+/**
+ * Where big words are at: p = how far in each word is (0..1, as it is said), out = how far
+ * from gone (1 = fully up). null when nothing shows.
+ */
+export function bigState(it) {
+  const { top, bottom } = bigLines(it.text);
+  const n = top.length + bottom.length;
+  if (!n) return null;
+  const t = it.t ?? 10;
+  const dur = it.dur ?? 20;
+  const out = clamp01((dur - t) / 0.22);
+  if (out <= 0.001) return null;
+  const timed = it.words?.length === n && it.words.some((w) => w.a > 0);
+  const p = Array.from({ length: n }, (_, i) => clamp01((t - (timed ? it.words[i].a - 0.04 : i * 0.09)) / 0.24));
+  if (!p.some((x) => x > 0)) return null;
+  return { top, bottom, p, out };
+}
+
+// A colour mixed toward white (k 0..1).
+function lighter(hex, k) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  const n = m ? parseInt(m[1], 16) : 0x7c8cff;
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * k));
+  return `rgb(${c.join(',')})`;
+}
+
+/**
+ * Two lines over the chest: the lead-in small and white, the strong word big in your colour
+ * (lighter at the top). Each word rises into place out of a blur as it is said; the line in
+ * colour lands with a little overshoot. It all lifts away at the end.
+ */
+function drawBig(ctx, W, H, it, L, base) {
+  const b = bigState(it);
+  if (!b) return;
+  const maxW = textWidth(W, H, 0.9);
+  const canBlur = typeof ctx.filter === 'string';
+  const lines = [
+    { words: b.top.map((w) => w.toUpperCase()), size: Math.round(base * 0.074), weight: 800, from: 0 },
+    { words: b.bottom.map((w) => w.toUpperCase()), size: Math.round(base * 0.122), weight: 900, from: b.top.length },
+  ].filter((l) => l.words.length);
+  // Fit each line to the width.
+  for (const l of lines) {
+    ctx.font = `${l.weight} ${l.size}px ${FONT}`;
+    const w = ctx.measureText(l.words.join(' ')).width;
+    if (w > maxW) l.size = Math.floor(l.size * (maxW / w));
+  }
+  const gap = Math.round(base * 0.004);
+  const blockH = lines.reduce((s, l) => s + l.size * 0.92, 0) + gap * (lines.length - 1);
+  let y = H * 0.56 - blockH / 2 - (1 - b.out) * base * 0.03;
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  for (const l of lines) {
+    ctx.font = `${l.weight} ${l.size}px ${FONT}`;
+    const space = ctx.measureText(' ').width * 0.8;
+    const widths = l.words.map((w) => ctx.measureText(w).width);
+    const lineW = widths.reduce((s, w) => s + w, 0) + space * (l.words.length - 1);
+    const baseline = y + l.size * 0.8;
+    let x = W / 2 - lineW / 2;
+    const colour = l.from > 0 || lines.length === 1;
+    for (let i = 0; i < l.words.length; i++) {
+      const p = b.p[l.from + i];
+      if (p > 0) {
+        const e = ease.outCubic(p);
+        ctx.save();
+        ctx.globalAlpha = clamp01(p * 1.6) * b.out;
+        const cx = x + widths[i] / 2;
+        ctx.translate(cx, baseline + (1 - e) * l.size * 0.38);
+        if (colour) {
+          const g = 1 + 0.22 * (1 - ease.outBack(p));
+          ctx.scale(g, g);
+        }
+        if (canBlur && p < 1) ctx.filter = `blur(${((1 - e) * l.size * 0.16).toFixed(1)}px)`;
+        ctx.shadowColor = 'rgba(0,0,0,0.5)';
+        ctx.shadowBlur = l.size * 0.22;
+        ctx.shadowOffsetY = l.size * 0.04;
+        if (colour) {
+          const grad = ctx.createLinearGradient(0, -l.size * 0.78, 0, 0);
+          grad.addColorStop(0, lighter(L.accent, 0.6));
+          grad.addColorStop(1, L.accent);
+          ctx.fillStyle = grad;
+        } else ctx.fillStyle = '#ffffff';
+        ctx.fillText(l.words[i], -widths[i] / 2, 0);
+        ctx.restore();
+      }
+      x += widths[i] + space;
+    }
+    y += l.size * 0.92 + gap;
+  }
+  ctx.restore();
 }
 
 /**

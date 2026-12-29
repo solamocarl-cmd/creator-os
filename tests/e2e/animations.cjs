@@ -122,7 +122,8 @@ const rawColour = (mp4, t, w, h, x, y, bw, bh) => {
   const after = await changed(0.76, 0.4);
   check(after > 40, `the preview shows the heart where it belongs (the picture there changed by ${after.toFixed(0)})`);
   const r0 = await page.$eval('.preview-canvas', (c) => c.getBoundingClientRect().top);
-  check(r0 >= 0 && r0 < 900, `adding one brings the preview into view (top at ${Math.round(r0)} px)`);
+  // (A pixel or two of smooth-scroll rounding is still in view.)
+  check(r0 >= -2 && r0 < 900, `adding one brings the preview into view (top at ${Math.round(r0)} px)`);
   check(await page.$eval('.inspector h2', (e) => e.textContent) === 'Animations clip', 'its clip is selected in the inspector');
   await page.screenshot({ path: path.join(S, 'timeline-heart.png'), fullPage: true });
 
