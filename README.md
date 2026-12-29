@@ -1,4 +1,4 @@
-# Creator OS 4.9.1
+# Creator OS 5.0.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,44 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.0: copy any video for free
+
+Copy a video you like no longer needs a Claude key or any money. The app reads the reference **on
+your device** and writes the same notes the paid reference watcher does, so your video comes out
+looking like that one:
+
+- **Captions**: where they sit (the exact height), how big they are next to the app's own, the
+  letter colour, the colour of the highlighted key words, a thick outline or a box behind them,
+  about how many words show at once, and a one-word style.
+- **Graphics**: a headline over the opening, big words, pop-up stickers, chapter cards and a
+  progress bar, and how much of it there is (none, some, lots).
+- **Camera and cuts**: punch-in zooms at the cuts and how close, slow push-ins, and **flash and
+  dip-to-black transitions**.
+- **Colour**: the grade, as one of the app's picture presets.
+- **Sound**: whether there's a music bed, its tempo and brightness (the mood), and sound effects on
+  the cuts.
+- **Feel**: calm, warm, intense or high-energy, from the pace and the sound.
+- **Format**: if the reference was transcribed and follows a template ("myth… fact…"), the
+  template comes with it.
+
+Then **make it yours**: *Keep my brand* puts your caption look, colour and @handle on the copy, and a
+box takes what to change in your own words, in English or Tagalog ("captions bigger, walang music,
+warmer, more graphics, faster, flash transitions, yellow").
+
+Without a key, the video you make in that style also gets the **app's own graphics designer**:
+cards on "myth / fact / don't / instead / number one" (and the Tagalog words), big words on a
+number, icons on topic words (water, sleep, workout, money…), a cross on "stop / huwag" and a tick
+on "do this / gawin", all from what you said and as much as the reference has. The same checks as
+the AI team's designer place them: nothing goes on screen that you didn't say.
+
+**Transitions** are new on the Animations track: a white flash or a dip to black, centred on a
+cut, in the preview, the browser render and the FFmpeg worker. Click one to change or delete it.
+
+Also: a flash on a cut is now counted as a cut (it used to hide the change of shot).
+
+What it can't copy yet is said: whip pans, dissolves, and the reference's exact stickers and font
+(it reads text's place, size, weight and colours, not the words or the typeface).
 
 ## New in 4.9: the AI team
 
@@ -276,6 +314,7 @@ Measured on a so-so phone connection (150 ms a request, 200 KB/s) and a 4-core c
 - **Embeds are up to the platforms.** Private posts and accounts that turn off embedding won't play in the app: open the video on the platform (or your phone) and tap along with the clock. TikTok's player sync couldn't be tested against the live player from the build environment, so if it doesn't report its time, the manual clock is used automatically. Short `vm.tiktok.com` links are resolved through TikTok's public oEmbed; if that fails, paste the full link with `/video/` in it.
 - **Converting phone videos takes time and memory.** In Chrome, Edge and other Chromium browsers (version 110 or later), the service worker makes the page cross-origin isolated, so the multi-threaded engine uses every core: a 15 s 1080×1920 HEVC clip converted in about 8 s on 4 cores, against about 20 s with one thread. This starts from the second time you open the app after updating (the service worker has to be running first). Other browsers use one thread, about real time. In isolated pages the TikTok embed loads as a “credentialless” frame (no TikTok sign-in inside it). Each engine is a one-time 31 MB download, then cached. Pictures over 1920 px on the long side (4K) are scaled down to 1920, the largest size the app renders. Very long or 4K clips may run out of browser memory: export them as H.264 (iPhone: Settings → Camera → Formats → Most Compatible) instead. HDR colour tags are carried over, but the picture is 8-bit.
 - **The music is composed by the app, not a licensed library.** It's made on your device for each edit, so it's yours to post anywhere. It's arranged and mastered like a produced track, but it's instrumental electronic/keys music in seven moods, not a band or a singer. For a specific song, import it and pick it under Look & sound (it's turned down under your voice the same way).
+- **The free reference reader measures, it doesn't understand.** It finds text by its sharp edges and colours, so busy backgrounds (fences, signs, patterned shirts) can look like text, and very thin or soft captions can be missed. It hears a music bed only when the sound never drops away between words. Check what it says it copied, and use the wish box to fix what it got wrong.
 - **No CapCut, Premiere or Resolve project export yet.** The CSV shot list and project.json are the handoff.
 
 ## Run it
