@@ -106,7 +106,7 @@ async function teamPanel(keyState) {
     h('p', { class: 'muted small' }, 'Five specialists, each its own Claude request with one job, work on every video you make. Without a key the app’s own rules edit instead, and the videos look more alike.'),
     h('ul', { class: 'team-list small' }, ...TEAM.map((m) => h('li', { dataset: { member: m.id } }, h('strong', null, m.name), ` — ${m.job}`))),
     field('What your videos are about', about, 'The team edits for this: your niche, your audience, the languages you speak.'),
-    h('p', { class: 'muted small' }, 'Cost: a video uses about five requests (the reference watcher only when you copy a video), billed to your Anthropic account. Haiku costs least; Opus gives the best results.'));
+    h('p', { class: 'muted small' }, 'Cost: a video uses about six requests (the four specialists, plus headlines and the post caption; the reference watcher once when you copy a video), billed to your Anthropic account. Haiku costs least; Opus gives the best results.'));
 }
 
 async function localAiPanel() {

@@ -44,7 +44,8 @@ its own instructions and one job**, and every one of them is checked against wha
 - The Studio says which bots are Claude and which are the app's own code; Make says whether the
   team is on; the edit log says what each specialist did.
 - Captions move below a chapter card while it shows, so they don't cover it.
-- A video costs about five Claude requests (four if you don't copy a video), billed to your
+- A video makes about six Claude requests (the four specialists, headlines and the post caption;
+  the reference watcher once more when you copy a video), billed to your
   Anthropic account. Without a key, or when a request fails, the app's own rules do that part.
 
 ## New in 4.8: templates for fitness, motivation and life advice
