@@ -1,0 +1,708 @@
+// The reference reader: how a video looks and sounds, measured on this device from its frames
+// and its audio, with no AI service and nothing to pay. Pure (no DOM): it reads pixel arrays
+// ({ width, height, data: RGBA }) and audio samples, so it runs in Node tests too. The browser
+// side (ref-reader.js) grabs the frames and the sound.
+//
+// It writes the same notes as the paid reference watcher (team.js REFERENCE_SCHEMA), so a
+// copied style is made the same way either way (team.js styleFromSpec), plus a few it can
+// measure better than it can see: the exact caption place, the music's tempo, the
+// transitions, and the feel (emotion).
+//
+// What it can't know, it says: it reads where text is and its colours, not the words or the
+// exact font; it hears whether there's music, its pace and brightness, not the song.
+
+import { TEMPLATES } from './templates.js';
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const median = (xs) => {
+  const s = xs.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!s.length) return null;
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const pct = (xs, p) => {
+  const s = xs.filter(Number.isFinite).sort((a, b) => a - b);
+  return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))] : null;
+};
+const r2 = (x) => Math.round(x * 100) / 100;
+const hex = (rgb) => `#${rgb.map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+const lumaAt = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+function hsv(r, g, b) {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (h * 60 + 360) % 360, s: mx ? d / mx : 0, v: mx / 255 };
+}
+
+/** The luma of every pixel (0..255), row by row. */
+export function lumaPlane(frame) {
+  const { width: w, height: h, data } = frame;
+  const L = new Float32Array(w * h);
+  for (let i = 0, p = 0; p < w * h; i += 4, p++) L[p] = lumaAt(data, i);
+  return L;
+}
+
+const EDGE = 64; // a luma jump this big, between neighbours, is a letter's edge
+
+// ---- Text on screen ------------------------------------------------------------------------
+
+/**
+ * Lines of text in a frame: rows crossed by many sharp light/dark edges (letters, and the
+ * outline around them), much more than the picture's own rows. Returns
+ * [{ y0, y1, x0, x1, h, cy, w }] in pixels, top to bottom.
+ */
+export function textBands(frame, L = lumaPlane(frame)) {
+  const { width: W, height: H } = frame;
+  const rows = new Float32Array(H);
+  for (let y = 0; y < H; y++) {
+    let n = 0;
+    const o = y * W;
+    for (let x = 1; x < W; x++) if (Math.abs(L[o + x] - L[o + x - 1]) >= EDGE) n++;
+    rows[y] = n;
+  }
+  const base = median([...rows]) || 0;
+  const thr = Math.max(W * 0.05, base * 2.2 + 3);
+  const gap = Math.max(1, Math.round(H * 0.004));
+  const runs = [];
+  let a = -1;
+  let last = -1;
+  for (let y = 0; y <= H; y++) {
+    const on = y < H && rows[y] > thr;
+    if (on) {
+      if (a < 0) a = y;
+      last = y;
+    } else if (a >= 0 && y - last > gap) {
+      runs.push([a, last + 1]);
+      a = -1;
+    }
+  }
+  const out = [];
+  for (const [y0, y1] of runs) {
+    const h = y1 - y0;
+    if (h < H * 0.012 || h > H * 0.3) continue;
+    // Where across: columns with edges in at least two rows of the run.
+    const cols = new Uint16Array(W);
+    let edges = 0;
+    for (let y = y0; y < y1; y++) {
+      const o = y * W;
+      for (let x = 1; x < W; x++) if (Math.abs(L[o + x] - L[o + x - 1]) >= EDGE) {
+        cols[x]++;
+        edges++;
+      }
+    }
+    let x0 = -1;
+    let x1 = -1;
+    for (let x = 0; x < W; x++) if (cols[x] >= 2) {
+      if (x0 < 0) x0 = x;
+      x1 = x;
+    }
+    if (x0 < 0 || x1 - x0 < W * 0.04) continue;
+    // Letters are dense with edges; a few long straight edges (a door frame) are not.
+    if (edges / ((x1 - x0 + 1) * h) < 0.06) continue;
+    out.push({ y0, y1, x0, x1: x1 + 1, h, w: x1 + 1 - x0, cy: (y0 + y1) / 2 });
+  }
+  return out;
+}
+
+/** Lines that sit together (a two-line caption) as one block: { ...box, lines, lineH }. */
+export function textBlocks(bands) {
+  const out = [];
+  for (const b of bands) {
+    const prev = out[out.length - 1];
+    if (prev && b.y0 - prev.y1 < Math.max(b.h, prev.lineH) * 0.7 && Math.abs(b.h - prev.lineH) < Math.max(b.h, prev.lineH) * 0.6) {
+      prev.y1 = b.y1;
+      prev.x0 = Math.min(prev.x0, b.x0);
+      prev.x1 = Math.max(prev.x1, b.x1);
+      prev.lines++;
+      prev.lineH = (prev.lineH * (prev.lines - 1) + b.h) / prev.lines;
+      prev.wMax = Math.max(prev.wMax, b.w);
+      continue;
+    }
+    out.push({ y0: b.y0, y1: b.y1, x0: b.x0, x1: b.x1, lines: 1, lineH: b.h, wMax: b.w });
+  }
+  for (const k of out) {
+    k.h = k.y1 - k.y0;
+    k.cy = (k.y0 + k.y1) / 2;
+  }
+  return out;
+}
+
+/**
+ * How a block of text is drawn: its letter colour, a box behind it, an outline, how heavy
+ * the letters are. Returns { fills: [[r,g,b]], box: [r,g,b]|null, darkEdge, thick, stroke, gap }.
+ */
+export function textLook(frame, blk, L = lumaPlane(frame)) {
+  const { width: W, height: H, data } = frame;
+  const m = Math.max(2, Math.round(blk.lineH * 0.25));
+  // Just above and below the text: a solid box is one even colour there.
+  const ring = [];
+  const ys = [blk.y0 - m, blk.y1 + m - 1].map((y) => clamp(y, 0, H - 1));
+  for (const y of ys) for (let x = blk.x0; x < blk.x1; x += 2) ring.push(y * W + x);
+  const rl = ring.map((p) => L[p]);
+  const mean = rl.reduce((s, v) => s + v, 0) / Math.max(1, rl.length);
+  const sd = Math.sqrt(rl.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, rl.length));
+  // Further out: a box stands apart from the picture around it.
+  const M = Math.round(blk.lineH * 1.6);
+  const outer = [];
+  for (const y of [blk.y0 - M, blk.y1 + M - 1].map((v) => clamp(v, 0, H - 1))) for (let x = blk.x0; x < blk.x1; x += 2) outer.push(L[y * W + x]);
+  const outerMean = outer.reduce((s, v) => s + v, 0) / Math.max(1, outer.length);
+  let box = null;
+  if (rl.length > 12 && sd < 20 && Math.abs(mean - outerMean) > 30) {
+    const c = [0, 0, 0];
+    for (const p of ring) for (let k = 0; k < 3; k++) c[k] += data[p * 4 + k];
+    box = c.map((v) => v / ring.length);
+  }
+  const boxL = box ? 0.299 * box[0] + 0.587 * box[1] + 0.114 * box[2] : null;
+  const fills = [];
+  let dark = 0;
+  let edges = 0;
+  const darkRuns = [];
+  const strokes = [];
+  const gaps = [];
+  for (let y = blk.y0; y < blk.y1; y++) {
+    const o = y * W;
+    let lastEdge = -1;
+    let riseAt = -1;
+    for (let x = Math.max(1, blk.x0); x < Math.min(W, blk.x1); x++) {
+      const dL = L[o + x] - L[o + x - 1];
+      if (Math.abs(dL) < EDGE) continue;
+      edges++;
+      if (lastEdge >= 0) gaps.push(x - lastEdge);
+      lastEdge = x;
+      // The letter side: the light side, unless the letters sit on a light box.
+      const lightX = dL > 0 ? x : x - 1;
+      const darkX = dL > 0 ? x - 1 : x;
+      const letterX = box && boxL > 150 ? darkX : lightX;
+      // A pixel in from the edge, away from the soft (antialiased) border.
+      const inX = clamp(letterX + (letterX === x ? 1 : -1), 0, W - 1);
+      const p = (o + inX) * 4;
+      fills.push([data[p], data[p + 1], data[p + 2]]);
+      if (!(box && boxL > 150) && L[o + darkX] < 50) {
+        dark++;
+        // How wide the dark border is (an outline), going away from the letter.
+        let run = 0;
+        for (let k = darkX, step = dL > 0 ? -1 : 1; k >= 0 && k < W && run < 12 && L[o + k] < 60; k += step) run++;
+        darkRuns.push(run);
+      }
+      if (dL > 0) riseAt = x;
+      else if (riseAt >= 0) {
+        strokes.push(x - riseAt);
+        riseAt = -1;
+      }
+    }
+  }
+  return {
+    fills,
+    box: box ? box.map(Math.round) : null,
+    darkEdge: edges ? dark / edges : 0,
+    thick: median(darkRuns) || 0,
+    stroke: (median(strokes) || 0) / blk.lineH,
+    gap: (median(gaps) || 0) / blk.lineH,
+    edges,
+  };
+}
+
+/** The letter colour and, if some words are another colour, that highlight. */
+export function inkAndHighlight(fills) {
+  const classes = new Map();
+  for (const [r, g, b] of fills) {
+    const c = hsv(r, g, b);
+    const key = c.s < 0.22 ? (c.v > 0.7 ? 'white' : c.v < 0.25 ? 'black' : 'grey') : c.v > 0.45 ? `h${Math.round(c.h / 30) % 12}` : 'dark';
+    const e = classes.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+    e.n++;
+    e.r += r;
+    e.g += g;
+    e.b += b;
+    classes.set(key, e);
+  }
+  const ranked = [...classes.entries()].filter(([k]) => k !== 'grey' && k !== 'dark').sort((a, b) => b[1].n - a[1].n);
+  const total = fills.length || 1;
+  const colour = (e) => [e.r / e.n, e.g / e.n, e.b / e.n];
+  const ink = ranked[0] ? hex(colour(ranked[0][1])) : null;
+  const hl = ranked.find(([k, e]) => k !== ranked[0]?.[0] && k.startsWith('h') && e.n / total >= 0.07);
+  return { ink, highlight: hl ? hex(colour(hl[1])) : null, inkClass: ranked[0]?.[0] || null };
+}
+
+// Groups text blocks across frames by height on screen: the captions sit in one place.
+function zones(frames) {
+  const list = [];
+  for (const f of frames) for (const b of f.blocks) {
+    const cy = b.cy / f.height;
+    let z = list.find((x) => Math.abs(x.cy - cy) < 0.07);
+    if (!z) list.push((z = { cy, items: [] }));
+    z.items.push({ f, b });
+    z.cy = z.items.reduce((s, it) => s + it.b.cy / it.f.height, 0) / z.items.length;
+  }
+  for (const z of list) {
+    z.frames = new Set(z.items.map((it) => it.f)).size;
+    z.lineH = median(z.items.map((it) => it.b.lineH / it.f.height));
+  }
+  return list.sort((a, b) => b.frames - a.frames);
+}
+
+const CAPTION_CENTRE = 0.66; // look.js: captions sit at 66% of the height, moved by captionY
+
+/**
+ * Captions, headline and big words, from frames [{ sec, width, height, data }].
+ * appLineH(style, font): the height the app's own caption line has at size 1, as a share of
+ * the frame (measured by drawing it, ref-reader.js); without it, a typical value.
+ */
+export function readText(frames, { appLineH = null } = {}) {
+  const read = frames.map((f) => {
+    const L = lumaPlane(f);
+    const blocks = textBlocks(textBands(f, L));
+    return { ...f, L, blocks };
+  });
+  const n = read.length || 1;
+  const all = zones(read);
+  // The headline: text high up over the opening seconds.
+  const early = read.filter((f) => f.sec < 3.2);
+  const head = all.find((z) => z.cy < 0.42 && early.length && z.items.filter((it) => it.f.sec < 3.2).length >= Math.max(1, early.length * 0.5));
+  const capZone = all.find((z) => z !== head && z.cy > 0.2 && z.frames >= Math.max(2, n * 0.25)) || null;
+  const out = { captions: { onScreen: false }, headline: { onScreen: !!head, evidence: head ? `text near the top (${Math.round(head.cy * 100)}% down) over the first seconds` : 'no text at the top at the start' }, bigWords: 0, notes: [] };
+  if (capZone) {
+    const items = capZone.items;
+    const looks = items.slice(0, 16).map(({ f, b }) => ({ ...textLook(f, b, f.L), b, f }));
+    const fills = looks.flatMap((l) => l.fills);
+    const { ink, highlight, inkClass } = inkAndHighlight(fills);
+    const boxes = looks.filter((l) => l.box);
+    const boxShare = boxes.length / Math.max(1, looks.length);
+    const box = boxShare >= 0.5 ? boxes[0].box : null;
+    const boxLight = box ? 0.299 * box[0] + 0.587 * box[1] + 0.114 * box[2] > 150 : false;
+    const darkEdge = median(looks.map((l) => l.darkEdge)) || 0;
+    const thickPx = median(looks.map((l) => l.thick)) || 0;
+    const stroke = median(looks.map((l) => l.stroke)) || 0;
+    const gap = median(looks.map((l) => l.gap)) || 0;
+    const lineH = capZone.lineH;
+    const lines = median(items.map((it) => it.b.lines)) || 1;
+    const widthShare = median(items.map((it) => it.b.wMax / it.f.width)) || 0;
+    // About how many words are up at once, from how wide the text is for its height.
+    const chars = (widthShare * read[0].width) / Math.max(1, lineH * read[0].height * 0.62);
+    const words = clamp(Math.round(((chars + 1) / 5.6) * lines * 10) / 10, 1, 14);
+    const fw = read[0].width / read[0].height; // the frame's width per height
+    const heavy = stroke > 0.17;
+    const narrow = gap > 0 && gap < 0.2;
+    const font = heavy && narrow ? 'condensed' : stroke > 0 && stroke < 0.1 && !heavy ? 'clean' : '';
+    const outline = box ? 'none' : darkEdge > 0.55 && thickPx >= Math.max(2, lineH * read[0].height * 0.07) ? 'thick' : darkEdge < 0.2 ? 'none' : 'default';
+    let style = 'bold';
+    if (box && boxLight && words <= 2.4) style = 'word';
+    else if (box) style = 'boxed';
+    else if (words <= 2.4 && lineH * fw > 0.075) style = 'motivation';
+    else if (!highlight && !heavy && darkEdge < 0.35) style = 'clean';
+    const appH = (typeof appLineH === 'function' ? appLineH(style, font) : appLineH) || 0.058 * fw;
+    const size = r2(clamp(lineH / appH, 0.7, 1.4));
+    const y = r2(clamp(capZone.cy - CAPTION_CENTRE, -0.3, 0.15));
+    const POS = { top: -0.3, upper: -0.24, middle: -0.16, lower: 0, bottom: 0.12 };
+    const position = Object.entries(POS).sort((a, b) => Math.abs(a[1] - y) - Math.abs(b[1] - y))[0][0];
+    out.captions = {
+      onScreen: true, style, font, size, position, y,
+      ink: ink && inkClass !== 'black' ? ink : boxLight ? '#111111' : '#FFFFFF',
+      highlight: highlight || '',
+      outline, keyWords: !!highlight, box: box ? hex(box) : null, words, lines,
+      evidence: `text ${Math.round(capZone.cy * 100)}% down in ${capZone.frames} of ${n} frames, about ${words} words at a time${box ? ', on a box' : ''}${highlight ? `, some words in ${highlight}` : ''}`,
+    };
+    // Big words: much taller text than the captions, away from the headline.
+    const big = new Set();
+    for (const f of read) for (const b of f.blocks) {
+      if (head && Math.abs(b.cy / f.height - head.cy) < 0.07 && f.sec < 3.2) continue;
+      if (b.lineH / f.height >= lineH * 1.9 && b.cy / f.height > 0.15 && b.cy / f.height < 0.85) big.add(f.sec);
+    }
+    out.bigWords = big.size;
+  } else {
+    out.captions.evidence = 'no text in the same place across the video';
+  }
+  out.read = read;
+  return out;
+}
+
+// ---- Graphics -----------------------------------------------------------------------------
+
+/** A progress bar: a strip at the top or bottom edge that grows through the video. */
+export function progressBarOf(frames) {
+  if (frames.length < 4) return false;
+  const lengths = { top: [], bottom: [] };
+  for (const f of frames) {
+    const { width: W, height: H, data } = f;
+    for (const [edge, ys] of [['top', [0, 1, 2, 3, 4, 5, 6].map((k) => Math.round(k * H * 0.004))], ['bottom', [0, 1, 2, 3, 4, 5, 6].map((k) => H - 1 - Math.round(k * H * 0.004))]]) {
+      let best = 0;
+      for (const y of ys) {
+        let run = 0;
+        const o = y * W;
+        const p0 = o * 4;
+        const c0 = hsv(data[p0], data[p0 + 1], data[p0 + 2]);
+        if (!(c0.s > 0.4 && c0.v > 0.5) && !(c0.v > 0.85 && c0.s < 0.2)) continue;
+        for (let x = 0; x < W; x++) {
+          const p = (o + x) * 4;
+          if (Math.abs(data[p] - data[p0]) + Math.abs(data[p + 1] - data[p0 + 1]) + Math.abs(data[p + 2] - data[p0 + 2]) > 60) break;
+          run++;
+        }
+        best = Math.max(best, run / W);
+      }
+      lengths[edge].push({ sec: f.sec, l: best });
+    }
+  }
+  return Object.values(lengths).some((ls) => {
+    const a = ls.slice(0, Math.ceil(ls.length / 3)).map((x) => x.l);
+    const b = ls.slice(-Math.ceil(ls.length / 3)).map((x) => x.l);
+    const grows = ls.filter((x, i) => i === 0 || x.l >= ls[i - 1].l - 0.02).length / ls.length;
+    return (median(b) || 0) - (median(a) || 0) > 0.25 && (median(b) || 0) < 1.01 && grows > 0.8;
+  });
+}
+
+/**
+ * Stickers, icons and pop-ups: a bright, strongly coloured patch that appears in one frame
+ * and isn't there in the frames either side. Counts them.
+ */
+export function popupsOf(read) {
+  const G = 10;
+  const grids = read.map((f) => {
+    const { width: W, height: H, data } = f;
+    const cells = new Float32Array(G * G * 2);
+    const textRow = new Uint8Array(H);
+    for (const b of f.blocks) for (let y = Math.max(0, b.y0 - 2); y < Math.min(H, b.y1 + 2); y++) textRow[y] = 1;
+    for (let y = 0; y < H; y += 2) {
+      if (textRow[y]) continue;
+      for (let x = 0; x < W; x += 2) {
+        const p = (y * W + x) * 4;
+        const c = hsv(data[p], data[p + 1], data[p + 2]);
+        const gx = Math.min(G - 1, Math.floor((x / W) * G));
+        const gy = Math.min(G * 2 - 1, Math.floor((y / H) * G * 2));
+        if (c.s > 0.6 && c.v > 0.6) cells[gy * G + gx]++;
+      }
+    }
+    const per = (W / G / 2) * (H / G / 2 / 2);
+    return cells.map((v) => v / per);
+  });
+  let n = 0;
+  for (let i = 1; i < grids.length - 1; i++) {
+    let hit = false;
+    for (let k = 0; k < grids[i].length && !hit; k++) hit = grids[i][k] > 0.45 && grids[i - 1][k] < 0.08 && grids[i + 1][k] < 0.08;
+    if (hit) n++;
+  }
+  return n;
+}
+
+/** Chapter cards: the top half goes dark with text on it while the bottom half stays lit. */
+export function chapterCardsOf(read) {
+  let n = 0;
+  for (const f of read) {
+    const { width: W, height: H, L } = f;
+    let top = 0;
+    let bottom = 0;
+    for (let y = 0; y < H; y += 3) for (let x = 0; x < W; x += 3) (y < H * 0.45 ? (top += L[y * W + x]) : y > H * 0.55 ? (bottom += L[y * W + x]) : 0);
+    const cells = Math.ceil(W / 3) * Math.ceil((H * 0.45) / 3);
+    const t = top / cells;
+    const b = bottom / cells;
+    if (t < 55 && b > t + 30 && f.blocks.some((k) => k.cy < H * 0.45)) n++;
+  }
+  return n;
+}
+
+// ---- Camera ---------------------------------------------------------------------------------
+
+/** A small luma picture (w × h) of a frame, for comparing framings. */
+export function thumbLuma(frame, w = 48) {
+  const h = Math.max(8, Math.round((w * frame.height) / frame.width));
+  const L = lumaPlane(frame);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    out[y * w + x] = L[Math.min(frame.height - 1, Math.floor(((y + 0.5) * frame.height) / h)) * frame.width + Math.min(frame.width - 1, Math.floor(((x + 0.5) * frame.width) / w))];
+  }
+  return { w, h, L: out };
+}
+
+// How different b is from a seen s times closer (about the centre), over the middle of the frame.
+function zoomError(a, b, s) {
+  let e = 0;
+  let n = 0;
+  for (let y = Math.round(b.h * 0.15); y < b.h * 0.85; y++) for (let x = Math.round(b.w * 0.15); x < b.w * 0.85; x++) {
+    const ax = (x - b.w / 2) / s + a.w / 2;
+    const ay = (y - b.h / 2) / s + a.h / 2;
+    const v = a.L[clamp(Math.round(ay), 0, a.h - 1) * a.w + clamp(Math.round(ax), 0, a.w - 1)];
+    e += (v - b.L[y * b.w + x]) ** 2;
+    n++;
+  }
+  return e / Math.max(1, n);
+}
+
+/** How much closer b is than a (1 = the same framing). { scale, better } (better: 0..1). */
+export function zoomBetween(a, b) {
+  const flat = zoomError(a, b, 1);
+  let best = { scale: 1, err: flat };
+  for (let s = 1.04; s <= 1.45; s += 0.03) {
+    const e = zoomError(a, b, s);
+    if (e < best.err) best = { scale: s, err: e };
+  }
+  return { scale: r2(best.scale), better: flat > 0 ? 1 - best.err / flat : 0 };
+}
+
+/**
+ * Zoom-ins: at a cut, the shot after is the shot before seen closer (a punch-in, the jump-cut
+ * zoom), and within a shot, the picture closes in slowly (a push-in).
+ * cutPairs: [{ before, after }] thumbs either side of each cut; shotPairs: [{ a, b }] thumbs
+ * from the same shot, a while apart.
+ */
+export function cameraOf(cutPairs, shotPairs, durationSec) {
+  const punches = [];
+  for (const { before, after } of cutPairs) {
+    const z = zoomBetween(before, after);
+    const back = zoomBetween(after, before);
+    if (z.scale >= 1.07 && z.better > 0.35) punches.push(z.scale);
+    else if (back.scale >= 1.07 && back.better > 0.35) punches.push(-back.scale);
+  }
+  const pushes = shotPairs.map(({ a, b }) => zoomBetween(a, b)).filter((z) => z.scale >= 1.04 && z.better > 0.2).length;
+  const ins = punches.filter((s) => s > 0);
+  const perMin = (punches.length / Math.max(1, durationSec)) * 60;
+  return {
+    zoomIns: !punches.length ? 'none' : perMin >= 6 || punches.length >= Math.max(2, cutPairs.length * 0.4) ? 'often' : 'some',
+    zoom: ins.length ? r2(median(ins)) : 1,
+    slowPush: shotPairs.length >= 2 && pushes >= Math.max(2, shotPairs.length * 0.4),
+    punches: punches.length,
+    evidence: `${punches.length} of ${cutPairs.length} cuts jump closer or wider${pushes ? `; ${pushes} slow push-in${pushes === 1 ? '' : 's'} within shots` : ''}`,
+  };
+}
+
+// ---- Transitions ----------------------------------------------------------------------------
+
+function meanLuma(t) {
+  let s = 0;
+  for (const v of t.L) s += v;
+  return s / t.L.length;
+}
+function edgeRatio(t) {
+  let gx = 0;
+  let gy = 0;
+  for (let y = 1; y < t.h; y++) for (let x = 1; x < t.w; x++) {
+    gx += Math.abs(t.L[y * t.w + x] - t.L[y * t.w + x - 1]);
+    gy += Math.abs(t.L[y * t.w + x] - t.L[(y - 1) * t.w + x]);
+  }
+  return gy ? gx / gy : 1;
+}
+
+/**
+ * What happens at the cuts: a white flash, a dip to black, a whip (the picture smeared
+ * sideways), from thumbs just around each cut: [{ outer: [a, b], inner: [c, d] }] (outer a
+ * little before and after, inner right at it). kinds: the analysis' cut kinds (fade, dissolve).
+ */
+export function transitionsOf(cuts, kinds = []) {
+  const seen = { flash: 0, dip: 0, whip: 0, dissolve: kinds.filter((k) => k === 'dissolve' || k === 'fade').length };
+  for (const { outer, inner } of cuts) {
+    const o = outer.map(meanLuma);
+    const i = inner.map(meanLuma);
+    if (Math.max(...i) > Math.max(...o) + 45 && Math.max(...i) > 175) seen.flash++;
+    else if (Math.min(...i) < 28 && Math.min(...o) > 55) seen.dip++;
+    else {
+      const eo = Math.min(...outer.map(edgeRatio));
+      const ei = Math.min(...inner.map(edgeRatio));
+      if (ei < eo * 0.5) seen.whip++;
+    }
+  }
+  const n = Math.max(1, cuts.length);
+  const kind = seen.flash >= Math.max(1, n * 0.2) && seen.flash >= seen.dip ? 'flash' : seen.dip >= Math.max(1, n * 0.2) ? 'dip' : null;
+  return { kind, share: kind ? r2(seen[kind] / n) : 0, seen, cuts: cuts.length };
+}
+
+// ---- Colour ---------------------------------------------------------------------------------
+
+/** The picture's grade, from the frames: one of the app's picture presets. */
+export function pictureOf(frames) {
+  let n = 0;
+  let luma = 0;
+  let sat = 0;
+  let warm = 0;
+  const lumas = [];
+  for (const f of frames) for (let i = 0; i < f.data.length; i += 4 * 7) {
+    const d = f.data;
+    const mx = Math.max(d[i], d[i + 1], d[i + 2]);
+    const mn = Math.min(d[i], d[i + 1], d[i + 2]);
+    const l = lumaAt(d, i) / 255;
+    luma += l;
+    lumas.push(l);
+    sat += mx ? (mx - mn) / mx : 0;
+    warm += (d[i] - d[i + 2]) / 255;
+    n++;
+  }
+  if (!n) return { preset: 'natural', evidence: 'no frames' };
+  luma /= n;
+  sat /= n;
+  warm /= n;
+  const contrast = (pct(lumas, 0.9) || 0) - (pct(lumas, 0.1) || 0);
+  const preset = sat < 0.06 ? 'bw' : luma < 0.34 && contrast > 0.45 ? 'moody' : warm > 0.12 ? 'warm' : warm < -0.08 ? 'cool' : sat > 0.42 && luma > 0.42 ? 'pop' : 'natural';
+  return { preset, evidence: `brightness ${r2(luma)}, colour ${r2(sat)}, warmth ${r2(warm)}, contrast ${r2(contrast)}`, luma: r2(luma), sat: r2(sat), warm: r2(warm), contrast: r2(contrast) };
+}
+
+// ---- Sound ----------------------------------------------------------------------------------
+
+/**
+ * The sound: music under the voice (and its tempo and brightness), sound effects on the cuts,
+ * how much the voice moves. samples: mono Float32Array; cuts: seconds.
+ */
+export function soundOf(samples, rate, cuts = []) {
+  const hop = Math.round(rate * 0.01);
+  const n = Math.floor(samples.length / hop);
+  if (n < 50) return { music: 'none', hasMusic: false, soundEffects: false, evidence: 'too short to hear' };
+  const db = new Float32Array(n);
+  const hf = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    let e = 0;
+    let d = 0;
+    for (let i = k * hop + 1; i < (k + 1) * hop; i++) {
+      e += samples[i] * samples[i];
+      d += (samples[i] - samples[i - 1]) ** 2;
+    }
+    db[k] = e > 0 ? 10 * Math.log10(e / hop) : -120;
+    hf[k] = e > 0 ? d / e : 0;
+  }
+  const inner = [...db.slice(30, n - 30)];
+  const p90 = pct(inner, 0.9);
+  const p10 = pct(inner, 0.1);
+  if (p90 < -60) return { music: 'none', hasMusic: false, soundEffects: false, evidence: 'silent' };
+  // A bed of music: the sound never drops away between words.
+  const hasMusic = p10 > -52 && p90 - p10 < 22;
+  const loud = [...hf].filter((_, k) => db[k] > p90 - 20);
+  const bright = median(loud) || 0;
+  // Tempo: how the level's rises repeat (60 to 180 beats a minute).
+  let bpm = null;
+  let beat = 0;
+  if (hasMusic) {
+    const on = new Float32Array(n);
+    for (let k = 1; k < n; k++) on[k] = Math.max(0, db[k] - db[k - 1]);
+    const mean = on.reduce((s, v) => s + v, 0) / n;
+    let best = 0;
+    let bestLag = 0;
+    const score = [];
+    for (let lag = Math.round(6000 / 180); lag <= Math.round(6000 / 60); lag++) {
+      let s = 0;
+      for (let k = lag; k < n; k++) s += (on[k] - mean) * (on[k - lag] - mean);
+      score.push(s);
+      if (s > best) {
+        best = s;
+        bestLag = lag;
+      }
+    }
+    const avg = score.reduce((s, v) => s + Math.max(0, v), 0) / score.length;
+    beat = avg > 0 ? best / avg : 0;
+    // The beat, not a slower multiple of it (half time): while half the period still repeats
+    // strongly, take it.
+    const lag0 = Math.round(6000 / 180);
+    const at = (lag) => score[lag - lag0] ?? -Infinity;
+    const peakNear = (lag) => [lag - 1, lag, lag + 1].reduce((a, b) => (at(b) > at(a) ? b : a));
+    for (let half = peakNear(Math.round(bestLag / 2)); half >= lag0 && at(half) >= best * 0.5; half = peakNear(Math.round(half / 2))) {
+      bestLag = half;
+      if (half / 2 < lag0) break;
+    }
+    if (beat > 1.8 && bestLag) bpm = Math.round(6000 / bestLag);
+  }
+  // Sound effects: a sudden, hissy burst right on a cut (a whoosh, a pop), not a word starting.
+  const hfMed = median([...hf].filter((_, k) => db[k] > p90 - 20)) || 0;
+  let fxAt = 0;
+  for (const c of cuts) {
+    const k0 = Math.round(c * 100);
+    const win = (a, b) => [...db.slice(Math.max(0, k0 + a), Math.max(0, Math.min(n, k0 + b)))];
+    const peakK = (() => {
+      let bk = -1;
+      for (let k = Math.max(0, k0 - 10); k < Math.min(n, k0 + 15); k++) if (bk < 0 || db[k] > db[bk]) bk = k;
+      return bk;
+    })();
+    if (peakK < 0) continue;
+    const around = median([...win(-60, -15), ...win(25, 60)]);
+    if (around !== null && db[peakK] - around >= 8 && hf[peakK] >= hfMed * 1.6) fxAt++;
+  }
+  const active = inner.filter((v) => v > p90 - 25);
+  const meanA = active.reduce((s, v) => s + v, 0) / Math.max(1, active.length);
+  const dynamics = Math.sqrt(active.reduce((s, v) => s + (v - meanA) ** 2, 0) / Math.max(1, active.length));
+  const isBright = bright > 0.35;
+  let mood = 'none';
+  if (hasMusic) {
+    if (bpm && bpm >= 118) mood = isBright ? 'upbeat' : 'tension';
+    else if (bpm && bpm >= 98) mood = isBright ? 'bright' : 'chill';
+    else mood = isBright ? 'gentle' : 'cinematic';
+  }
+  return {
+    music: mood, hasMusic, bpm, bright: r2(bright), beat: r2(beat),
+    soundEffects: cuts.length ? fxAt >= Math.max(2, cuts.length * 0.3) : false, effects: fxAt,
+    dynamics: r2(dynamics),
+    evidence: hasMusic
+      ? `music under the voice all the way${bpm ? `, about ${bpm} beats a minute` : ''}, ${isBright ? 'bright' : 'dark'}`
+      : 'the sound drops away between words: no music bed',
+  };
+}
+
+/** The feel of the video, from its pace and its sound: calm, warm, intense or hype. */
+export function emotionOf({ cutsPerMin = 0, sound = {} }) {
+  if (cutsPerMin >= 30 || (sound.bpm && sound.bpm >= 125 && sound.hasMusic)) return 'hype';
+  if (sound.music === 'tension' || (sound.dynamics > 9 && cutsPerMin >= 18)) return 'intense';
+  if (cutsPerMin < 10 && (!sound.hasMusic || ['gentle', 'chill', 'cinematic'].includes(sound.music))) return 'calm';
+  return 'warm';
+}
+
+/** A template whose words the reference says ("myth… fact…"), if it follows one. */
+export function templateFromWords(text) {
+  const said = String(text || '').toLowerCase();
+  let best = null;
+  for (const t of TEMPLATES) {
+    if (!t.markers?.length) continue;
+    const hits = t.markers.map((m) => (said.match(new RegExp(`\\b(${m.words})\\b`, 'gi')) || []).length);
+    const kinds = hits.filter((h) => h > 0).length;
+    const total = hits.reduce((s, h) => s + h, 0);
+    if (kinds >= Math.min(2, t.markers.length) && total >= 2 && (!best || total > best.total)) best = { id: t.id, name: t.name, total };
+  }
+  return best;
+}
+
+// ---- All of it ------------------------------------------------------------------------------
+
+/**
+ * The reference, read. Returns notes in the shape of the reference watcher's
+ * (team.js REFERENCE_SCHEMA) with `by: 'app'`, plus `captions.y`, `transitions`, `emotion`,
+ * `template`, `sound.bpm`.
+ */
+export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs = [], kinds = [], audio = null, analysis = {}, appLineH = null, transcript = '' }) {
+  const text = readText(frames, { appLineH });
+  const read = text.read;
+  const popups = popupsOf(read);
+  const cards = chapterCardsOf(read);
+  const bar = progressBarOf(frames);
+  const dur = analysis.durationSec || (frames.length ? frames[frames.length - 1].sec : 0) || 1;
+  const camera = cameraOf(cutPairs, shotPairs, dur);
+  const trans = transitionsOf(cutThumbs, kinds);
+  const picture = pictureOf(frames);
+  const sound = audio ? soundOf(audio.samples, audio.rate, analysis.cuts || []) : { music: 'none', hasMusic: false, soundEffects: false, evidence: 'no sound read' };
+  const emotion = emotionOf({ cutsPerMin: analysis.cutsPerMin || 0, sound });
+  const tpl = transcript ? templateFromWords(transcript) : null;
+  const events = text.bigWords + popups + cards;
+  const per10 = (events / dur) * 10;
+  const amount = events === 0 ? 'none' : per10 >= 2 ? 'heavy' : 'light';
+  const cannot = [];
+  if (trans.seen.whip) cannot.push('whip transitions between shots');
+  if (trans.seen.dissolve) cannot.push('dissolves between shots');
+  if (popups) cannot.push('its exact stickers (the app puts its own icons on your key words)');
+  const c = text.captions;
+  const feel = { calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[emotion];
+  const summary = [
+    `A ${feel} video`,
+    c.onScreen ? `with ${c.words <= 2.4 ? 'a word or two' : `about ${Math.round(c.words)} words`} of ${c.style} captions ${c.position === 'lower' ? 'low' : c.position === 'bottom' ? 'at the bottom' : c.position === 'middle' ? 'in the middle' : 'high'} on screen${c.highlight ? ', key words in its colour' : ''}` : 'with no captions',
+    text.headline.onScreen ? 'a headline over the opening' : '',
+    amount !== 'none' ? `${amount === 'heavy' ? 'lots of' : 'some'} graphics` : '',
+    camera.zoomIns !== 'none' ? `${camera.zoomIns === 'often' ? 'frequent' : 'some'} zoom-ins` : '',
+    trans.kind ? `${trans.kind === 'flash' ? 'flash' : 'dip-to-black'} transitions` : '',
+    sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : 'no music',
+    sound.soundEffects ? 'sound effects on the cuts' : '',
+  ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  return {
+    by: 'app',
+    summary: `${summary}.`,
+    captions: { onScreen: !!c.onScreen, style: c.style || 'bold', font: c.font || '', size: c.size || 1, position: c.position || 'lower', y: c.y ?? 0, ink: c.ink || '#FFFFFF', highlight: c.highlight || '', outline: c.outline || 'default', keyWords: !!c.keyWords, box: c.box || null, words: c.words || null, evidence: c.evidence || '' },
+    headline: text.headline,
+    graphics: { amount, bigWords: text.bigWords > 0, icons: popups >= 2, emojis: false, chapterCards: cards > 0, progressBar: bar, animations: [], evidence: `${text.bigWords} big-word moments, ${popups} pop-ups, ${cards} chapter cards${bar ? ', a progress bar' : ''}`, counts: { bigWords: text.bigWords, popups, cards } },
+    camera,
+    picture,
+    sound: { music: sound.music, soundEffects: !!sound.soundEffects, bpm: sound.bpm ?? null, evidence: sound.evidence },
+    transitions: trans,
+    emotion,
+    template: tpl?.id || null,
+    cannotCopy: cannot,
+  };
+}
