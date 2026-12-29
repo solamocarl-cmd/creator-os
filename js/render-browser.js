@@ -242,7 +242,7 @@ export async function renderInBrowser({ project, timeline, assets, settings = {}
   let audioSent = 0;
   const sendAudioUntil = async (sec) => {
     if (!audioSource) return;
-    const end = Math.min(mix.length, Math.round(sec * SR));
+    const end = Math.min(chans[0].length, Math.round(sec * SR));
     while (audioSent < end) {
       const n = Math.min(SR, end - audioSent);
       const b = new AudioBuffer({ length: n, sampleRate: SR, numberOfChannels: 2 });

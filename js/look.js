@@ -68,12 +68,64 @@ export function loadLookFonts() {
 // -0.3 higher .. +0.15 lower). Captions scale around a point two thirds down the frame.
 export const CAPTION_SIZE_RANGE = [0.7, 1.4];
 export const CAPTION_Y_RANGE = [-0.3, 0.15];
+export const CAPTION_X_RANGE = [-0.3, 0.3];
+const within = (v, [a, b], d) => (Number.isFinite(Number(v)) ? Math.max(a, Math.min(b, Number(v))) : d);
 export function captionPlace(look) {
-  const c = (v, [a, b], d) => (Number.isFinite(Number(v)) ? Math.max(a, Math.min(b, Number(v))) : d);
-  const size = c(look?.captionSize, CAPTION_SIZE_RANGE, 1);
-  const y = c(look?.captionY, CAPTION_Y_RANGE, 0);
-  return { size, y, moved: Math.abs(size - 1) > 1e-6 || Math.abs(y) > 1e-6 };
+  const size = within(look?.captionSize, CAPTION_SIZE_RANGE, 1);
+  const y = within(look?.captionY, CAPTION_Y_RANGE, 0);
+  const x = within(look?.captionX, CAPTION_X_RANGE, 0);
+  return { size, y, x, moved: Math.abs(size - 1) > 1e-6 || Math.abs(y) > 1e-6 || Math.abs(x) > 1e-6 };
 }
+
+// One caption styled on its own (clip.cs, left out while nothing is set):
+// { style, font, ink (text colour), accent (highlight colour), outline: 'none'|'thick',
+//   size (×), x, y (moved from where the captions sit, shares of the frame) }.
+export const CAPTION_FONTS = [
+  ['', 'The style’s own'],
+  ['clean', 'Clean'],
+  ['condensed', 'Condensed'],
+  ['serif', 'Serif'],
+  ['rounded', 'Rounded'],
+  ['mono', 'Typewriter'],
+];
+const FACES = {
+  clean: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  condensed: 'Anton, Impact, "Arial Narrow Bold", sans-serif',
+  serif: 'Georgia, "Times New Roman", serif',
+  rounded: '"Arial Rounded MT Bold", "Nunito", "Varela Round", system-ui, sans-serif',
+  mono: '"Courier New", ui-monospace, monospace',
+};
+export const CAPTION_INKS = ['#FFFFFF', '#111111', '#FFD21F', '#2EE6C8', '#FF5A5F', '#7C5CFF'];
+const HEX = /^#[0-9a-f]{6}$/i;
+export function cleanCaptionStyle(cs) {
+  if (!cs || typeof cs !== 'object') return undefined;
+  const out = {};
+  if (cs.style && CAPTION_STYLES.some(([id]) => id === cs.style) && cs.style !== 'brand') out.style = cs.style;
+  if (FACES[cs.font]) out.font = cs.font;
+  if (HEX.test(cs.ink || '')) out.ink = cs.ink.toUpperCase();
+  if (HEX.test(cs.accent || '')) out.accent = cs.accent.toUpperCase();
+  if (cs.outline === 'none' || cs.outline === 'thick') out.outline = cs.outline;
+  const size = within(cs.size, [0.6, 1.8], 1);
+  if (Math.abs(size - 1) > 1e-6) out.size = Math.round(size * 100) / 100;
+  for (const k of ['x', 'y']) {
+    const v = within(cs[k], [-0.45, 0.45], 0);
+    if (Math.abs(v) > 1e-4) out[k] = Math.round(v * 1000) / 1000;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+// The look for one caption: the video's look with that caption's own choices on top.
+export function captionLook(L, cs) {
+  if (!cs) return L;
+  return {
+    ...L,
+    ...(cs.style ? { captionStyle: cs.style } : {}),
+    ...(cs.font ? { face: FACES[cs.font] } : {}),
+    ...(cs.ink ? { ink: cs.ink } : {}),
+    ...(cs.accent ? { accent: cs.accent } : {}),
+    ...(cs.outline ? { outline: cs.outline } : {}),
+  };
+}
+const csKey = (cs) => (cs ? Object.keys(cs).sort().map((k) => `${k}=${cs[k]}`).join(',') : '');
 
 export function lookOf(project, dna = null) {
   return { ...DEFAULT_LOOK, ...(dna?.look || {}), ...(project?.look || {}) };
@@ -231,6 +283,7 @@ export function overlaysAt(timeline, f, rate) {
   return [...fx, ...caps.map((c) => ({
     ...(c.role === 'chapter' ? { n: chapters.indexOf(c) + 1, of: chapters.length, chip: c.chip || '' } : {}),
     ...(c.role === 'icon' ? { icon: c.icon || '' } : {}),
+    ...(c.cs && (!c.role || c.role === 'caption') ? { cs: c.cs } : {}),
     text: c.text,
     role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : c.auto ? 'caption' : 'caption'),
     auto: !!c.auto,
@@ -409,8 +462,22 @@ export function frameKey(items, look = DEFAULT_LOOK) {
       parts.push(['addon', a.id, k, q(alpha, 1 / 255), q(p.x, 0.0005), q(p.y, 0.0005), q(p.size, 0.0005), p.flip ? 1 : 0].join('|'));
       continue;
     }
+    parts.push(captionKey(it, t, role, role === 'title' || role === 'cta' ? L : captionLook(L, it.cs)));
+  }
+  const handle = String(L.handle || '').trim();
+  if (handle) parts.push(`@${handle}`);
+  const place = captionPlace(L);
+  const at = place.moved ? `~${place.size}/${place.y}/${place.x}` : '';
+  const tl = L.titleLook === 'headline' ? 'H' : '';
+  return parts.filter(Boolean).length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}${tl}${at}#${parts.filter(Boolean).join('#')}` : '';
+}
+
+// What a caption looks like at t, as a string (frameKey), with its own look.
+function captionKey(it, t, role, L) {
+  const q = (x, step) => Math.round(x / step);
+  {
     const m = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, it.dur ?? 20);
-    if (m.alpha <= 0.001) continue;
+    if (m.alpha <= 0.001) return '';
     const punch = role === 'caption' && isPunch(it, L);
     const word = role === 'caption' && L.captionStyle === 'word' && !punch ? oneWord(it, t).k
       : role === 'caption' && (L.captionStyle === 'bold' || L.captionStyle === 'fitness' || L.captionStyle === 'motivation' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
@@ -427,15 +494,9 @@ export function frameKey(items, look = DEFAULT_LOOK) {
     if (!punch && role === 'caption' && L.captionStyle === 'word') fx += `W${q(oneWord(it, t).pop, 0.04)}`;
     // Motivation: the newest word fades in.
     if (!punch && role === 'caption' && L.captionStyle === 'motivation' && word >= 0) fx += `R${q(revealOf(it.words[word], t), 0.05)}`;
-    parts.push([role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), q(m.dx || 0, 0.0005), word,
-      e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : '', fx].join('|'));
+    return [role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), q(m.dx || 0, 0.0005), word,
+      e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : '', fx, csKey(it.cs)].join('|');
   }
-  const handle = String(L.handle || '').trim();
-  if (handle) parts.push(`@${handle}`);
-  const place = captionPlace(L);
-  const at = place.moved ? `~${place.size}/${place.y}` : '';
-  const tl = L.titleLook === 'headline' ? 'H' : '';
-  return parts.length ? `${L.captionStyle}|${L.accent}|${L.emojis ? 1 : 0}${L.keyWords ? 'k' : ''}${L.punchText ? 'p' : ''}${tl}${at}#${parts.join('#')}` : '';
 }
 
 // ---- Drawing -----------------------------------------------------------------------------
@@ -521,20 +582,45 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
       drawBig(ctx, W, H, it, L, base);
       continue;
     }
-    const m = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, dur);
-    if (m.alpha <= 0.001) continue;
-    ctx.globalAlpha = m.alpha;
     if (role === 'title' || role === 'cta') {
-      drawCard(ctx, W, H, it.text, role, m, L, base);
+      const mc = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, dur);
+      if (mc.alpha <= 0.001) continue;
+      ctx.globalAlpha = mc.alpha;
+      drawCard(ctx, W, H, it.text, role, mc, L, base);
       continue;
     }
+    drawCaption(ctx, W, H, it, t, dur, role, captionLook(L, it.cs), base);
+  }
+  ctx.globalAlpha = 1;
+  if (String(L.handle || '').trim()) drawHandle(ctx, W, H, L, base);
+  if (L.progressBar && Number.isFinite(look?.progress)) {
+    const h = Math.max(3, Math.round(base * 0.008));
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.fillRect(0, 0, W, h);
+    ctx.fillStyle = L.accent;
+    ctx.fillRect(0, 0, W * clamp01(look.progress), h);
+  }
+  ctx.restore();
+}
+
+// A caption (or a caption-like item), with the look for that caption (captionLook).
+function drawCaption(ctx, W, H, it, t, dur, role, L, base) {
+  {
+    const m = motion(role, L.captionStyle, t, dur);
+    if (m.alpha <= 0.001) return;
+    ctx.globalAlpha = m.alpha;
     const punch = role === 'caption' && isPunch(it, L);
-    // Finishing touch: captions bigger or smaller, higher or lower (cards stay where they are).
+    // Finishing touch: captions bigger or smaller, higher or lower, left or right (cards stay
+    // where they are); one caption can also move or grow on its own.
     const place = captionPlace(L);
+    const cs = it.cs || {};
+    const size = place.size * (cs.size || 1);
+    const dx = place.x + (cs.x || 0);
+    const dy = place.y + (cs.y || 0);
     ctx.save();
-    if (place.moved) {
-      ctx.translate(W / 2, H * (0.66 + place.y));
-      ctx.scale(place.size, place.size);
+    if (Math.abs(size - 1) > 1e-6 || dx || dy) {
+      ctx.translate(W * (0.5 + dx), H * (0.66 + dy));
+      ctx.scale(size, size);
       ctx.translate(-W / 2, -H * 0.66);
     }
     if (punch) drawPunch(ctx, W, H, it, t, m, L, base);
@@ -561,21 +647,11 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     }
     ctx.restore();
   }
-  ctx.globalAlpha = 1;
-  if (String(L.handle || '').trim()) drawHandle(ctx, W, H, L, base);
-  if (L.progressBar && Number.isFinite(look?.progress)) {
-    const h = Math.max(3, Math.round(base * 0.008));
-    ctx.fillStyle = 'rgba(255,255,255,0.25)';
-    ctx.fillRect(0, 0, W, h);
-    ctx.fillStyle = L.accent;
-    ctx.fillRect(0, 0, W * clamp01(look.progress), h);
-  }
-  ctx.restore();
 }
 
 function drawBold(ctx, W, H, it, t, m, L, base) {
   const size = Math.round(base * 0.078);
-  ctx.font = `900 ${size}px ${FONT}`;
+  ctx.font = `900 ${size}px ${L.face || FONT}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const words = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0, b: 0 }));
@@ -629,11 +705,11 @@ function drawBold(ctx, W, H, it, t, m, L, base) {
     ctx.save();
     grow(p);
     if (p.wipe < 0.5) {
-      ctx.lineWidth = Math.max(2, size * 0.16);
-      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.lineWidth = Math.max(2, size * 0.16) * (L.outline === 'thick' ? 1.9 : 1);
+      ctx.strokeStyle = L.outline === 'none' ? 'transparent' : 'rgba(0,0,0,0.9)';
       ctx.strokeText(p.w.w, p.x, p.y);
     }
-    ctx.fillStyle = p.wipe >= 0.5 ? inkOn(L.accent) : p.on ? L.accent : '#fff';
+    ctx.fillStyle = p.wipe >= 0.5 ? inkOn(L.accent) : p.on ? L.accent : L.ink || '#fff';
     ctx.fillText(p.w.w, p.x, p.y);
     ctx.restore();
   }
@@ -668,7 +744,7 @@ function drawWord(ctx, W, H, it, t, m, L, base) {
   // chest height, popping in as it is said. A key word gets your accent colour.
   const text = spokenCase(one.w);
   const size = Math.round(base * 0.056);
-  ctx.font = `800 ${size}px ${FONT}`;
+  ctx.font = `800 ${size}px ${L.face || FONT}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   // Long words shrink to fit, never off the frame.
@@ -685,11 +761,11 @@ function drawWord(ctx, W, H, it, t, m, L, base) {
   ctx.shadowColor = 'rgba(0,0,0,0.28)';
   ctx.shadowBlur = size * 0.2;
   ctx.shadowOffsetY = size * 0.05;
-  ctx.fillStyle = key ? L.accent : '#fff';
+  ctx.fillStyle = key ? L.accent : L.ink || '#fff';
   roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, size * 0.16);
   ctx.fill();
   ctx.shadowColor = 'transparent';
-  ctx.fillStyle = key ? inkOn(L.accent) : '#0b0b0b';
+  ctx.fillStyle = key ? inkOn(L.accent) : L.ink ? inkOn(L.ink) : '#0b0b0b';
   ctx.fillText(text, 0, size * 0.04);
   ctx.restore();
 }
@@ -909,7 +985,7 @@ function drawChapter(ctx, W, H, it, L, base) {
 
 function drawSimple(ctx, W, H, it, m, L, base) {
   const size = Math.round(base * 0.068);
-  ctx.font = `700 ${size}px ${FONT}`;
+  ctx.font = `700 ${size}px ${L.face || FONT}`;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   // Key words in the accent colour.
@@ -934,7 +1010,7 @@ function drawSimple(ctx, W, H, it, m, L, base) {
     }
     let wx = x;
     for (const word of line.words) {
-      ctx.fillStyle = word.key ? L.accent : '#fff';
+      ctx.fillStyle = word.key ? L.accent : L.ink || '#fff';
       ctx.fillText(word.w, wx, y);
       wx += ctx.measureText(`${word.w} `).width;
     }
@@ -955,7 +1031,7 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   const after = words.slice(k1 + 1);
   const now = wordAt(words, t);
   const fit = isBrandFace(L.captionStyle);
-  const face = fit ? BRAND_FACE : FONT;
+  const face = L.face || (fit ? BRAND_FACE : FONT);
   const weight = fit ? '400' : '900';
   const small = Math.round(base * (fit ? 0.08 : 0.066));
   let big = Math.round(base * (fit ? 0.2 : 0.17));
@@ -996,10 +1072,10 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
   const smallLine = (line, y) => {
     let x = -line.width / 2;
     for (const w of line.words) {
-      ctx.lineWidth = Math.max(2, small * 0.16);
-      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.lineWidth = Math.max(2, small * 0.16) * (L.outline === 'thick' ? 1.9 : 1);
+      ctx.strokeStyle = L.outline === 'none' ? 'transparent' : 'rgba(0,0,0,0.9)';
       ctx.strokeText(w.w, x, y);
-      ctx.fillStyle = w.i === now ? L.accent : '#fff';
+      ctx.fillStyle = w.i === now ? L.accent : L.ink || '#fff';
       ctx.fillText(w.w, x, y);
       x += w.width + space;
     }
@@ -1024,8 +1100,8 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
     ctx.shadowColor = 'rgba(0,0,0,0.5)';
     ctx.shadowBlur = big * 0.25;
     ctx.shadowOffsetY = big * 0.08;
-    ctx.lineWidth = Math.max(3, big * 0.14);
-    ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+    ctx.lineWidth = Math.max(3, big * 0.14) * (L.outline === 'thick' ? 1.9 : 1);
+    ctx.strokeStyle = L.outline === 'none' ? 'transparent' : 'rgba(0,0,0,0.95)';
     keyLines.forEach((line, j) => {
       const ly = (j - (keyLines.length - 1) / 2) * big * 1.02;
       ctx.shadowColor = 'rgba(0,0,0,0.5)';
@@ -1053,7 +1129,7 @@ function drawPunch(ctx, W, H, it, t, m, L, base) {
 const SLANT = 0.17;
 function drawFitness(ctx, W, H, it, t, m, L, base) {
   const size = Math.round(base * 0.1);
-  ctx.font = `400 ${size}px ${BRAND_FACE}`;
+  ctx.font = `400 ${size}px ${L.face || BRAND_FACE}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0, b: 0 }));
@@ -1105,11 +1181,11 @@ function drawFitness(ctx, W, H, it, t, m, L, base) {
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillText(p.w.w, p.x + size * 0.06, p.y + size * 0.07);
       ctx.lineJoin = 'round';
-      ctx.lineWidth = Math.max(1.5, size * 0.06);
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+      ctx.lineWidth = Math.max(1.5, size * 0.06) * (L.outline === 'thick' ? 1.9 : 1);
+      ctx.strokeStyle = L.outline === 'none' ? 'transparent' : 'rgba(0,0,0,0.75)';
       ctx.strokeText(p.w.w, p.x, p.y);
     }
-    ctx.fillStyle = onBar ? inkOn(L.accent) : p.on ? L.accent : '#fff';
+    ctx.fillStyle = onBar ? inkOn(L.accent) : p.on ? L.accent : L.ink || '#fff';
     ctx.fillText(p.w.w, p.x, p.y);
     ctx.restore();
   }
@@ -1125,7 +1201,7 @@ function revealOf(w, t) {
 // in your colour with an underline of your colour that draws itself in as they are said.
 function drawAdvice(ctx, W, H, it, t, m, L, base) {
   const size = Math.round(base * 0.082);
-  ctx.font = `400 ${size}px ${BRAND_FACE}`;
+  ctx.font = `400 ${size}px ${L.face || BRAND_FACE}`;
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
@@ -1146,7 +1222,7 @@ function drawAdvice(ctx, W, H, it, t, m, L, base) {
       ctx.shadowColor = 'rgba(0,0,0,0.7)';
       ctx.shadowBlur = size * 0.35;
       ctx.shadowOffsetY = size * 0.05;
-      ctx.fillStyle = key ? L.accent : '#fff';
+      ctx.fillStyle = key ? L.accent : L.ink || '#fff';
       ctx.fillText(w.w, x, y);
       if (key) {
         const u = ease.outCubic(keyWipe(w, t, timed));
@@ -1165,7 +1241,7 @@ function drawAdvice(ctx, W, H, it, t, m, L, base) {
 // your colour with a glow, the whole line slowly pushing in.
 function drawMotivation(ctx, W, H, it, t, m, L, base) {
   const size = Math.round(base * 0.115);
-  ctx.font = `400 ${size}px ${BRAND_FACE}`;
+  ctx.font = `400 ${size}px ${L.face || BRAND_FACE}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const src = it.words?.length ? it.words : String(it.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
@@ -1191,7 +1267,7 @@ function drawMotivation(ctx, W, H, it, t, m, L, base) {
         ctx.translate(0, (1 - ease.outCubic(r)) * size * 0.25);
         ctx.shadowColor = key ? L.accent : 'rgba(0,0,0,0.8)';
         ctx.shadowBlur = size * (key ? 0.45 : 0.3);
-        ctx.fillStyle = key ? L.accent : '#fff';
+        ctx.fillStyle = key ? L.accent : L.ink || '#fff';
         ctx.fillText(w.w, x, y);
         ctx.shadowColor = 'rgba(0,0,0,0.55)';
         ctx.shadowBlur = size * 0.12;

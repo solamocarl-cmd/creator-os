@@ -495,6 +495,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
   #tl-player .transport .mono { font-size: 0.74rem; white-space: nowrap; }
   #tl-player .undo-btns { margin-left: auto; flex: 0 0 auto; }
   #tl-player .undo-btns .btn { padding: 6px 9px; min-height: 36px; }
+
   /* The track buttons in one row you can swipe, so the lanes start right away. */
   #tracks-panel .panel-head { flex-wrap: wrap; }
   #tracks-panel .head-actions { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
@@ -1246,3 +1247,12 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .more-item:hover { border-color: var(--accent); }
 .rev-voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .rev-mic.on { background: #b3261e; border-color: #b3261e; color: #fff; }
+.cs-panel { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+.cs-panel > summary { cursor: pointer; padding: 4px 0; }
+.cs-swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cs-swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.cs-swatch.on { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.cs-swatch.cs-auto { width: auto; border-radius: 14px; padding: 0 10px; background: transparent; color: inherit; font-size: 0.78rem; }
+.cs-move .cs-nudge { min-width: 2.4rem; font-weight: 700; }
+
+#tl-export { width: 100%; margin-top: 8px; min-height: 36px; }

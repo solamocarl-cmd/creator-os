@@ -155,8 +155,9 @@ test('picture: the worker gets the same grade, before captions', () => {
 });
 
 test('caption size and position: clamped, and part of what a frame looks like', () => {
-  assert.deepEqual(captionPlace({}), { size: 1, y: 0, moved: false });
-  assert.deepEqual(captionPlace({ captionSize: 3, captionY: -1 }), { size: 1.4, y: -0.3, moved: true });
+  assert.deepEqual(captionPlace({}), { size: 1, y: 0, x: 0, moved: false });
+  assert.deepEqual(captionPlace({ captionSize: 3, captionY: -1 }), { size: 1.4, y: -0.3, x: 0, moved: true });
+  assert.deepEqual(captionPlace({ captionX: 1 }), { size: 1, y: 0, x: 0.3, moved: true });
   const it = [{ role: 'caption', text: 'hello there', t: 1, dur: 2 }];
   assert.notEqual(frameKey(it, { captionSize: 1.2 }), frameKey(it, {}));
   assert.notEqual(frameKey(it, { captionY: -0.1 }), frameKey(it, {}));

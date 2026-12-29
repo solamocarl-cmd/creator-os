@@ -233,6 +233,8 @@ export function renderableSnapshot(timeline, project) {
           kw: c.kw && t.id === 'captions' ? 1 : undefined,
           chip: c.role === 'chapter' && c.chip ? c.chip : undefined,
           icon: c.role === 'icon' && c.icon ? c.icon : undefined,
+          // A caption styled on its own (look.js cleanCaptionStyle).
+          cs: t.id === 'captions' && c.cs && Object.keys(c.cs).length ? { ...c.cs } : undefined,
           addon: c.addon || undefined,
           x: c.addon && Number.isFinite(c.x) ? c.x : undefined,
           y: c.addon && Number.isFinite(c.y) ? c.y : undefined,

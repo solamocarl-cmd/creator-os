@@ -490,7 +490,7 @@ export function createTrackView(opts) {
       e.preventDefault();
       opts.split();
     } else if ((k === 'q' || k === 'w') && !mod) {
-      if (splitBtn.disabled) return;
+      if (leftBtn.disabled) return;
       e.preventDefault();
       opts.cutSide(k === 'q' ? 'left' : 'right');
     } else if ((k === 'Delete' || k === 'Backspace') && !mod && opts.getSelected()) {
@@ -526,7 +526,8 @@ export function createTrackView(opts) {
       const inside = f && frame > f.clip.start && frame < clipEnd(f.clip);
       const mainHere = opts.getTimeline().tracks.find((t) => t.id === 'main')?.clips.some((c) => frame > c.start && frame < clipEnd(c));
       splitBtn.disabled = !(inside || (!f && mainHere));
-      leftBtn.disabled = rightBtn.disabled = splitBtn.disabled;
+      // Delete left / right work on the picked clip, or else on the shot under the playhead.
+      leftBtn.disabled = rightBtn.disabled = !(inside || mainHere);
     },
     /** The frame on the timeline under a point on screen (for files dropped on the tracks). */
     frameAtClientX(x) {
