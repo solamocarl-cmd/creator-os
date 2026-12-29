@@ -30,7 +30,7 @@ export const NICHES = [
 const NICHE_ACCENT = { fitness: '#C6FF3D', motivation: '#FF7A2F', advice: '#7CC4FF' };
 
 // Where an animation sits next to a chapter card: just under it, on the right.
-const BESIDE_CARD = { x: 0.84, y: 0.45, size: 0.2 };
+export const BESIDE_CARD = { x: 0.84, y: 0.45, size: 0.2 };
 
 export const TEMPLATES = [
   {

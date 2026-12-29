@@ -38,7 +38,7 @@ export function lookFromStyle(style) {
 export function lookFromCopied(style) {
   const r = style.recipe;
   const story = r.pauseSec === null || r.pauseSec >= 0.6;
-  return { id: `mine:${style.id}`, name: style.name, what: style.what, style, styleId: null, formatId: story ? 'story' : 'tip', lengthSec: story ? 45 : 30, sound: r.mood || 'auto', mine: true, sample: 'Your words here' };
+  return { id: `mine:${style.id}`, name: style.name, what: style.what, style, styleId: null, formatId: story ? 'story' : 'tip', lengthSec: story ? 45 : 30, sound: r.music === false ? false : r.mood || 'auto', mine: true, sample: 'Your words here' };
 }
 
 /** The style a look edits in (an object). */

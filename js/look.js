@@ -95,6 +95,8 @@ const FACES = {
   rounded: '"Arial Rounded MT Bold", "Nunito", "Varela Round", system-ui, sans-serif',
   mono: '"Courier New", ui-monospace, monospace',
 };
+/** The CSS font for a caption font id (CAPTION_FONTS), or null for the style's own. */
+export const fontFace = (id) => FACES[id] || null;
 export const CAPTION_INKS = ['#FFFFFF', '#111111', '#FFD21F', '#2EE6C8', '#FF5A5F', '#7C5CFF'];
 const HEX = /^#[0-9a-f]{6}$/i;
 export function cleanCaptionStyle(cs) {
@@ -558,6 +560,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   // Chapter cards first: the captions sit on top of them.
   const shown = shownItems(items, L);
   const ordered = [...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter')];
+  const cardUp = shown.some((it) => it.role === 'chapter' && chapterAlpha(it) > 0.05);
   for (const it of ordered) {
     const t = it.t ?? 10;
     const dur = it.dur ?? 20;
@@ -589,7 +592,9 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
       drawCard(ctx, W, H, it.text, role, mc, L, base);
       continue;
     }
-    drawCaption(ctx, W, H, it, t, dur, role, captionLook(L, it.cs), base);
+    // While a chapter card darkens the top half, captions sit below it, not on it.
+    const CL = captionLook(L, it.cs);
+    drawCaption(ctx, W, H, it, t, dur, role, cardUp && (CL.captionY || 0) < 0 ? { ...CL, captionY: 0 } : CL, base);
   }
   ctx.globalAlpha = 1;
   if (String(L.handle || '').trim()) drawHandle(ctx, W, H, L, base);

@@ -17,7 +17,9 @@ import { blackPicture, blackPictureNotice } from './convert-ui.js';
 import { LOOKS, lookById, lookFromCopied, moreLooks, styleOfLook, suggestLooks } from '../looks.js';
 import { styleLook, styleFromReference, colourFromPixels } from '../edit-styles.js';
 import { myStyles, saveMyStyles } from './styles-ui.js';
-import { analyzeAsset } from '../media.js';
+import { analyzeAsset, grabFramesAt } from '../media.js';
+import { watchReference, referenceTimes } from '../ai-team.js';
+import { styleFromSpec } from '../team.js';
 import { drawComposite } from '../preview.js';
 import { loadLookFonts } from '../look.js';
 import { hasClaudeKey, claudeKeyState } from '../ai-claude.js';
@@ -157,7 +159,10 @@ export async function renderMake(view) {
     h('details', { class: 'make-more' }, h('summary', { class: 'small' }, 'Ending line (optional)'),
       h('p', { class: 'small muted' }, 'Shown at the end. Leave it empty for the look’s own.'), endLine),
     goBtn, goWhy,
-    keyState === 'refused' ? h('p', { class: 'small muted', id: 'make-key-note' }, 'Your Claude key was refused, so the app edits on its own (everything works). ', h('a', { href: '#settings' }, 'Fix the key')) : null);
+    keyState === 'refused' ? h('p', { class: 'small muted', id: 'make-key-note' }, 'Your Claude key was refused, so the app edits on its own (everything works). ', h('a', { href: '#settings' }, 'Fix the key')) : null,
+    h('p', { class: `small make-team${keyState === 'ok' ? ' is-on' : ''}`, id: 'make-team' }, keyState === 'ok'
+      ? 'AI team on: the word checker, story editor, graphics designer and reviewer each work on this video.'
+      : ['AI team off: the app’s own rules edit it, so videos look more alike. ', h('a', { href: '#settings' }, keyState === 'refused' ? 'Fix the Claude key' : 'Add a Claude key'), ' to turn the team on.']));
 
   // The run: progress, then your edit to watch, then the video.
   const progress = h('section', { class: 'panel make-progress', id: 'make-progress', 'aria-live': 'polite', hidden: true });
@@ -342,13 +347,28 @@ export async function renderMake(view) {
       const analysis = (await get('analyses', ref.id)) || (await analyzeAsset(ref, (p, m) => (copyStatus.textContent = `${m} (${Math.round(p)}%)`)));
       copyStatus.textContent = 'Reading its colour…';
       const colour = await colourOf(analysis);
-      const style = styleFromReference(analysis, { from: ref.title, colour });
+      let style = styleFromReference(analysis, { from: ref.title, colour });
+      // With your Claude key, the reference watcher looks at it too: its captions, headline,
+      // graphics, zooms and colour, not only its pace.
+      let watched = '';
+      if (await hasClaudeKey()) {
+        try {
+          const times = referenceTimes(ref.durationSec, analysis);
+          copyStatus.textContent = `The reference watcher is looking at ${times.length} frames of it…`;
+          const frames = await grabFramesAt(ref, times, 512);
+          const spec = await watchReference(ref, analysis, frames);
+          style = styleFromSpec(style, spec);
+          watched = spec.cannotCopy?.length ? ` Not in the app yet, so film or add it yourself: ${spec.cannotCopy.slice(0, 3).join('; ')}.` : '';
+        } catch (e) {
+          watched = ` (The reference watcher didn’t look at it: ${e.message}. Copied from its measurements only.)`;
+        }
+      }
       const list = await myStyles();
       await saveMyStyles([...list.filter((x) => x.name !== style.name), style], `My style: ${style.name}`);
       mine = (await myStyles()).map(lookFromCopied);
       lookId = `mine:${style.id}`;
       await setMeta('makeLook', lookId);
-      copyStatus.textContent = `Copied: ${style.what}`;
+      copyStatus.textContent = `Copied: ${style.what}${watched}`;
       toast(`“${style.name}” is ready: your video will be edited like it.`, 'ok', 6000);
       paintLooks();
       paintGo();

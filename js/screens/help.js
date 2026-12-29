@@ -15,7 +15,8 @@ const HELP = {
       'Pick a length (Auto follows the look) and press Edit my video. You watch the edit before the video file is made.',
       'Not quite right? Try another look: it is quicker the second time, because your video is already listened to. Fine-tune opens the full editor.',
       'Looks good makes the video. Download or share it, and copy the caption the app wrote.',
-      'No Claude key is needed. If you add one in Settings, Claude also helps choose the hook and write headlines.',
+      'No Claude key is needed. With one (Settings), the AI team works on every video: the word checker fixes misheard words before they go on screen, the story editor picks the hook and cuts, the graphics designer puts the headline, cards, big words and animations on what you say, and the reviewer watches the edit, fixes text on screen and scores it. With a key, Copy a video you like also has the reference watcher look at the video: its captions, colour, graphics and music. Nothing goes on screen that you didn’t say.',
+      'What each specialist did is listed when the edit is done. If one can’t run (no connection), the app’s own rules do that part, and it says so.',
     ],
   },
   templates: {

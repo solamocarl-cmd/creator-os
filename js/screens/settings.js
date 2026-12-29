@@ -4,6 +4,7 @@
 import { h, field, select, toast, fmtAgo, progressBar, dialog } from '../ui.js';
 import { getMeta, setMeta, all } from '../store.js';
 import { CLAUDE_MODELS, hasClaudeKey, claudeKeyState, setClaudeKey, testClaudeKey } from '../ai-claude.js';
+import { TEAM, DEFAULT_ABOUT } from '../team.js';
 import { ASR_MODELS } from '../ai-local.js';
 import { motionChoice, setMotion, deviceReducesMotion } from '../motion.js';
 import { safetyPanel } from './safe.js';
@@ -54,7 +55,7 @@ async function claudePanel(rerender) {
   };
   const status = h('p', { class: `small${keyState === 'refused' ? ' warn-text' : ''}`, id: 'claude-status' }, keyState === 'refused'
     ? 'Anthropic refused this key last time, so the app is editing on its own (everything still works). Paste a new key from platform.claude.com → API keys, or tap Test once you have fixed it there.'
-    : has ? '● Key saved in this browser.' : 'No key. Optional: everything works without one. With a key, Claude also helps choose hooks and cuts, writes headlines and answers questions about your edit.');
+    : has ? '● Key saved in this browser.' : 'No key. Optional: everything works without one. With a key, the AI team below works on every video.');
   return h('section', { class: 'panel', id: 'settings-claude' },
     h('h2', { class: 'panel-title' }, 'Claude'),
     h('p', { class: 'muted small' }, 'Claude reads what this app measured (shots, pauses, loudness, sample frames, transcripts) to explain references and to choose hooks and cuts. Requests go straight from this browser to Anthropic with your key and are billed to your Anthropic account. Get a key at platform.claude.com (API keys). A Claude Pro or Max subscription doesn’t include one.'),
@@ -88,7 +89,24 @@ async function claudePanel(rerender) {
           await setClaudeKey('');
           toast('Key removed from this browser');
           rerender();
-        } }, 'Remove key') : null)));
+        } }, 'Remove key') : null)),
+    await teamPanel(keyState));
+}
+
+// The AI team: who does what, what your videos are about, and what it costs.
+async function teamPanel(keyState) {
+  const about = h('textarea', { id: 'team-about', rows: 2, maxlength: 400 }, (await getMeta('creatorAbout', DEFAULT_ABOUT)) || DEFAULT_ABOUT);
+  about.addEventListener('change', async () => {
+    await setMeta('creatorAbout', about.value.trim() || DEFAULT_ABOUT);
+    toast('Saved: the AI team will edit for this');
+  });
+  const on = keyState === 'ok';
+  return h('div', { class: 'team-panel', id: 'settings-team' },
+    h('h3', { class: 'panel-sub' }, `The AI team ${on ? '· on' : '· off (needs a working key)'}`),
+    h('p', { class: 'muted small' }, 'Five specialists, each its own Claude request with one job, work on every video you make. Without a key the app’s own rules edit instead, and the videos look more alike.'),
+    h('ul', { class: 'team-list small' }, ...TEAM.map((m) => h('li', { dataset: { member: m.id } }, h('strong', null, m.name), ` — ${m.job}`))),
+    field('What your videos are about', about, 'The team edits for this: your niche, your audience, the languages you speak.'),
+    h('p', { class: 'muted small' }, 'Cost: a video uses about five requests (the reference watcher only when you copy a video), billed to your Anthropic account. Haiku costs least; Opus gives the best results.'));
 }
 
 async function localAiPanel() {
