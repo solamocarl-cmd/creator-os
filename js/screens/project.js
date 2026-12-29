@@ -33,8 +33,9 @@ import { safeZonesBar, mixerPanel, revisionsPanel, headlinePanel } from './edito
 import { importFiles } from './footage.js';
 import { findFocus } from '../face.js';
 import { createTrackView } from './track-view.js';
-import { splitClip, deleteClip, duplicateClip } from '../edit-ops.js';
+import { splitClip, deleteClip, duplicateClip, trimClip as trimEdge } from '../edit-ops.js';
 import { ICONS, iconFor } from '../icons.js';
+import { FADE_CHOICES } from '../mix.js';
 
 const TABS = [['overview', 'Overview'], ['blueprint', 'Blueprint'], ['timeline', 'Timeline'], ['qa', 'QA']];
 const ACTION_LABEL = { cut: 'Hook', main_clip: 'Main shot', broll: 'B-roll', caption: 'Caption', captions: 'Captions', graphic: 'Graphic', transition: 'Transition', audio: 'Audio', note: 'Note' };
@@ -556,6 +557,26 @@ async function timelineTab(body, project, { show }) {
       })();
       if (target) return split(target.track, target.clip);
     },
+    // Q / W: cut away the part of the clip before or after the playhead (the picked clip, or
+    // the shot under the playhead). On the main track the rest of the edit closes up.
+    cutSide: async (side) => {
+      const f = selected ? findClip(tl, selected) : null;
+      const at = player.frame;
+      const inside = f && at > f.clip.start && at < clipEnd(f.clip);
+      const m = inside ? null : getTrack(tl, 'main').clips.find((c) => at > c.start && at < clipEnd(c));
+      const target = inside ? f : m ? { track: getTrack(tl, 'main'), clip: m } : null;
+      if (!target) return toast('Put the playhead inside a clip first.', 'error', 3000);
+      const { track, clip } = target;
+      const ctx = { rate: r, assets: amap };
+      tl = side === 'left' ? trimEdge(tl, clip.id, 'in', at, ctx) : trimEdge(tl, clip.id, 'out', at, ctx);
+      selected = clip.id;
+      const main = track.id === 'main';
+      await commit(side === 'left'
+        ? main ? 'Deleted the part before the playhead. The edit closed up.' : 'Deleted the part before the playhead'
+        : main ? 'Deleted the part after the playhead. The edit closed up.' : 'Deleted the part after the playhead');
+      // The shot now starts where the cut part began: the playhead goes there.
+      if (side === 'left') player.seek(findClip(tl, clip.id)?.clip.start ?? at);
+    },
     remove: () => removeSelected(),
     duplicate: async () => {
       if (!selected) return;
@@ -566,6 +587,18 @@ async function timelineTab(body, project, { show }) {
     },
   });
   const tracksEl = view.el;
+  // Export straight from the editor: the MP4 is made here, in this browser, and downloaded.
+  // Exporting the same edit again is instant; see export-ui.js.
+  const exportBtn = h('button', { class: 'btn btn-primary btn-small', id: 'tl-export', type: 'button', title: 'Make the MP4 of this edit and download it', onclick: async () => {
+    if (player.playing) playBtn.click();
+    exportBtn.disabled = true;
+    try {
+      const { exportVideo } = await import('./export-ui.js');
+      await exportVideo(project, tl, amap, { from: 'editor' });
+    } finally {
+      exportBtn.disabled = false;
+    }
+  } }, 'Export video');
   let playerReady = false;
   async function removeSelected() {
     const f = selected ? findClip(tl, selected) : null;
@@ -693,7 +726,7 @@ async function timelineTab(body, project, { show }) {
       await commit(message);
     },
   });
-  const mixer = mixerPanel({ timeline: () => tl, apply: (next, message) => applyEdit(next, message) });
+  const mixer = mixerPanel({ timeline: () => tl, rate: r, apply: (next, message) => applyEdit(next, message) });
   let markRange = null;
   const headline = headlinePanel({
     project,
@@ -760,7 +793,7 @@ async function timelineTab(body, project, { show }) {
     h('div', { class: 'tl-layout' },
       h('div', { class: 'tl-left' },
         h('section', { class: 'panel player', id: 'tl-player' }, canvasWrap,
-          h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn)),
+          h('div', { class: 'transport' }, playBtn, tcNow, h('span', { class: 'muted' }, '/'), tcTotal, h('span', { class: 'undo-btns' }, undoBtn, redoBtn), exportBtn),
           scrub),
         h('section', { class: 'panel tl-setup', id: 'tl-setup' }, frameRow, safe.el)),
       h('div', { class: 'tl-right' }, tracksPanel, inspector)),
@@ -1306,11 +1339,19 @@ async function timelineTab(body, project, { show }) {
       }
     }
     if (track.id === 'main' || track.id === 'audio') {
-      const vol = h('input', { type: 'range', min: 0, max: 1.5, step: 0.05, value: clip.volume ?? 1, 'aria-label': 'Volume' });
+      const vol = h('input', { type: 'range', min: 0, max: 2, step: 0.05, value: clip.volume ?? 1, 'aria-label': 'Volume' });
       const out = h('output', { class: 'mono small' }, `${Math.round((clip.volume ?? 1) * 100)}%`);
       vol.addEventListener('input', () => (out.textContent = `${Math.round(vol.value * 100)}%`));
       vol.addEventListener('change', () => set({ volume: Number(vol.value) }));
-      rows.push(field('Volume', h('div', { class: 'range-row' }, vol, out)));
+      rows.push(field('Volume', h('div', { class: 'range-row' }, vol, out), 'Up to 200%. The mixer on the left moves a whole group, and mutes or solos it.'));
+      if (track.id === 'audio') {
+        const fade = (k, label) => {
+          const sel = select(FADE_CHOICES.map((v) => [String(v), v ? `${v} s` : 'None']), String(clip[k] || 0), { id: `clip-${k}`, 'aria-label': label });
+          sel.addEventListener('change', () => set(Number(sel.value) ? { [k]: Number(sel.value) } : { [k]: undefined }));
+          return h('label', { class: 'small' }, `${label} `, sel);
+        };
+        rows.push(field('Fades', h('div', { class: 'control-group' }, fade('fadeIn', 'Fade in'), fade('fadeOut', 'Fade out'))));
+      }
     }
     const splitBtn = h('button', { class: 'btn btn-small', onclick: () => split(track, clip), title: 'Move the playhead inside this clip to split it' }, 'Split at playhead');
     refreshSplit = () => (splitBtn.disabled = !(player.frame > clip.start && player.frame < clipEnd(clip)));
@@ -1531,6 +1572,13 @@ async function timelineTab(body, project, { show }) {
         else stepHistory(undoStack, redoStack, 'Undone');
         return;
       }
+    }
+    // V: a voice note (say the revision).
+    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.key === 'v') {
+      e.preventDefault();
+      if (player.playing) playBtn.click();
+      revisions.toggleVoice();
+      return;
     }
     // I and O mark a part of the timeline for a revision.
     if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && (e.key === 'i' || e.key === 'o')) {

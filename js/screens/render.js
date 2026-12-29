@@ -7,10 +7,10 @@ import { checkTimeline, timelineDuration } from '../timeline.js';
 import { formatTimecode } from '../time.js';
 import { makeZip, ZIP_LIMIT } from '../zip.js';
 import { runJob } from '../jobs.js';
-import { renderInBrowser, browserRenderSupport, saveBrowserRender } from '../render-browser.js';
 import { state } from '../state.js';
 import { blackPicture, blackPictureNotice } from './convert-ui.js';
 import { freshSoundtrack } from '../soundtrack-build.js';
+import { exportVideo } from './export-ui.js';
 import { bakeOverlays } from '../overlay-bake.js';
 
 const WORKER_README = (pkgName) => `Creator OS render package
@@ -209,110 +209,7 @@ export async function renderRenderQueue(view, { rerender }) {
         latest.sources?.every((s) => s.unchanged) ? h('p', { class: 'ok-text small' }, 'Source files were unchanged by the render.') : null) : null);
   }
 
-  async function renderHere(p, tl, amap) {
-    const used = new Set(tl.tracks.flatMap((t) => t.clips.map((c) => c.assetId)).filter(Boolean));
-    const black = [...used].map((id) => amap.get(id)).filter(blackPicture);
-    if (black.length) {
-      await dialog({ title: 'Convert first', body: blackPictureNotice(black, () => rerender(), { where: ' in this browser, so the render would be black too' }), buttons: [{ label: 'Close', value: null }], wide: true });
-      return;
-    }
-    const support = await browserRenderSupport();
-    if (!support.ok) {
-      toast(support.reason, 'error', 7000);
-      return;
-    }
-    const bar = progressBar(0);
-    const msg = h('p', { class: 'muted small' }, 'Starting');
-    const ac = new AbortController();
-    const cancel = h('button', { class: 'btn', onclick: () => ac.abort() }, 'Cancel');
-    const host = h('dialog', { class: 'dlg' },
-      h('div', { class: 'dlg-head' }, h('h2', null, `Rendering “${p.title}”`)),
-      h('div', { class: 'dlg-body' }, bar, msg, h('p', { class: 'muted small' }, `Encoder: ${support.video.toUpperCase()}${support.audio ? ` + ${support.audio.toUpperCase()}` : ', no sound encoder on this device'}. Keep this tab open.`)),
-      h('div', { class: 'dlg-foot' }, cancel));
-    document.body.append(host);
-    host.showModal();
-    host.addEventListener('cancel', (e) => e.preventDefault());
-    const t0 = Date.now();
-    try {
-      const res = await runJob({ station: 'render', type: 'browser-render', label: `Render ${p.title}`, projectId: p.id }, async (u) => {
-        // The soundtrack follows the cut that is rendered.
-        if (await freshSoundtrack(p, { onProgress: (f, m) => (msg.textContent = m) })) {
-          tl = await getTimeline(p.id);
-          amap = await assetsMap();
-        }
-        const { version } = await saveTimelineVersion(p, tl, 'Rendered in the browser');
-        const filename = `${slugify(p.title)}-v${version.version}.mp4`;
-        const out = await renderInBrowser({ project: p, timeline: version.snapshot, assets: amap, settings: { timelineVersion: version, filename }, signal: ac.signal, onProgress: (f, m) => {
-          bar.set(f * 100);
-          msg.textContent = m;
-          u(f * 100, m);
-        } });
-        await saveBrowserRender(p, out.report);
-        return { ...out, filename, summary: `${out.report.verified ? 'Verified' : 'Unverified'} MP4, ${fmtBytes(out.blob.size)}` };
-      });
-      download(res.blob, res.filename);
-      rerender();
-      host.close();
-      exportedCard(p, res, Date.now() - t0);
-    } catch (e) {
-      toast(e.name === 'AbortError' ? 'Render cancelled' : e.message, e.name === 'AbortError' ? 'info' : 'error', 7000);
-    } finally {
-      host.close();
-      host.remove();
-    }
+  function renderHere(p, tl, amap) {
+    return exportVideo(p, tl, amap, { after: () => rerender() });
   }
-}
-
-// "Exported": the video to watch, what it is, and what to do next: share it, download it
-// again, or go back to editing. Closes by itself when you go to another screen.
-function exportedCard(p, res, ms) {
-  const o = res.report.output;
-  const url = URL.createObjectURL(res.blob);
-  const file = new File([res.blob], res.filename, { type: 'video/mp4' });
-  const canShare = !!navigator.canShare?.({ files: [file] });
-  const dlg = h('dialog', { class: 'dlg exported', id: 'exported' });
-  const close = () => {
-    if (!dlg.isConnected) return;
-    dlg.close();
-    dlg.remove();
-    URL.revokeObjectURL(url);
-    removeEventListener('hashchange', close);
-  };
-  const fact = (k, v) => h('div', null, h('dt', null, k), h('dd', { class: 'mono' }, v));
-  dlg.append(
-    h('div', { class: 'dlg-head' }, h('h2', null, 'Exported'), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, '×')),
-    h('div', { class: 'dlg-body exported-body' },
-      h('video', { src: url, controls: true, playsinline: true, preload: 'metadata', class: 'exported-video' }),
-      h('div', null,
-        h('p', { class: 'strong' }, res.filename),
-        h('dl', { class: 'facts exported-facts' },
-          fact('Length', `${o.durationSec.toFixed(1)} s`),
-          fact('Size', `${o.width}×${o.height}`),
-          fact('File', fmtBytes(o.size)),
-          fact('Sound', o.audioCodec ? o.audioCodec.toUpperCase() : 'none'),
-          fact('Took', `${(ms / 1000).toFixed(0)} s`)),
-        h('p', { class: `small ${res.report.verified ? 'ok-text' : 'error-text'}` }, res.report.verified ? 'Checked: plays, the right length, size and sound.' : 'The check found a problem: see the render report.'),
-        h('p', { class: 'small muted' }, 'It is in your downloads.'))),
-    h('div', { class: 'dlg-foot' },
-      canShare ? h('button', { class: 'btn', id: 'exported-share', onclick: async () => {
-        try {
-          await navigator.share({ files: [file], title: p.title });
-        } catch (e) {
-          if (e.name !== 'AbortError') toast(e.message, 'error');
-        }
-      } }, 'Share') : null,
-      h('button', { class: 'btn', id: 'exported-download', onclick: () => download(res.blob, res.filename) }, 'Download again'),
-      h('button', { class: 'btn', id: 'exported-edit', onclick: () => {
-        close();
-        state.openProject(p.id, 'timeline');
-      } }, 'Back to editing'),
-      h('button', { class: 'btn btn-primary', onclick: close }, 'Done')));
-  dlg.addEventListener('cancel', (e) => {
-    e.preventDefault();
-    close();
-  });
-  addEventListener('hashchange', close);
-  document.body.append(dlg);
-  dlg.showModal();
-  return dlg;
 }

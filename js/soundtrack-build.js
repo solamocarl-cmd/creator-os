@@ -211,8 +211,11 @@ export async function buildSoundtrack(project, { sound = null, keep = null, onPr
     zoom: 1,
     text: '',
     // The mixer's Music & effects level carries over to a soundtrack made again for a new cut.
-    volume: Math.max(0, Math.min(1.5, Number(tl.mix?.music ?? 1))),
+    volume: Math.max(0, Math.min(2, Number(tl.mix?.music ?? 1))),
     soundtrack: true,
+    // The mixer's music fades carry over too.
+    ...(old.find((c) => c.soundtrack)?.fadeIn > 0 ? { fadeIn: old.find((c) => c.soundtrack).fadeIn } : {}),
+    ...(old.find((c) => c.soundtrack)?.fadeOut > 0 ? { fadeOut: old.find((c) => c.soundtrack).fadeOut } : {}),
     madeFor,
     instruction: `${why}${sfxNames.length ? ` Sound effects: ${sfxNames.join(', ')}.` : ''}`,
   });

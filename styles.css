@@ -1097,7 +1097,14 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .safe-status.bad { color: var(--warn, #ffc857); }
 .mixer { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; display: grid; gap: 6px; }
 .mixer-rows { display: grid; gap: 6px; }
-.mixer-row { display: grid; grid-template-columns: minmax(110px, 9rem) 1fr 3.2rem 4.5rem; align-items: center; gap: 8px; }
+.mixer-row { display: grid; grid-template-columns: minmax(110px, 9rem) 1fr 3.2rem auto auto 4.5rem; align-items: center; gap: 8px; }
+.mix-flag { min-width: 2.2rem; padding-inline: 0.4rem; font-weight: 700; }
+.mix-mute.on { background: #b3261e; border-color: #b3261e; color: #fff; }
+.mix-solo.on { background: #c79a00; border-color: #c79a00; color: #111; }
+.mixer-row.muted input[type=range], .mixer-row.muted output { opacity: 0.4; }
+.mixer-fades { display: flex; flex-wrap: wrap; gap: 12px; }
+.tv-lane-muted { opacity: 0.45; }
+.tv-hot { box-shadow: inset 0 -2px 0 #ff5252; }
 .mixer-row input[type=range] { width: 100%; }
 .revisions summary { cursor: pointer; }
 .rev-mark-row, .rev-add-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
@@ -1112,7 +1119,7 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .tl-drop.drag-over { outline: 2px dashed var(--accent-2); outline-offset: -4px; }
 .tl-drop-hint { margin: 6px 0 0; }
 @media (max-width: 560px) {
-  .mixer-row { grid-template-columns: 1fr 3rem; }
+  .mixer-row { grid-template-columns: 1fr 3rem auto auto; }
   .mixer-row label { grid-column: 1 / -1; }
   .mixer-row span.small { display: none; }
 }
@@ -1237,3 +1244,5 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .more-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .more-item { text-decoration: none; color: var(--fg); gap: 4px; }
 .more-item:hover { border-color: var(--accent); }
+.rev-voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.rev-mic.on { background: #b3261e; border-color: #b3261e; color: #fff; }

@@ -10,6 +10,7 @@ import { trackInfo, clipEnd } from '../timeline.js';
 import { trimClip, moveClip, moveMainClip, snapPoints, snapTo } from '../edit-ops.js';
 import { grabFramesAt } from '../media.js';
 import { get } from '../db.js';
+import { clipGain, fadeAt, distorts, trackGain } from '../mix.js';
 
 const LANE_H = { main: 58, broll: 40, graphics: 30, captions: 30, fx: 30, audio: 38 };
 // Clips on the captions track drawn in their own Graphics lane.
@@ -83,7 +84,7 @@ function peaksOf(a) {
         top = Math.max(top, m);
       }
       for (let i = 0; i < data.length; i++) data[i] = Math.min(1, data[i] / top);
-      peaks.set(a.id, { rate: buf.sampleRate / per, data });
+      peaks.set(a.id, { rate: buf.sampleRate / per, data, top });
     } catch {
       peaks.set(a.id, null);
     }
@@ -98,7 +99,7 @@ const typingIn = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/
 /**
  * opts: getTimeline(), getAssets(), rate, getSelected(), select(id), seek(frame), frame(),
  * playing(), pause(), apply(timeline, message, { select }), labelOf(track, clip),
- * onClipTap(track, clip), getMark(), split(), remove(), duplicate()
+ * onClipTap(track, clip), getMark(), split(), cutSide('left'|'right'), remove(), duplicate()
  */
 export function createTrackView(opts) {
   const r = opts.rate;
@@ -123,8 +124,11 @@ export function createTrackView(opts) {
   const splitBtn = btn('tv-split', 'Split', 'Split at the playhead (S)', () => opts.split());
   const delBtn = btn('tv-delete', 'Delete', 'Delete the picked clip (Delete)', () => opts.remove());
   const dupBtn = btn('tv-duplicate', 'Duplicate', 'Duplicate the picked clip (Ctrl+D)', () => opts.duplicate());
+  // Like CapCut: cut away the part of a clip before or after the playhead in one tap.
+  const leftBtn = btn('tv-cut-left', '⇤ Delete left', 'Delete the part of the clip before the playhead (Q)', () => opts.cutSide('left'));
+  const rightBtn = btn('tv-cut-right', 'Delete right ⇥', 'Delete the part of the clip after the playhead (W)', () => opts.cutSide('right'));
   const toolbar = h('div', { class: 'tv-toolbar', role: 'toolbar', 'aria-label': 'Edit the tracks' },
-    splitBtn, delBtn, dupBtn,
+    splitBtn, leftBtn, rightBtn, delBtn, dupBtn,
     h('span', { class: 'tv-spacer' }),
     btn('tv-zoom-out', '−', 'Zoom out (-)', () => zoomBy(1 / 1.5)),
     zoomRange,
@@ -234,7 +238,8 @@ export function createTrackView(opts) {
     rows.push(ruler);
     const addLane = (t, key, name, clips) => {
       labels.append(h('div', { class: `tl-label tv-label tv-label-${key}`, style: { height: `${LANE_H[key] || 34}px` } }, name));
-      const lane = h('div', { class: `tl-lane tv-lane tv-lane-${key}`, dataset: { track: t.id }, style: { height: `${LANE_H[key] || 34}px` } });
+      const quiet = (t.id === 'main' || t.id === 'audio') && trackGain(tl, t.id) === 0;
+      const lane = h('div', { class: `tl-lane tv-lane tv-lane-${key}${quiet ? ' tv-lane-muted' : ''}`, dataset: { track: t.id }, style: { height: `${LANE_H[key] || 34}px` } });
       lane.addEventListener('click', (e) => {
         if (e.target === lane && sel) opts.select(null);
       });
@@ -322,15 +327,24 @@ export function createTrackView(opts) {
         const cv = h('canvas', { class: 'tv-wave', width: cw, height: Hh * 2, style: { width: `${cw}px`, height: `${Hh}px` } });
         const g = cv.getContext('2d');
         if (g) {
-          g.fillStyle = 'rgba(255,255,255,0.75)';
+          // The waveform follows the mixer: louder is taller, fades taper it, and it turns red
+          // where the sound is loud enough to distort.
+          const gain = clipGain(tl, t.id, c);
+          const durS = framesToSeconds(c.duration, r);
           const ar = a.rate || r;
           const in0 = framesToSeconds(c.srcIn || 0, ar);
+          let hot = false;
           for (let x = 0; x < cw; x += 2) {
-            const sec = in0 + (x * (w / cw)) / pps;
-            const v = pk.data[Math.min(pk.data.length - 1, Math.max(0, Math.round(sec * pk.rate)))] || 0;
-            const bh = Math.max(1, v * (Hh * 2 - 2));
+            const at = (x * (w / cw)) / pps;
+            const v = pk.data[Math.min(pk.data.length - 1, Math.max(0, Math.round((in0 + at) * pk.rate)))] || 0;
+            const k = gain * fadeAt(c, at, durS);
+            const red = distorts(v * (pk.top || 1), k);
+            hot ||= red;
+            g.fillStyle = red ? 'rgba(255,82,82,0.95)' : 'rgba(255,255,255,0.75)';
+            const bh = Math.max(1, Math.min(1, v * k) * (Hh * 2 - 2));
             g.fillRect(x, (Hh * 2 - bh) / 2, 1.5, bh);
           }
+          if (hot) node.classList.add('tv-hot');
         }
         node.append(cv);
       }
@@ -475,6 +489,10 @@ export function createTrackView(opts) {
       if (splitBtn.disabled) return;
       e.preventDefault();
       opts.split();
+    } else if ((k === 'q' || k === 'w') && !mod) {
+      if (splitBtn.disabled) return;
+      e.preventDefault();
+      opts.cutSide(k === 'q' ? 'left' : 'right');
     } else if ((k === 'Delete' || k === 'Backspace') && !mod && opts.getSelected()) {
       e.preventDefault();
       opts.remove();
@@ -508,6 +526,7 @@ export function createTrackView(opts) {
       const inside = f && frame > f.clip.start && frame < clipEnd(f.clip);
       const mainHere = opts.getTimeline().tracks.find((t) => t.id === 'main')?.clips.some((c) => frame > c.start && frame < clipEnd(c));
       splitBtn.disabled = !(inside || (!f && mainHere));
+      leftBtn.disabled = rightBtn.disabled = splitBtn.disabled;
     },
     /** The frame on the timeline under a point on screen (for files dropped on the tracks). */
     frameAtClientX(x) {

@@ -8,10 +8,12 @@
 //   text               // caption/graphic text
 //   addon, x, y, size, flip  // an add-on animation (Animations track, see addons.js)
 //   volume             // 0..2 for audio-bearing clips
+//   fadeIn, fadeOut    // seconds, audio clips (the mixer, see mix.js)
 //   instruction, suggestionId
 // }
 
 import { convertFrames, framesToSeconds, secondsToFrames, formatTimecode } from './time.js';
+import { cleanFlags } from './mix.js';
 
 export const TRACKS = [
   { id: 'main', type: 'main', name: 'Main video', media: true },
@@ -202,6 +204,8 @@ export function renderableSnapshot(timeline, project) {
     fit: project.fit && project.fit !== 'fill' ? project.fit : undefined,
     // How captions and cards look (left out until you change it, for the same reason).
     look: project.look && Object.keys(project.look).length ? { ...project.look } : undefined,
+    // The mixer's mute and solo, left out while none is on (levels are in each clip's volume).
+    mixFlags: cleanFlags(timeline.mixFlags),
     // An empty Animations track is left out, so versions saved before it existed still match.
     tracks: timeline.tracks.filter((t) => t.id !== 'fx' || t.clips.length).map((t) => ({
       id: t.id,
@@ -220,6 +224,8 @@ export function renderableSnapshot(timeline, project) {
           panY: c.panY ? c.panY : undefined,
           text: c.text || '',
           volume: c.volume ?? 1,
+          fadeIn: c.fadeIn > 0 ? c.fadeIn : undefined,
+          fadeOut: c.fadeOut > 0 ? c.fadeOut : undefined,
           role: c.role || undefined,
           words: c.words?.length ? c.words : undefined,
           auto: c.auto || undefined,
