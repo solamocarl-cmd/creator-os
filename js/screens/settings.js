@@ -66,7 +66,10 @@ async function claudePanel(rerender) {
       h('div', { class: 'actions' },
         h('button', { class: 'btn btn-primary', id: 'claude-save', onclick: async () => {
           if (!key.value.trim()) return toast('Paste a key first.', 'error');
-          if (!/^sk-ant-/.test(key.value.trim())) toast("That doesn't look like an Anthropic key, but it was saved. Use Test to check it.", 'error', 5000);
+          const k = key.value.trim();
+          if (/^sk-ant-oat/.test(k)) toast('That is a Claude sign-in token, not an API key, so Anthropic will refuse it. Make an API key at platform.claude.com → API keys (it starts with sk-ant-api).', 'error', 9000);
+          else if (/\s/.test(k)) toast('The key has a space or line break in it: paste it again in one piece.', 'error', 7000);
+          else if (!/^sk-ant-/.test(k)) toast("That doesn't look like an Anthropic key, but it was saved. Use Test to check it.", 'error', 5000);
           await setClaudeKey(key.value);
           key.value = '';
           toast('Key saved in this browser');
@@ -80,7 +83,10 @@ async function claudePanel(rerender) {
             status.textContent = `● Key works with ${name}.`;
             status.classList.remove('warn-text');
           } catch (err) {
-            status.textContent = err.message;
+            status.textContent = err.keyRefused
+              ? 'Anthropic says this key is not valid: it was deleted, a character is missing, or it is not an API key. Make a new key at platform.claude.com → API keys, paste the whole key above, press Save key, then Test.'
+              : err.message;
+            status.classList.add('warn-text');
           } finally {
             e.target.disabled = false;
           }
