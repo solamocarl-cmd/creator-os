@@ -25,6 +25,8 @@ export function editStats(timeline, { rate, fromSec = 0, summary = {}, sfx = 0, 
     hook: !!summary?.hook,
     captions: caps.filter((c) => !c.role || c.role === 'caption').length,
     cards: caps.filter((c) => c.role === 'title' || c.role === 'cta').length,
+    // Motion graphics on the captions track: icons, big words, chapter cards.
+    graphics: caps.filter((c) => c.role === 'icon' || c.role === 'big' || c.role === 'chapter').length,
     animations: fx.length,
     sfx: sfx || 0,
     mood: mood || '',
@@ -89,6 +91,7 @@ export function editLog(s) {
   if (s.broll) out.push(`Cut to B-roll ${times(s.broll)}`);
   if (s.captions) out.push(`Wrote ${n(s.captions, 'caption')}`);
   if (s.cards) out.push(s.cards > 1 ? 'Added a title card and an end card' : 'Added a card');
+  if (s.graphics) out.push(`Added ${n(s.graphics, 'motion graphic')} (icons, big words, chapter cards)`);
   if (s.animations) out.push(`Added ${n(s.animations, 'animation')}`);
   if (s.mood) out.push(`Music: ${s.mood}`);
   if (s.sfx) out.push(`Placed ${n(s.sfx, 'sound effect')} on the cuts`);

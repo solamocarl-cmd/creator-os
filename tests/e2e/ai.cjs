@@ -378,11 +378,12 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
   // Four words, or up to six so a caption never ends on “the”, “are”… (words.js phrases).
   assert(auto.every((c) => c.text.split(' ').length <= 6), 'captions are short phrases');
   assert(!auto.some((c) => /welcome back/i.test(c.text)), 'cut sentence has no captions');
-  const title = tl.caps.find((c) => !c.auto);
+  const title = tl.caps.find((c) => !c.auto && (c.role === 'title' || c.title === 'Title card'));
   // The title card is drawn at the top and captions lower down, so the words said under it keep
   // their captions (the hook most of all); captions never overlap each other or an end card.
   assert(title && auto.some((c) => c.start < title.start + title.duration), 'the words said under the title card have captions');
-  const lower = tl.caps.filter((c) => c.role !== 'title');
+  // (Icons and big words sit over the captions by design; the captions stay under them.)
+  const lower = tl.caps.filter((c) => c.role !== 'title' && c.role !== 'icon' && c.role !== 'big');
   assert(lower.every((c) => lower.every((d) => d === c || c.start >= d.start + d.duration || c.start + c.duration <= d.start)), 'no two captions overlap');
 
   // ---- Sync: device A uploads ------------------------------------------------------------

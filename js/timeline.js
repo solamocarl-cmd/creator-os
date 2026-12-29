@@ -168,6 +168,12 @@ export function removeMainClip(timeline, clipId) {
       if (c.soundtrack) continue;
       if (c.start >= to) c.start -= len;
       else if (c.start >= from) c.start = from;
+      else if (!c.assetId && t.id !== 'audio' && clipEnd(c) > from) {
+        // Text or a graphic that runs into the removed shot loses that part (an icon that
+        // started just before it would otherwise hang past the end of the video).
+        const end = clipEnd(c) <= to ? from : clipEnd(c) - len;
+        c.duration = Math.max(1, end - c.start);
+      }
     }
     sortTrack(t);
   }

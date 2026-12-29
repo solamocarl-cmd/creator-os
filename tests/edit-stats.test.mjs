@@ -15,7 +15,7 @@ test('the stats and the log of an edit', () => {
   getTrack(tl, 'captions').clips.push({ id: 't', text: 'Hi', role: 'title', start: 0, duration: 60 }, { id: 'k', text: 'one', auto: true, start: 0, duration: 30 }, { id: 'k2', text: 'two', auto: true, start: 30, duration: 30 });
   getTrack(tl, 'fx').clips.push({ id: 'f', addon: 'arrow', start: 10, duration: 30 });
   const s = editStats(tl, { rate: R, fromSec: 26.8, summary: { retakes: 1, dropped: [1, 2], hook: true }, sfx: 3, mood: 'Upbeat' });
-  assert.deepEqual(s, { fromSec: 26.8, toSec: 10.7, cuts: 3, punchIns: 1, broll: 1, retakes: 1, linesLeft: 2, hook: true, captions: 2, cards: 1, animations: 1, sfx: 3, mood: 'Upbeat', about: [], goal: null, message: null, wordCuts: null, leftOut: {} });
+  assert.deepEqual(s, { fromSec: 26.8, toSec: 10.7, cuts: 3, punchIns: 1, broll: 1, retakes: 1, linesLeft: 2, hook: true, captions: 2, cards: 1, graphics: 0, animations: 1, sfx: 3, mood: 'Upbeat', about: [], goal: null, message: null, wordCuts: null, leftOut: {} });
   const log = editLog(s);
   assert.deepEqual(log.slice(0, 4), ['Opened on the strongest line', 'Removed 1 retake', 'Left out 2 lines that didn’t serve the post', 'Cut 16.1 s of pauses, repeats and warm-up']);
   assert.ok(log.includes('Placed 3 sound effects on the cuts') && log.includes('Punched in once on sentence breaks') && log.includes('Wrote 2 captions'));

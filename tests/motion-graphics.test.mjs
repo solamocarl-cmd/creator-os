@@ -151,3 +151,17 @@ test('while an icon or big words are up, the captions step aside; both animate',
   assert.ok(bigState({ ...it, t: 1.95 }).out < 0.5);
   assert.equal(bigState({ ...it, t: 2.1 }), null);
 });
+
+test('removing a shot trims a graphic that ran into it, so nothing hangs past the end', async () => {
+  const { removeMainClip } = await import('../js/timeline.js');
+  const tl = {
+    tracks: [
+      { id: 'main', clips: [{ id: 'a', assetId: 's', start: 0, duration: 90, srcIn: 0, srcOut: 90 }, { id: 'b', assetId: 's', start: 90, duration: 60, srcIn: 100, srcOut: 160 }] },
+      { id: 'captions', clips: [{ id: 'i', role: 'icon', icon: 'bulb', text: 'idea', start: 70, duration: 45 }] },
+    ],
+  };
+  const out = removeMainClip(tl, 'b');
+  const ic = out.tracks.find((t) => t.id === 'captions').clips[0];
+  assert.equal(ic.start, 70);
+  assert.equal(ic.start + ic.duration, 90, 'ends with the last shot');
+});

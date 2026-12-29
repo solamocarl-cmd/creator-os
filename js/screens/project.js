@@ -1414,8 +1414,10 @@ async function timelineTab(body, project, { show }) {
     await commit(quiet ? null : `${a.label} added at ${formatTimecode(start, r)}. Drag it on the preview to move it.`);
     await player.seek(seekFor('fx', c));
     // The picker sits under the preview: bring the preview into view to show where it went.
+    // (Also when its top is hidden under the bar at the top of the screen.)
     const r0 = canvas.getBoundingClientRect();
-    if (r0.bottom < 40 || r0.top > innerHeight - 40) canvas.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const bar = document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0;
+    if (r0.top < bar - 2 || r0.top > innerHeight - 40) window.scrollBy({ top: r0.top - bar - 8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     return c;
   }
 
