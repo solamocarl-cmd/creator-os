@@ -75,9 +75,13 @@ const n = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
 const times = (k) => (k === 1 ? 'once' : k === 2 ? 'twice' : `${k} times`);
 
 /** The edit, as the lines of a log: what was done, in the order an editor would say it. */
+const TEAM_NAMES = { words: 'Word checker', story: 'Story editor', design: 'Graphics designer', review: 'Reviewer' };
+
 export function editLog(s) {
   if (!s) return [];
   const out = [];
+  // What each AI specialist did (ai-team.js), first: they are the ones who looked at it.
+  for (const t of s.team || []) out.push(`${TEAM_NAMES[t.id] || t.id}: ${t.did}`);
   if (s.style) out.push(`Edited in the ${s.style} style`);
   if (s.about?.length) out.push(`About ${join(s.about.map((x) => `“${x}”`))}${s.goal ? `, cut to ${s.goal.toLowerCase()}` : ''}`);
   if (s.hook) out.push('Opened on the strongest line');

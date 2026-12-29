@@ -1,5 +1,7 @@
 import { h, clearNode, chip, fmtAgo, toast } from '../ui.js';
 import { STATIONS, listJobs, stationState, onJobs, runJob } from '../jobs.js';
+import { memberAt } from '../team.js';
+import { claudeKeyState } from '../ai-claude.js';
 import { createStudio } from '../studio.js';
 import { listProjects, listBlueprints, blueprintSuggestions, importRenderReport, getMeta, all } from '../store.js';
 import { analyzeAsset } from '../media.js';
@@ -51,6 +53,7 @@ async function pendingReview() {
 export async function renderStudio(view) {
   const sceneHost = h('div', { class: 'studio-scene' });
   const roster = h('ul', { class: 'roster' });
+  const crewNote = h('p', { class: 'muted small', id: 'crew-note' });
   const feed = h('ol', { class: 'feed' });
   const intro = h('div');
   const motionBtn = h('button', { class: 'btn btn-small studio-motion', type: 'button', onclick: () => setMotion(motionOn() ? 'off' : 'on') });
@@ -79,7 +82,7 @@ export async function renderStudio(view) {
         h('span', { class: 'studio-hint-drop' }, 'Drag a file onto any computer and that bot gets to work on it.'),
         h('span', { class: 'studio-hint-give' }, 'Tap a bot and choose Give a file to hand it work.'))),
     h('section', { class: 'studio-grid' },
-      h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Crew'), roster),
+      h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Crew'), crewNote, roster),
       h('div', { class: 'panel' }, h('h2', { class: 'panel-title' }, 'Recent activity'), feed)),
   );
   const scene = createStudio(sceneHost, STATIONS, (st) => open(st), {
@@ -245,13 +248,22 @@ export async function renderStudio(view) {
     scene.update(states);
     scene.setTrophies((await all('renders')).length);
     clearNode(roster);
+    // Which bots are AI: five are specialists of the AI team (each its own Claude request)
+    // when your key works; Scout and Reel are the app's own code. Said plainly.
+    const keyOk = (await claudeKeyState()) === 'ok';
+    crewNote.textContent = keyOk
+      ? 'Five of the crew are the AI team: each is its own Claude specialist with one job. Scout and Reel are the app’s own code.'
+      : 'With a Claude key (Settings), five of the crew become the AI team, each its own Claude specialist. Without one, they all run the app’s own rules.';
     for (const st of STATIONS) {
       const sState = states[st.id];
+      const m = memberAt(st.id);
+      const who = m ? `${m.name} · ${keyOk ? 'Claude AI' : 'app rules (no key)'}` : 'The app’s own code (no AI)';
       roster.append(h('li', { class: `roster-item is-${sState.state}` },
         h('button', { class: 'roster-btn', onclick: () => open(st), onmouseenter: () => scene.highlight(st.id), onmouseleave: () => scene.highlight(null), onfocus: () => scene.highlight(st.id), onblur: () => scene.highlight(null) },
           h('span', { class: 'lamp-dot', 'aria-hidden': 'true' }),
           h('span', { class: 'roster-text' },
             h('strong', null, `${st.bot} · ${st.role}`),
+            h('span', { class: `roster-who small${m && keyOk ? ' is-ai' : ''}`, dataset: { member: m?.id || '' } }, who),
             h('span', { class: 'muted small' }, sState.state === 'idle' ? st.does : sState.text)),
           chip(STATE_LABEL[sState.state], sState.state))));
     }

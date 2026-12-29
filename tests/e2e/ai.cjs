@@ -447,10 +447,15 @@ const appEval = (page, fn, arg) => page.evaluate(fn, arg);
     const post = await makePost(src, { formatId: 'tip', lengthSec: 15, onStep: (id, st) => steps.push(`${id}:${st}`) });
     return { post, steps };
   });
-  const qReqs = claudeRequests.slice(before);
-  assert(qReqs.length === 3, `Quick Post asks Claude three times: direct, headlines and caption (${qReqs.length})`);
-  assert(/Format: Quick tip/.test(qReqs[0].body.messages[0].content.find((c) => c.type === 'text').text), 'the format is part of the directing request');
   const sys = (r) => (typeof r.body.system === 'string' ? r.body.system : (r.body.system || []).map((b) => b.text).join(' '));
+  // With a key, the AI team works on it too (tests/e2e/team.cjs checks the team itself): the word
+  // checker, the graphics designer and the reviewer, each its own request.
+  const all = claudeRequests.slice(before);
+  const team = all.filter((r) => /You are the (word checker|graphics designer|reviewer) on a video team/.test(sys(r)));
+  assert(team.length === 3, `the AI team was asked: word checker, designer, reviewer (${team.length})`);
+  const qReqs = all.filter((r) => !team.includes(r));
+  assert(qReqs.length === 3, `and Claude three times more: direct, headlines and caption (${qReqs.length})`);
+  assert(/Format: Quick tip/.test(qReqs[0].body.messages[0].content.find((c) => c.type === 'text').text), 'the format is part of the directing request');
   assert(/headline/.test(sys(qReqs[1])) && qReqs[1].body.output_config.effort === 'low' && /What is said in the video/.test(qReqs[1].body.messages[0].content[0].text), 'the headline request is quick and sends what was said');
   assert(qReqs[2].body.output_config.effort === 'low' && /Usual hashtags: #creator/.test(qReqs[2].body.messages[0].content[0].text), 'the caption request is quick and includes the usual hashtags');
   assert(qp.post.captionBy === 'claude' && qp.post.title === 'Best skyline view in the city', `Claude's caption and title are used (${qp.post.title})`);

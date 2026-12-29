@@ -5,6 +5,8 @@
 // offline, no Claude key) are skipped with a note, and the post is still made.
 
 import { templateById, applyTemplate } from './templates.js';
+import { checkTranscript, designEdit, reviewEditTeam, creatorAbout, wordsDid, designDid, reviewDid, storyDid } from './ai-team.js';
+import { specNotes, memberById } from './team.js';
 import { get, put, uid, now, all } from './db.js';
 import { runJob } from './jobs.js';
 import {
@@ -241,6 +243,13 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
     const caps = out.tracks.find((t) => t.id === 'captions');
     if (caps) caps.clips = caps.clips.filter((c) => c.role !== 'icon' && c.role !== 'big');
   }
+  // A style copied by the reference watcher says which graphics the reference has.
+  const drop = new Set([style.recipe.bigWords === false && 'big', style.recipe.icons === false && 'icon', style.recipe.chapters === false && 'chapter'].filter(Boolean));
+  if (drop.size) {
+    out = structuredClone(out);
+    const caps = out.tracks.find((t) => t.id === 'captions');
+    if (caps) caps.clips = caps.clips.filter((c) => !drop.has(c.role));
+  }
   await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) }, headlines });
   return { timeline: out, style, headlines };
 }
@@ -260,8 +269,28 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   // The format says what the video is for; the edit is cut toward that goal.
   const goal = format.goal ? { id: format.goal, action: format.goal === 'tidy' ? '' : String(action || '').trim(), audience: '' } : null;
   const step = (id, st, msg, f, facts) => onStep(id, st, msg, f, facts);
-  const { words, notes } = ready || await prepared(asset, step);
+  let { words, notes } = ready || await prepared(asset, step);
   const notesOut = [...notes];
+  // The AI team (ai-team.js), with your Claude key: each specialist its own request.
+  const team = useClaude && words?.length >= 6 && (await hasClaudeKey());
+  const teamDid = [];
+  const did = (id, text, failed = false) => {
+    teamDid.push({ id, did: text, failed });
+    if (failed) notesOut.push(`${memberById(id).name} ${text}.`);
+  };
+  if (team) {
+    try {
+      step('edit', 'running', 'Word checker is reading what you said');
+      const r = await runJob({ station: 'script', type: 'team-words', label: `Word checker: ${asset.title}` }, async () => {
+        const out = await checkTranscript(asset, { title });
+        return { ...out, summary: wordsDid(out) };
+      });
+      did('words', wordsDid(r));
+      words = (await alignedTranscript(asset.id)) || words;
+    } catch (e) {
+      did('words', `didn't run (${e.message})`, true);
+    }
+  }
   const inRange = range && words ? words.filter((w) => w.s >= range.start - 0.05 && w.e <= range.end + 0.05) : words;
 
   // Edit.
@@ -278,13 +307,25 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   await put('projects', project);
   let ai = null;
   const dnaOverrides = formatDna(formatId, lengthSec);
+  // What the reference watcher saw in the video you copied, for the story editor and designer.
+  const spec = pickStyle?.spec || styleOf(startLook)?.spec || null;
   if (useClaude && inRange?.length >= 6 && (await hasClaudeKey())) {
     try {
-      step('edit', 'running', 'Claude is watching and reading the recording');
+      step('edit', 'running', 'Story editor is watching and reading the recording');
       const frames = await grabFramesAt(asset, directorFrameTimes(inRange, asset.durationSec, 12).filter((t) => !range || (t >= range.start && t <= range.end)), 384).catch(() => []);
-      ai = await directEdit({ project, source: asset, words: inRange, brief, goal, dna: { ...dnaOverrides }, refNotes: `Format: ${format.label}. ${format.hint}`, frames, measures: await get('analyses', asset.id), hints: findRetakes(inRange) });
+      const refNotes = [
+        `Format: ${format.label}. ${format.hint}`,
+        `About the creator: ${await creatorAbout()}`,
+        spec ? `The video they want theirs to look like: ${specNotes(spec)}` : '',
+        tpl ? `Template: ${tpl.name}. ${tpl.what} Keep its structure: ${tpl.script.join(' / ')}` : '',
+      ].filter(Boolean).join('\n');
+      ai = await runJob({ station: 'director', type: 'team-story', label: `Story editor: ${project.title}`, projectId: project.id }, async () => {
+        const d = await directEdit({ project, source: asset, words: inRange, brief, goal, dna: { ...dnaOverrides }, refNotes, frames, measures: await get('analyses', asset.id), hints: findRetakes(inRange) });
+        return { ...d, summary: storyDid(d) };
+      });
+      did('story', storyDid(ai));
     } catch (e) {
-      notesOut.push(`Claude didn't direct this one (${e.message}); the app's own rules edited it.`);
+      did('story', `didn't run (${e.message}); the app's own rules cut it`, true);
     }
   }
   const bp = await runJob({ station: 'director', type: 'blueprint', label: `Blueprint for ${project.title}`, projectId: project.id }, async () => {
@@ -339,11 +380,36 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
       await put('projects', proj);
       notesOut.push(`${tpl.name} template: ${res.added.cards ? `${res.added.cards} card${res.added.cards === 1 ? '' : 's'} from what you said, ` : ''}${res.added.animations} animation${res.added.animations === 1 ? '' : 's'}.`);
     }
+    // The graphics designer: the headline and, line by line, the graphics, from what you say.
+    if (team) {
+      try {
+        step('assemble', 'running', 'Graphics designer is designing it');
+        const fresh = await get('projects', proj.id);
+        const d = await runJob({ station: 'editor', type: 'team-design', label: `Graphics designer: ${fresh.title}`, projectId: proj.id }, async () => {
+          const out = await designEdit({ project: fresh, timeline: tl, assets: captions.assets, transcripts: captions.transcripts, template: tpl, spec });
+          return { ...out, summary: designDid(out) };
+        });
+        tl = d.timeline;
+        proj = { ...fresh, look: { ...(fresh.look || {}), ...(d.lookPatch || {}) } };
+        if (d.headline) {
+          headlines = [{ text: d.headline, why: 'Graphics designer', by: 'claude' }, ...headlines.filter((x) => x.text !== d.headline)].slice(0, 3);
+          proj.headlines = headlines;
+          if (!title) proj.title = shortTitle(d.headline) || proj.title;
+        }
+        await put('projects', proj);
+        did('design', designDid(d));
+      } catch (e) {
+        did('design', `didn't run (${e.message}); the app's own graphics are on`, true);
+      }
+    }
     await saveTimeline(tl);
     await put('blueprints', { ...bp, status: 'applied' });
     // Music in the mood of the video and sound effects, made for this exact cut.
     const st = suggestions.find((x) => x.action === 'soundtrack' && x.status === 'approved');
-    if (st && sound !== false) {
+    // A reference with no music: none here either, unless you chose some.
+    const noMusic = styleOf((await get('projects', proj.id))?.look)?.recipe.music === false && typeof sound !== 'string';
+    if (noMusic) notesOut.push('No music: the video you copied has none.');
+    if (st && sound !== false && !noMusic) {
       try {
         step('assemble', 'running', 'Making the music and sound effects');
         const r = await buildSoundtrack(proj, { sound: { music: typeof sound === 'string' ? sound : st.music || 'auto', sfx: st.sfx !== false } });
@@ -353,6 +419,24 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
         if (!r.none) soundNote = `${r.mood ? `${MOODS.find((m) => m.id === r.mood)?.label || r.mood} music` : r.musicTitle ? `“${r.musicTitle}”` : 'Sound'}${r.sfx.length ? ` + ${r.sfx.length} sound effect${r.sfx.length === 1 ? '' : 's'}` : ''}`;
       } catch (e) {
         notesOut.push(`No soundtrack this time (${e.message}).`);
+      }
+    }
+    // The reviewer watches the finished edit and fixes text on screen.
+    if (team) {
+      try {
+        step('assemble', 'running', 'Reviewer is watching the edit');
+        const fresh = await get('projects', proj.id);
+        const r = await runJob({ station: 'qa', type: 'team-review', label: `Reviewer: ${fresh.title}`, projectId: proj.id }, async () => {
+          const out = await reviewEditTeam({ project: fresh, timeline: tl, assets: captions.assets, transcripts: captions.transcripts, spec });
+          return { ...out, summary: reviewDid(out), said: out.summary };
+        });
+        tl = r.timeline;
+        proj = { ...fresh, look: { ...(fresh.look || {}), ...(r.lookPatch || {}) }, teamReview: { score: r.score, summary: r.said, notes: r.notes, applied: r.applied, at: r.at } };
+        await put('projects', proj);
+        await saveTimeline(tl);
+        did('review', reviewDid({ ...r, summary: r.said }));
+      } catch (e) {
+        did('review', `didn't run (${e.message})`, true);
       }
     }
     const saved = await saveTimelineVersion(await get('projects', proj.id), tl, 'Made by Quick Post');
@@ -365,6 +449,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   const capCount = timeline.tracks.find((t) => t.id === 'captions')?.clips.length || 0;
   const stats = editStats(timeline, { rate: proj.rate, fromSec: range ? range.end - range.start : asset.durationSec, summary: bp.summary, sfx: sfxCount, mood: moodLabel });
   stats.style = styleName;
+  stats.team = teamDid;
   const onVideo = timeline.tracks.find((t) => t.id === 'captions')?.clips.find((c) => c.role === 'title')?.text || null;
   stats.headline = onVideo;
   stats.headlines = headlines.map((x) => x.text).filter((x) => x !== onVideo).slice(0, 2);

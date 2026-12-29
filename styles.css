@@ -1299,3 +1299,12 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
   .tpl-card { grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; }
   .tpl-seen { display: none; }
 }
+
+/* ---- The AI team (4.9) ---- */
+.roster-who { display: block; color: var(--muted); }
+.roster-who.is-ai { color: var(--accent); font-weight: 600; }
+.team-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.team-list { margin: 8px 0 12px; padding-left: 18px; display: grid; gap: 4px; }
+#team-about { width: 100%; }
+.panel-sub { font-size: 1rem; margin: 0 0 6px; }
+.make-team { color: var(--muted); } .make-team.is-on { color: var(--accent); font-weight: 600; }

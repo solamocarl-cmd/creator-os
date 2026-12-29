@@ -1,4 +1,4 @@
-# Creator OS 4.8.0
+# Creator OS 4.9.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,38 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 4.9: the AI team
+
+Before 4.9 the seven Studio bots were a picture of the app's own rules; Claude was asked once, to
+direct. Now, with your Claude key, five of them are **specialists, each its own Claude request with
+its own instructions and one job**, and every one of them is checked against what you actually say:
+
+- **Word checker** reads the transcript before anything goes on screen and fixes words the
+  speech-to-text misheard (sound-alikes, names, fitness terms, Tagalog and Taglish), in the words
+  you used: it never translates or rewrites. The fix is kept on the recording, with the words as
+  heard, so captions, headlines and cards all use it.
+- **Reference watcher** (in *Copy a video you like*) looks at frames of the video you want yours to
+  look like, with its measurements, and writes down its captions (style, font, size, place,
+  colours, key words), headline, graphics, zooms, colour and music. That goes into the copied
+  style, so your video comes out looking like *that* video, not like every other. What the app
+  can't do yet (for example whip transitions) is said, not faked.
+- **Story editor** picks the hook and cuts, knowing your niche, the reference style and the
+  template.
+- **Graphics designer** designs the cut line by line: the headline, which words to highlight, and
+  where a chapter card, big words, an icon or an animation goes. Words on screen must be words you
+  said, in order; a headline must be grounded in what you said. Ideas that fail are left out and
+  counted.
+- **Reviewer** watches frames of the finished edit, scores it, fixes text on screen (misheard
+  captions, a card that says more than you did) and removes clutter. It can't write a claim you
+  didn't make, and it never touches your call to action.
+- **What your videos are about** (Settings → Claude) goes to every specialist.
+- The Studio says which bots are Claude and which are the app's own code; Make says whether the
+  team is on; the edit log says what each specialist did.
+- Captions move below a chapter card while it shows, so they don't cover it.
+- A video makes about six Claude requests (the four specialists, headlines and the post caption;
+  the reference watcher once more when you copy a video), billed to your
+  Anthropic account. Without a key, or when a request fails, the app's own rules do that part.
 
 ## New in 4.8: templates for fitness, motivation and life advice
 
