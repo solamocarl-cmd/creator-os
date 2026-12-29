@@ -136,6 +136,27 @@ async function wide() {
   log('animations:', fx.join(', '));
   check(fx.includes('cross') && fx.includes('check'), 'a cross on the myth, a tick on the fact');
   check(fx.includes('follow'), 'and Follow at the end');
+  // Watch the edit to its first MYTH card: the card and its red cross are drawn over the video.
+  const myth = cards.find((c) => c.chip === 'MYTH');
+  const rate = proj.rate.num / proj.rate.den;
+  const at = myth.start / rate + 0.9;
+  await page.click('#watch-play');
+  await page.waitForFunction((at) => {
+    const m = /^(\d+):(\d+):(\d+):(\d+)/.exec(document.querySelector('#watch-time')?.textContent || '');
+    return m && (+m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 30) >= at;
+  }, at, { timeout: 60000 });
+  await page.click('#watch-play');
+  await settle(page, 200);
+  const shown = await page.evaluate(async ({ pid, at }) => {
+    const { overlaysAt } = await import('./js/look.js');
+    const { get } = await import('./js/db.js');
+    const p = await get('projects', pid);
+    const t = await get('timelines', pid);
+    return overlaysAt(t, Math.round(at * p.rate.num / p.rate.den), p.rate).map((o) => o.role === 'addon' ? `addon:${o.addon || o.id}` : `${o.role}:${o.chip || ''}`);
+  }, { pid, at });
+  await page.locator('#watch-canvas').screenshot({ path: path.join(S, 'wide-made-myth.png') });
+  log(`watched to ${at.toFixed(1)} s:`, shown.join(', '));
+  check(shown.includes('chapter:MYTH') && shown.some((x) => /cross/.test(x)), 'watching the edit, the myth card shows with its cross');
   await page.screenshot({ path: path.join(S, 'wide-made.png'), fullPage: true });
 
   // Previews over your own video.

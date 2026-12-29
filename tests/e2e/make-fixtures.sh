@@ -30,6 +30,11 @@ if command -v espeak-ng >/dev/null; then
   ffmpeg $q -f lavfi -i "testsrc2=s=720x1280:r=30" -i long.wav -af "apad=pad_dur=0.5" -shortest \
     -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 talk-long.mp4
   rm -f long.wav
+  # A "myth vs fact" video that follows the template's script: for the templates test.
+  espeak-ng -s 150 -g 6 -w myth.wav 'Fitness myths you still believe. Myth: cardio burns the most fat. Fact: muscle burns more fat all day long. Myth: you have to train every single day. Fact: your muscles grow when you rest. Follow for more fitness tips.'
+  ffmpeg $q -f lavfi -i "testsrc2=s=540x960:r=30" -i myth.wav -shortest \
+    -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 myth.mp4
+  rm -f myth.wav
 else
   echo "espeak-ng not found: skipping speech.mp4 (transcription test)"
 fi
