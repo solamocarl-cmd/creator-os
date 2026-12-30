@@ -104,6 +104,7 @@ setTimeout(() => {
   const untapped = await page.textContent('#ref-untapped');
   check(/No cuts tapped yet/.test(untapped) && /Copy a video you like/.test(untapped), 'an untapped link says nothing is copied, and how to copy the whole look');
   check((await page.locator('text=Closest editing styles').count()) === 0, 'and no 0% style matches');
+  check((await page.locator('.chart-title:text("Shot lengths")').count()) === 0, 'and no one-bar shot chart');
   await page.screenshot({ path: path.join(S, 'reference-untapped.png'), fullPage: true });
   await page.evaluate(async (an) => (await import('./js/db.js')).put('analyses', an), tk.an);
 
