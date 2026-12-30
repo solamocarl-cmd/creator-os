@@ -254,6 +254,8 @@ export function styleFromSpec(style, spec) {
     if (CAPTION_IDS.includes(c.style)) L.captionStyle = c.style;
     L.captionSize = r2(clamp(c.size, CAPTION_SIZE_RANGE[0], CAPTION_SIZE_RANGE[1], L.captionSize || 1));
     if (c.position in POSITIONS) L.captionY = POSITIONS[c.position];
+    // The on-device reader measures the exact place.
+    if (Number.isFinite(c.y)) L.captionY = r2(clamp(c.y, -0.3, 0.15, 0));
     if (c.font && fontFace(c.font)) {
       L.captionFont = c.font;
       L.face = fontFace(c.font);
@@ -299,8 +301,13 @@ export function styleFromSpec(style, spec) {
     ...cannot.map((x) => `Not in the app yet, so film or add it yourself: ${x}.`),
     ...(s.yours || []).filter((y) => !/not its camera work or its graphics/.test(y)),
   ];
+  // Measured on the device (ref-read.js): the transitions, the feel, the format it follows.
+  const tr = spec.transitions;
+  r.transitions = tr?.kind === 'flash' || tr?.kind === 'dip' ? { kind: tr.kind, share: r2(clamp(tr.share, 0.2, 1, 0.5)) } : null;
+  if (['calm', 'warm', 'intense', 'hype'].includes(spec.emotion)) r.emotion = spec.emotion;
+  if (spec.template) s.template = spec.template;
   s.spec = spec;
-  s.watchedBy = 'claude';
+  s.watchedBy = spec.by === 'app' ? 'app' : 'claude';
   return s;
 }
 
@@ -436,7 +443,7 @@ export function applyDesign(timeline, design, lines, rate, { template = null, sp
 
   const graphicsAt = () => caps.clips.filter((c) => ['big', 'icon', 'chapter'].includes(c.role)).map((c) => [S(c.start), S(c.start + c.duration)]);
   const clear = (a, b, gap) => graphicsAt().every(([s, e]) => b + gap <= s || a >= e + gap);
-  const fxBusy = (a, b) => fx.clips.some((c) => a < S(c.start + c.duration) && S(c.start) < b);
+  const fxBusy = (a, b) => fx.clips.some((c) => !c.transition && a < S(c.start + c.duration) && S(c.start) < b);
   let lastAnim = -Infinity;
 
   for (const b of beats) {

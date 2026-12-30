@@ -71,6 +71,15 @@ test('a flash (two white frames) is not a cut', () => {
   assert.deepEqual(run(f), []);
 });
 
+test('a flash on a cut (a flash transition) is still a cut', () => {
+  const f = shots([[1, 40]]);
+  f.push(solid(255), solid(255), solid(255));
+  f.push(...shots([[4, 40]]));
+  const cuts = run(f);
+  assert.equal(cuts.length, 1, JSON.stringify(cuts));
+  assert.ok(Math.abs(cuts[0].index - 41) <= 3, `at the flash (${cuts[0].index})`);
+});
+
 test('a dissolve is found near its middle', () => {
   const a = scene(1);
   const b = scene(5);

@@ -6,7 +6,7 @@
 
 import { templateById, applyTemplate } from './templates.js';
 import { checkTranscript, designEdit, reviewEditTeam, creatorAbout, wordsDid, designDid, reviewDid, storyDid } from './ai-team.js';
-import { specNotes, memberById } from './team.js';
+import { specNotes, memberById, applyDesign, editLines } from './team.js';
 import { get, put, uid, now, all } from './db.js';
 import { runJob } from './jobs.js';
 import {
@@ -30,6 +30,7 @@ import { reviewEdit, applyFix, spokenWords } from './review.js';
 import { headlineOptions } from './headlines.js';
 import { sentences } from './words.js';
 import { styleOf, styleById, styleLook, DEFAULT_STYLE } from './edit-styles.js';
+import { designByRules, addTransitions } from './free-design.js';
 
 export const STEPS = [
   ['transcribe', 'Hear what you say'],
@@ -250,6 +251,8 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
     const caps = out.tracks.find((t) => t.id === 'captions');
     if (caps) caps.clips = caps.clips.filter((c) => !drop.has(c.role));
   }
+  // The reference's transitions on the cuts (a flash, a dip to black), as often as it has them.
+  if (style.recipe.transitions?.kind) out = addTransitions(out, style.recipe.transitions, proj.rate);
   await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) }, headlines });
   return { timeline: out, style, headlines };
 }
@@ -262,7 +265,9 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
  */
 export async function makePost(asset, { formatId = 'tip', lengthSec = null, range = null, title = '', brief = '', action = '', useClaude = true, onStep = () => {}, prepared: ready = null, sound = null, watchFirst = false, styleId = null, seriesId = null, look: lookPatch = null, style: givenStyle = null, template: templateId = null } = {}) {
   // A template (templates.js): its cards and animations go on the edit once it is styled.
-  const tpl = templateId ? templateById(templateId) : null;
+  // A copied reference that follows a template (its "myth… fact…") brings it along.
+  const tplId = templateId || (givenStyle || (styleId ? styleById(styleId) : null))?.template || null;
+  const tpl = tplId ? templateById(tplId) || null : null;
   if (!asset?.blobId) throw new Error('That recording isn\'t stored in this browser. Import it first.');
   if (asset.kind !== 'video') throw new Error('Pick a video recording.');
   const format = formatById(formatId);
@@ -400,6 +405,27 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
         did('design', designDid(d));
       } catch (e) {
         did('design', `didn't run (${e.message}); the app's own graphics are on`, true);
+      }
+    } else if (spec) {
+      // No key: the app's own designer, as much as the copied video has, from what you say.
+      try {
+        const heard = spokenWords(tl, proj.rate, captions.assets, captions.transcripts);
+        const lines = editLines(heard);
+        if (lines.length >= 2) {
+          const design = designByRules(lines, { spec, template: tpl });
+          const out = applyDesign(tl, design, lines, proj.rate, { template: tpl, spoken: heard });
+          tl = out.timeline;
+          const a = out.added;
+          const bits = [a.card && `${a.card} card${a.card === 1 ? '' : 's'}`, a.big && `${a.big} big word${a.big === 1 ? '' : 's'}`, a.icon && `${a.icon} icon${a.icon === 1 ? '' : 's'}`, a.animation && `${a.animation} animation${a.animation === 1 ? '' : 's'}`].filter(Boolean);
+          if (bits.length) notesOut.push(`Graphics like the video you copied: ${bits.join(', ')}, from what you said.`);
+          proj = { ...(await get('projects', proj.id)) };
+          if (out.lookPatch?.keyWords) proj.look = { ...(proj.look || {}), keyWords: true };
+          // What it placed and what its checks refused, as the paid designer keeps.
+          proj.freeDesign = { added: out.added, rejected: out.rejected.slice(0, 20), at: Date.now() };
+          await put('projects', proj);
+        }
+      } catch (e) {
+        notesOut.push(`The app's designer didn't run (${e.message}).`);
       }
     }
     await saveTimeline(tl);

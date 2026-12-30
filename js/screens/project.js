@@ -19,7 +19,7 @@ import {
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
 import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../soundtrack-build.js';
 import { MOODS, themeFor } from '../soundtrack.js';
-import { CAPTION_STYLES, ACCENTS, lookOf, lookFor, captionKeys, KIND_MOOD, CAPTION_FONTS, CAPTION_INKS, cleanCaptionStyle, captionPlace, CAPTION_X_RANGE, CAPTION_Y_RANGE, CAPTION_SIZE_RANGE } from '../look.js';
+import { CAPTION_STYLES, ACCENTS, lookOf, lookFor, captionKeys, KIND_MOOD, CAPTION_FONTS, CAPTION_INKS, cleanCaptionStyle, captionPlace, CAPTION_X_RANGE, CAPTION_Y_RANGE, CAPTION_SIZE_RANGE, TRANSITIONS } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
 import { ADDONS, ADDON_THUMBS, DEFAULT_ACCENT, addonById, addonPlacement, addonFrame, sheetCell, loadAddon, loadLayers, drawLayers, suggestAddons } from '../addons.js';
 import { aspectPicker, RATE_OPTIONS } from './projects.js';
@@ -527,7 +527,7 @@ async function timelineTab(body, project, { show }) {
     pause: () => playerReady && player.playing && playBtn.click(),
     labelOf: (t, c) => {
       const a = c.assetId ? amap.get(c.assetId) : null;
-      return t.id === 'captions' ? c.text || c.title || 'Caption' : t.id === 'fx' ? addonById(c.addon)?.label || c.title || 'Animation' : c.title || a?.title || 'Clip';
+      return t.id === 'captions' ? c.text || c.title || 'Caption' : t.id === 'fx' ? addonById(c.addon)?.label || c.title || (c.transition ? 'Transition' : 'Animation') : c.title || a?.title || 'Clip';
     },
     onClipTap: (t, c) => {
       selected = c.id;
@@ -1431,6 +1431,11 @@ async function timelineTab(body, project, { show }) {
 
   // What the inspector shows for an animation: which one, where it sits, how big, mirrored.
   function animationControls(clip, set) {
+    if (clip.transition) {
+      const kind = select(TRANSITIONS, clip.transition, { id: 'fx-transition', 'aria-label': 'Transition' });
+      kind.addEventListener('change', () => set({ transition: kind.value, title: TRANSITIONS.find(([id]) => id === kind.value)[1] }, `Changed to ${kind.value === 'dip' ? 'dip to black' : 'white flash'}`));
+      return [field('Transition', kind), h('p', { class: 'small muted' }, 'On the cut: the picture flashes white or dips to black and back. Delete the clip for a plain cut.')];
+    }
     const kind = select(ADDONS.map((a) => [a.id, `${a.label}: ${a.hint}`]), clip.addon || '', { id: 'fx-kind', 'aria-label': 'Animation' });
     kind.addEventListener('change', () => {
       const na = addonById(kind.value);
@@ -1506,6 +1511,8 @@ async function timelineTab(body, project, { show }) {
   // it hasn't popped in yet).
   function seekFor(trackId, c) {
     if (trackId !== 'fx') return c.start;
+    // A transition: on the cut, where it is strongest.
+    if (c.transition) return c.start + Math.floor(c.duration / 2);
     return Math.min(clipEnd(c) - 1, c.start + secondsToFrames(0.6, r));
   }
 

@@ -20,6 +20,7 @@ import { myStyles, saveMyStyles } from './styles-ui.js';
 import { analyzeAsset, grabFramesAt } from '../media.js';
 import { watchReference, referenceTimes } from '../ai-team.js';
 import { styleFromSpec } from '../team.js';
+import { keepMyBrand, applyWish } from '../free-design.js';
 import { drawComposite } from '../preview.js';
 import { loadLookFonts } from '../look.js';
 import { hasClaudeKey, claudeKeyState } from '../ai-claude.js';
@@ -135,7 +136,14 @@ export async function renderMake(view) {
   const copyStatus = h('p', { class: 'small muted', 'aria-live': 'polite', id: 'make-copy-status' });
   const copyBtn = h('button', { type: 'button', class: 'make-copy', id: 'make-copy' },
     h('strong', null, 'Copy a video you like'),
-    h('span', { class: 'small muted' }, 'Drop a TikTok or Reel you saved. The app copies its pace, pauses, captions, colour and music.'));
+    h('span', { class: 'small muted' }, 'Drop a TikTok or Reel you saved. The app copies its pace, captions, graphics, zooms, transitions, colour, music and feel. Free: it reads the video on this device.'));
+  // Make it yours: your brand on the copied look, and what you want different.
+  const keepBrand = h('input', { type: 'checkbox', id: 'make-keep-brand' });
+  const wishBox = h('input', { type: 'text', id: 'make-wish', maxlength: 200, placeholder: 'e.g. captions bigger, no music, warmer, more graphics', 'aria-label': 'What to change from the video you copy', autocomplete: 'off' });
+  const copyMine = h('details', { class: 'make-more make-copy-mine', id: 'make-copy-mine' },
+    h('summary', { class: 'small' }, 'Make the copy yours (optional)'),
+    h('label', { class: 'small check-row' }, keepBrand, ' Keep my brand: my caption look, colour and @handle (from My style)'),
+    h('p', { class: 'small muted' }, 'What to change, in your words (English or Tagalog):'), wishBox);
   const suggestNote = h('p', { class: 'small muted', id: 'make-suggest-note' });
   // The template you picked: what it does and what to say.
   const tplBox = h('div', { class: 'make-template', id: 'make-template', hidden: true });
@@ -145,7 +153,7 @@ export async function renderMake(view) {
   const step2 = h('section', { class: 'panel make-step', id: 'make-step-look' },
     h('h2', { class: 'make-step-title' }, h('span', { class: 'make-num' }, '2'), 'Pick a look'),
     tplBox, suggestNote, suggestRow,
-    tplLink, copyBtn, refInput, copyStatus, mineRow,
+    tplLink, copyBtn, copyMine, refInput, copyStatus, mineRow,
     h('div', { class: 'actions' }, allBtn), allRow);
 
   // 3. Length and go.
@@ -162,7 +170,7 @@ export async function renderMake(view) {
     keyState === 'refused' ? h('p', { class: 'small muted', id: 'make-key-note' }, 'Your Claude key was refused, so the app edits on its own (everything works). ', h('a', { href: '#settings' }, 'Fix the key')) : null,
     h('p', { class: `small make-team${keyState === 'ok' ? ' is-on' : ''}`, id: 'make-team' }, keyState === 'ok'
       ? 'AI team on: the word checker, story editor, graphics designer and reviewer each work on this video.'
-      : ['AI team off: the app’s own rules edit it, so videos look more alike. ', h('a', { href: '#settings' }, keyState === 'refused' ? 'Fix the Claude key' : 'Add a Claude key'), ' to turn the team on.']));
+      : ['Free mode: the app edits it on this device, with no cost. Copy a video you like and it follows that video’s captions, graphics, zooms, transitions and music. ', h('a', { href: '#settings' }, keyState === 'refused' ? 'Fix the Claude key' : 'Add a Claude key'), ' (optional, paid) for the AI team to check words and design each video.']));
 
   // The run: progress, then your edit to watch, then the video.
   const progress = h('section', { class: 'panel make-progress', id: 'make-progress', 'aria-live': 'polite', hidden: true });
@@ -351,17 +359,37 @@ export async function renderMake(view) {
       // With your Claude key, the reference watcher looks at it too: its captions, headline,
       // graphics, zooms and colour, not only its pace.
       let watched = '';
+      let spec = null;
       if (await hasClaudeKey()) {
         try {
           const times = referenceTimes(ref.durationSec, analysis);
           copyStatus.textContent = `The reference watcher is looking at ${times.length} frames of it…`;
           const frames = await grabFramesAt(ref, times, 512);
-          const spec = await watchReference(ref, analysis, frames);
-          style = styleFromSpec(style, spec);
-          watched = spec.cannotCopy?.length ? ` Not in the app yet, so film or add it yourself: ${spec.cannotCopy.slice(0, 3).join('; ')}.` : '';
+          spec = await watchReference(ref, analysis, frames);
         } catch (e) {
-          watched = ` (The reference watcher didn’t look at it: ${e.message}. Copied from its measurements only.)`;
+          watched = ` (The reference watcher didn’t look at it: ${e.message}. The app read it itself.)`;
         }
+      }
+      // Free, on this device: the app reads its captions, graphics, zooms, transitions, colour,
+      // music and feel itself.
+      if (!spec) {
+        try {
+          const { readReferenceOnDevice } = await import('../ref-reader.js');
+          spec = await readReferenceOnDevice(ref, analysis, { onStep: (m) => (copyStatus.textContent = m) });
+        } catch (e) {
+          watched += ` (The app couldn’t read its look: ${e.message}. Copied from its pace only.)`;
+        }
+      }
+      if (spec) {
+        style = styleFromSpec(style, spec);
+        if (keepBrand.checked) style = keepMyBrand(style, (await activeDna())?.prefs?.look || null);
+        const wish = wishBox.value.trim();
+        if (wish) {
+          const w = applyWish(style, wish);
+          style = w.style;
+          if (w.did.length) watched += ` Your changes: ${w.did.join(', ')}.`;
+        }
+        if (spec.cannotCopy?.length) watched += ` Not in the app yet, so film or add it yourself: ${spec.cannotCopy.slice(0, 3).join('; ')}.`;
       }
       const list = await myStyles();
       await saveMyStyles([...list.filter((x) => x.name !== style.name), style], `My style: ${style.name}`);

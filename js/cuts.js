@@ -107,7 +107,10 @@ export function detectCuts(feats, times, { step, minShotSec = 0.2, minScore = 0.
     for (let a = 1; a <= reach && !flash; a++) {
       for (let b = 0; a + b <= reach && !flash; b++) {
         if (i - a < 0 || i + b >= n || (a === 1 && b === 0)) continue;
-        if (frameDistance(feats[i - a], feats[i + b]) < 0.4 * s) flash = true;
+        // (Alike in itself too, not only next to a bright flash: a flash on a cut, a common
+        // transition, still hides a change of shot.)
+        const d = frameDistance(feats[i - a], feats[i + b]);
+        if (d < 0.4 * s && d < thr[i]) flash = true;
       }
     }
     if (flash) continue;
