@@ -78,8 +78,12 @@ export function textBands(frame, L = lumaPlane(frame)) {
       a = -1;
     }
   }
+  // Stacked captions (small words touching one big word under them) come as one tall run:
+  // split it where the text's width jumps, when both parts are dense with letters.
+  const split = [];
+  for (const r of runs) split.push(...splitStacked(L, W, H, r, rows));
   const out = [];
-  for (const [y0, y1] of runs) {
+  for (const [y0, y1] of split) {
     const h = y1 - y0;
     if (h < H * 0.012 || h > H * 0.3) continue;
     // Where across: columns with edges in at least two rows of the run.
@@ -106,6 +110,46 @@ export function textBands(frame, L = lumaPlane(frame)) {
   return out;
 }
 
+/**
+ * A tall run of text rows split in two where a narrow line of small words sits on a wide line
+ * of big ones (or the other way round), touching. Returns [[y0, y1], …]. Pure.
+ */
+export function splitStacked(L, W, H, [y0, y1], rows) {
+  const h = y1 - y0;
+  if (h < H * 0.045) return [[y0, y1]];
+  const ext = [];
+  for (let y = y0; y < y1; y++) {
+    let a = -1;
+    let b = -1;
+    const o = y * W;
+    for (let x = 1; x < W; x++) if (Math.abs(L[o + x] - L[o + x - 1]) >= EDGE) {
+      if (a < 0) a = x;
+      b = x;
+    }
+    ext.push(a < 0 ? 0 : b - a);
+  }
+  const cnt = Array.from({ length: h }, (_, k) => rows[y0 + k]);
+  const minPart = Math.max(4, Math.round(H * 0.012));
+  // Where the two parts are each most even in width (a two-step fit to the widths).
+  const spread = (xs) => { const m = median(xs); return xs.reduce((a, x) => a + Math.abs(x - m), 0); };
+  let best = null;
+  for (let k = minPart; k <= h - minPart; k++) {
+    const cost = spread(ext.slice(0, k)) + spread(ext.slice(k));
+    if (!best || cost < best.cost) best = { k, cost };
+  }
+  if (!best) return [[y0, y1]];
+  const k = best.k;
+  const top = median(ext.slice(0, k));
+  const bot = median(ext.slice(k));
+  if (Math.abs(top - bot) / Math.max(1, top, bot) < 0.25) return [[y0, y1]];
+  // Both parts are letters, not a word's tall letters over its body; one part much taller.
+  const ct = median(cnt.slice(0, k)) / Math.max(1, top);
+  const cb = median(cnt.slice(k)) / Math.max(1, bot);
+  if (Math.min(ct, cb) < 0.4 * Math.max(ct, cb)) return [[y0, y1]];
+  if (Math.max(k, h - k) < Math.min(k, h - k) * 1.6) return [[y0, y1]];
+  return [[y0, y0 + k], [y0 + k, y1]];
+}
+
 /** Lines that sit together (a two-line caption) as one block: { ...box, lines, lineH }. */
 export function textBlocks(bands) {
   const out = [];
@@ -118,9 +162,10 @@ export function textBlocks(bands) {
       prev.lines++;
       prev.lineH = (prev.lineH * (prev.lines - 1) + b.h) / prev.lines;
       prev.wMax = Math.max(prev.wMax, b.w);
+      prev.hs.push(b.h);
       continue;
     }
-    out.push({ y0: b.y0, y1: b.y1, x0: b.x0, x1: b.x1, lines: 1, lineH: b.h, wMax: b.w });
+    out.push({ y0: b.y0, y1: b.y1, x0: b.x0, x1: b.x1, lines: 1, lineH: b.h, wMax: b.w, hs: [b.h] });
   }
   for (const k of out) {
     k.h = k.y1 - k.y0;
@@ -298,27 +343,49 @@ export function readText(frames, { appLineH = null } = {}) {
     const narrow = gap > 0 && gap < 0.2;
     const font = heavy && narrow ? 'condensed' : stroke > 0 && stroke < 0.1 && !heavy ? 'clean' : '';
     const outline = box ? 'none' : darkEdge > 0.55 && thickPx >= Math.max(2, lineH * read[0].height * 0.07) ? 'thick' : darkEdge < 0.2 ? 'none' : 'default';
+    // Stacked: in most caption frames, a line of big words touches a line of small ones (at
+    // least 1.6 times shorter), like "and I'm" over OBSESSED.
+    const stackOf = (f) => {
+      const near = f.blocks.filter((b) => Math.abs(b.cy / f.height - capZone.cy) < 0.12);
+      let bigH = 0;
+      for (const b of near) {
+        const hs = b.hs || [b.lineH];
+        if (hs.length >= 2 && Math.max(...hs) >= 1.6 * Math.min(...hs)) bigH = Math.max(bigH, Math.max(...hs));
+      }
+      for (let i = 0; i < near.length; i++) for (let j = 0; j < near.length; j++) {
+        const [a, b] = [near[i], near[j]];
+        if (i === j || b.y0 < a.y1) continue;
+        if (b.y0 - a.y1 < Math.max(a.lineH, b.lineH) * 0.7 && Math.max(a.lineH, b.lineH) >= 1.6 * Math.min(a.lineH, b.lineH)) bigH = Math.max(bigH, a.lineH, b.lineH);
+      }
+      return bigH;
+    };
+    const capFrames = [...new Set(items.map((it) => it.f))];
+    const stackH = capFrames.map(stackOf).filter((x) => x > 0);
+    const stacked = !box && stackH.length >= Math.max(2, capFrames.length * 0.35);
     let style = 'bold';
-    if (box && boxLight && words <= 2.4) style = 'word';
+    if (stacked) style = 'stack';
+    else if (box && boxLight && words <= 2.4) style = 'word';
     else if (box) style = 'boxed';
     else if (words <= 2.4 && lineH * fw > 0.075) style = 'motivation';
     else if (!highlight && !heavy && darkEdge < 0.35) style = 'clean';
     const appH = (typeof appLineH === 'function' ? appLineH(style, font) : appLineH) || 0.058 * fw;
-    const size = r2(clamp(lineH / appH, 0.7, 1.4));
+    const measured = stacked ? median(stackH) / read[0].height : lineH;
+    const size = r2(clamp(measured / appH, 0.7, 1.4));
     const y = r2(clamp(capZone.cy - CAPTION_CENTRE, -0.3, 0.15));
     const POS = { top: -0.3, upper: -0.24, middle: -0.16, lower: 0, bottom: 0.12 };
     const position = Object.entries(POS).sort((a, b) => Math.abs(a[1] - y) - Math.abs(b[1] - y))[0][0];
     out.captions = {
-      onScreen: true, style, font, size, position, y,
+      onScreen: true, style, font: stacked ? '' : font, size, position, y,
       ink: ink && inkClass !== 'black' ? ink : boxLight ? '#111111' : '#FFFFFF',
       highlight: highlight || '',
       outline, keyWords: !!highlight, box: box ? hex(box) : null, words, lines,
-      evidence: `text ${Math.round(capZone.cy * 100)}% down in ${capZone.frames} of ${n} frames, about ${words} words at a time${box ? ', on a box' : ''}${highlight ? `, some words in ${highlight}` : ''}`,
+      evidence: `text ${Math.round(capZone.cy * 100)}% down in ${capZone.frames} of ${n} frames, about ${words} words at a time${box ? ', on a box' : ''}${stacked ? `, small words over a big one in ${stackH.length} of them` : ''}${highlight ? `, some words in ${highlight}` : ''}`,
       proof: proofOf(items, 3),
     };
-    // Big words: much taller text than the captions, away from the headline.
+    // Big words: much taller text than the captions, away from the headline. (In stacked
+    // captions the big words are the captions themselves.)
     const big = new Set();
-    for (const f of read) for (const b of f.blocks) {
+    if (!stacked) for (const f of read) for (const b of f.blocks) {
       if (head && Math.abs(b.cy / f.height - head.cy) < 0.07 && f.sec < 3.2) continue;
       if (b.lineH / f.height >= lineH * 1.9 && b.cy / f.height > 0.15 && b.cy / f.height < 0.85) big.add(f.sec);
     }
@@ -672,6 +739,49 @@ export function templateFromWords(text) {
  * (team.js REFERENCE_SCHEMA) with `by: 'app'`, plus `captions.y`, `transitions`, `emotion`,
  * `template`, `sound.bpm`.
  */
+// ---- Cutaways ---------------------------------------------------------------------------
+
+/**
+ * Cutaways: shots that are not the main shot (B-roll, film clips, photos between the talking).
+ * Each shot is a small grey picture from a frame in it, with the places captions go left out;
+ * the look most shots share is the main shot, and a shot far from all of those is a cutaway.
+ * frames: [{ sec, width, height, data }], shots: [{ start, end }]. Returns
+ * { share, count, shots, evidence }. Pure.
+ */
+export function cutawaysOf(frames, shots) {
+  const list = (shots || []).filter((s) => s.end - s.start > 0.15);
+  if (list.length < 3 || !frames.length) return { share: 0, count: 0, shots: list.length, evidence: 'too few shots to tell' };
+  const thumbs = list.map((s) => {
+    const mid = (s.start + s.end) / 2;
+    const inside = frames.filter((f) => f.sec > s.start + 0.05 && f.sec < s.end - 0.05);
+    const f = (inside.length ? inside : frames).reduce((a, b) => (Math.abs(b.sec - mid) < Math.abs(a.sec - mid) ? b : a));
+    return inside.length ? thumbLuma(f, 24) : null;
+  });
+  const keep = (y, h) => { const r = y / h; return !(r > 0.5 && r < 0.82) && !(r > 0.06 && r < 0.24); };
+  const dist = (a, b) => {
+    let e = 0;
+    let n = 0;
+    for (let y = 0; y < a.h; y++) {
+      if (!keep(y, a.h)) continue;
+      for (let x = 0; x < a.w; x++) {
+        e += Math.abs(a.L[y * a.w + x] - b.L[y * b.w + x]);
+        n++;
+      }
+    }
+    return n ? e / n / 255 : 1;
+  };
+  const idx = thumbs.map((t, i) => (t ? i : -1)).filter((i) => i >= 0);
+  if (idx.length < 3) return { share: 0, count: 0, shots: list.length, evidence: 'too few shots to tell' };
+  const NEAR = 0.1;
+  const D = idx.map((i) => idx.map((j) => dist(thumbs[i], thumbs[j])));
+  const near = D.map((row) => row.filter((d) => d < NEAR).length);
+  const main = near.indexOf(Math.max(...near));
+  const inMain = D[main].map((d) => d < NEAR);
+  const away = idx.filter((_, k) => !inMain[k] && !D[k].some((d, m) => inMain[m] && d < NEAR)).length;
+  const share = r2(away / idx.length);
+  return { share, count: away, shots: idx.length, evidence: `${away} of ${idx.length} shots look nothing like the main shot` };
+}
+
 export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs = [], kinds = [], audio = null, analysis = {}, appLineH = null, transcript = '' }) {
   const text = readText(frames, { appLineH });
   const read = text.read;
@@ -682,6 +792,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   const camera = cameraOf(cutPairs, shotPairs, dur);
   const trans = transitionsOf(cutThumbs, kinds);
   const picture = pictureOf(frames);
+  const cutaways = cutawaysOf(frames, analysis.shots || []);
   const sound = audio ? soundOf(audio.samples, audio.rate, analysis.cuts || []) : { music: 'none', hasMusic: false, soundEffects: false, evidence: 'no sound read' };
   const emotion = emotionOf({ cutsPerMin: analysis.cutsPerMin || 0, sound });
   const tpl = transcript ? templateFromWords(transcript) : null;
@@ -691,6 +802,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   const cannot = [];
   if (trans.seen.whip) cannot.push('whip transitions between shots');
   if (trans.seen.dissolve) cannot.push('dissolves between shots');
+  if (cutaways.share >= 0.2) cannot.push('its cutaway clips themselves (add your own B-roll to the Footage library: the app puts it on the words it matches)');
   if (popups) cannot.push('its exact stickers (the app puts its own icons on your key words)');
   const c = text.captions;
   const feel = { calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[emotion];
@@ -701,6 +813,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
     amount !== 'none' ? `${amount === 'heavy' ? 'lots of' : 'some'} graphics` : '',
     camera.zoomIns !== 'none' ? `${camera.zoomIns === 'often' ? 'frequent' : 'some'} zoom-ins` : '',
     trans.kind ? `${trans.kind === 'flash' ? 'flash' : 'dip-to-black'} transitions` : '',
+    cutaways.share >= 0.2 ? 'cutaways away from the speaker' : '',
     sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : 'no music',
     sound.soundEffects ? 'sound effects on the cuts' : '',
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -714,6 +827,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
     picture,
     sound: { music: sound.music, soundEffects: !!sound.soundEffects, bpm: sound.bpm ?? null, evidence: sound.evidence },
     transitions: trans,
+    cutaways,
     emotion,
     template: tpl?.id || null,
     cannotCopy: cannot,

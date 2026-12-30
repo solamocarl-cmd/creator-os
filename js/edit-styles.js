@@ -45,11 +45,19 @@ export const EDIT_STYLES = [
     yours: ['Talk straight to the camera, close enough that the close shot is your face: the app switches wide and close on your sentence breaks.', 'The split screen (a graphic on top, you below) and the chapter bar of the reference: put screenshots or clips on the B-roll track where you explain them; the app cuts to them full screen.'],
   },
   {
+    id: 'cinematic-motivation', group: 'story', name: 'Cinematic motivation (podcast + film cutaways)',
+    what: 'You talking, cut fast with cinematic cutaways; small words stacked over one big word that fades in, the key word in red; a dark film fade at the bottom; slow cinematic music.',
+    recipe: { maxShotSec: 3, punchSec: null, pauseSec: 0.3, captions: true, mood: 'cinematic', sfx: false,
+      look: { captionStyle: 'stack', accent: '#E5202E', keyWords: true, punchText: false, captionSize: 1, emojis: false, picture: { brightness: -0.04, contrast: 1.16, saturation: 0.85, warmth: 0.08 } } },
+    measure: { shotSec: [0.8, 2.6], active: [0.85, 1], cutaways: true, byLook: true },
+    yours: ['The cutaways are yours to bring: put cinematic clips (sunsets, silhouettes, training, walking alone) in the Footage library. The app puts them on the words they match, full screen, and the words move to the top while they show.', 'Film like a podcast: a mic in frame, a dark background, looking just off the camera.'],
+  },
+  {
     id: 'mini-doc', group: 'story', name: 'Documentary / mini-doc',
     what: 'Voice-over narration over B-roll and photos, slow zooms, quiet suspense under the story.',
     recipe: { graphics: false, maxShotSec: 6, punchSec: null, pauseSec: 0.9, captions: true, mood: 'cinematic', sfx: false, zoom: 1.06,
       look: { captionStyle: 'clean', keyWords: true, punchText: false, captionSize: 0.9, picture: { brightness: -0.02, contrast: 1.1, saturation: 0.85, warmth: 0.15 } } },
-    measure: { shotSec: [3, 7], active: [0.75, 1] },
+    measure: { shotSec: [3, 7], active: [0.75, 1], cutaways: true },
     yours: ['Record the narration as your main take and put archive clips and photos on the B-roll track: they cover the picture while your voice carries on.', 'A slow zoom on a still photo: set the B-roll clip’s Zoom above 100%. The app holds it; it doesn’t animate it over time.'],
   },
   {
@@ -179,7 +187,7 @@ export function styleOf(look) {
   return styleById(look.editStyle);
 }
 
-const CAPTION_NAMES = { word: 'one-word', bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand' };
+const CAPTION_NAMES = { word: 'one-word', bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand', stack: 'stacked (small words over a big one)' };
 
 /** What the app does for this style, in plain words, derived from the recipe (so it stays true). */
 export function styleDoes(style) {
@@ -239,14 +247,15 @@ export function matchStyles(a, look = null) {
     // Inside the range, closer to its middle is a better match (ranges overlap).
     const mid = (Math.log(m.shotSec[0]) + Math.log(m.shotSec[1])) / 2;
     const dc = Math.log(Math.max(0.1, shot)) - mid;
-    const dl = look ? lookDistance(style, look) : 0;
+    // A style told apart by its look (stacked words, cutaways) is only picked when the look shows it.
+    const dl = look ? lookDistance(style, look) : m.byLook ? 0.3 : 0;
     const score = Math.round(100 * Math.exp(-(ds * ds + da * da + 0.5 * dc * dc + dl)));
     return { style, score, why, by: look ? 'look' : 'pace' };
   }).sort((x, y) => y.score - x.score);
 }
 
 // Caption faces that look alike: one or two words big; bold word-by-word; calm; on a box.
-const FACE_GROUP = { word: 'few', motivation: 'few', bold: 'bold', fitness: 'bold', brand: 'bold', clean: 'calm', advice: 'calm', boxed: 'box' };
+const FACE_GROUP = { word: 'few', motivation: 'few', bold: 'bold', fitness: 'bold', brand: 'bold', clean: 'calm', advice: 'calm', boxed: 'box', stack: 'stack' };
 const FEEL_MOODS = { calm: ['gentle', 'chill', 'cinematic'], warm: ['bright', 'gentle', 'cinematic', 'chill'], intense: ['tension', 'cinematic'], hype: ['upbeat', 'playful', 'tension'] };
 
 /** How far a style is from what a reference shows (0 = does the same), for matchStyles. */
@@ -264,6 +273,11 @@ export function lookDistance(style, look) {
   if (!r.punchSec && zooms === 'often') d += 0.2;
   if (look.sound && !!look.sound.soundEffects !== !!r.sfx) d += 0.12;
   if (look.emotion && FEEL_MOODS[look.emotion] && !FEEL_MOODS[look.emotion].includes(r.mood)) d += 0.12;
+  // Cutaways (B-roll between the talking) are part of a few styles.
+  if (look.cutaways && Number.isFinite(look.cutaways.share)) {
+    const has = look.cutaways.share >= 0.2;
+    if (has !== !!style.measure.cutaways) d += has ? 0.2 : 0.1;
+  }
   return d;
 }
 
@@ -273,6 +287,7 @@ function lookWords(look) {
     c.onScreen ? `${CAPTION_NAMES[c.style] || c.style} captions${c.keyWords ? ' with key words in colour' : ''}` : 'no captions',
     look.camera?.zoomIns && look.camera.zoomIns !== 'none' ? `${look.camera.zoomIns === 'often' ? 'frequent' : 'some'} zoom-ins` : 'no zoom-ins',
     look.sound ? (look.sound.soundEffects ? 'sound effects' : 'no sound effects') : '',
+    look.cutaways?.share >= 0.2 ? 'cutaways between the talking' : '',
     look.emotion ? `${look.emotion === 'intense' ? 'an' : 'a'} ${{ calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[look.emotion] || look.emotion} feel` : '',
   ].filter(Boolean);
   return `In its frames and sound: ${parts.join(', ')}.`;

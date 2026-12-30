@@ -8,7 +8,7 @@ import { grabFramesAt } from '../media.js';
 export const LOOK_V = 1; // bump when the reader changes what it writes
 
 const FEEL = { calm: 'Calm', warm: 'Warm', intense: 'Intense', hype: 'High-energy' };
-const FACE = { word: 'One word at a time, on a box', motivation: 'A word or two, big', bold: 'Bold, word by word', boxed: 'On a box', clean: 'Clean, plain' };
+const FACE = { word: 'One word at a time, on a box', motivation: 'A word or two, big', bold: 'Bold, word by word', boxed: 'On a box', clean: 'Clean, plain', stack: 'Stacked: small words over one big word' };
 const PLACE = { top: 'at the top', upper: 'high up', middle: 'in the middle', lower: 'low (where the app puts them)', bottom: 'at the bottom' };
 
 // In the rows a colour is a marker ({ swatch }); the panel draws it as a little square.
@@ -38,6 +38,9 @@ export function lookRows(spec) {
     detail: [cam.zoomIns && cam.zoomIns !== 'none' ? `${cam.zoomIns === 'often' ? 'Often' : 'Some'}${cam.zoom > 1 ? `, about ${Math.round((cam.zoom - 1) * 100)}% closer` : ''}${cam.slowPush ? ', with slow push-ins' : ''}.` : 'None: the cuts stay the same size.'] });
   rows.push({ id: 'transitions', found: !!tr.kind, label: 'Transitions',
     detail: [tr.kind ? `${tr.kind === 'flash' ? 'White flash' : 'Dip to black'} on ${Math.round((tr.share || 0) * 100)}% of the cuts.` : 'Straight cuts (no flash or dip to black).'] });
+  const cut = spec.cutaways;
+  if (cut) rows.push({ id: 'cutaways', found: cut.share >= 0.2, label: 'Cutaways (B-roll)',
+    detail: [cut.share >= 0.2 ? `${cut.count} of ${cut.shots} shots are away from the speaker (film clips, B-roll). The app puts your own B-roll there, from the Footage library.` : `None: it stays on the main shot${cut.shots ? ` (${cut.shots} shots looked at)` : ''}.`] });
   rows.push({ id: 'colour', found: true, label: 'Colour', detail: [`The closest of the app’s looks: ${spec.picture?.preset || 'natural'}.`] });
   rows.push({ id: 'music', found: snd.music && snd.music !== 'none', label: 'Music',
     detail: [snd.music && snd.music !== 'none' ? `A music bed under the voice: ${snd.music}${snd.bpm ? `, ${snd.bpm} bpm` : ''}. The app composes its own in that mood and tempo (not the same song).` : 'None heard (the sound drops away between words).'] });
@@ -107,7 +110,7 @@ export function lookBlock(ref, refA, { onLook = () => {} } = {}) {
         h('span', { class: 'look-mark', 'aria-hidden': 'true' }, r.found ? '✓' : '–'),
         h('strong', null, r.label), ' ', h('span', { class: 'small muted' }, ...r.detail.flat(2).filter((x) => x !== '').map((x) => (x && typeof x === 'object' ? drawSwatch(x.swatch) : x)))))),
       ...(spec.cannotCopy?.length ? [h('p', { class: 'small muted', id: 'ref-look-cannot' }, `Seen but not in the app yet (film or add it yourself): ${spec.cannotCopy.join('; ')}.`)] : []));
-    status.textContent = `Found ${found} of 7 things to copy${spec.readAt ? `, read ${new Date(spec.readAt).toLocaleDateString()}` : ''}.`;
+    status.textContent = `Found ${found} of ${rows.length - 2} things to copy${spec.readAt ? `, read ${new Date(spec.readAt).toLocaleDateString()}` : ''}.`;
     again.hidden = false;
     onLook(spec);
     // Proof: frames with the text boxed (the reader's own boxes).
