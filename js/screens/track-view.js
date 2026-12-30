@@ -14,7 +14,7 @@ import { clipGain, fadeAt, distorts, trackGain } from '../mix.js';
 
 const LANE_H = { main: 58, broll: 40, graphics: 30, captions: 30, fx: 30, audio: 38 };
 // Clips on the captions track drawn in their own Graphics lane.
-const GRAPHIC_ROLES = new Set(['icon', 'big', 'chapter', 'title', 'cta']);
+const GRAPHIC_ROLES = new Set(['icon', 'big', 'chapter', 'title', 'cta', 'scene']);
 const isGraphic = (c) => GRAPHIC_ROLES.has(c.role) || (!c.role && (c.title === 'Title card' || c.title === 'Call to action'));
 const PPS_MIN = 6;
 const PPS_MAX = 480;

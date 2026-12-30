@@ -316,7 +316,7 @@ function drawEditorial(ctx, W, H, it, t, m, L, base) {
   if (pend.length) lines.push({ big: null, small: pend });
   const fontB = (s) => `italic 900 ${s}px ${SANS}`;
   const sizes = lines.map((l) => (l.big ? fitSize(ctx, fontB, l.big.w, big0, maxW, Math.round(base * 0.06)) : 0));
-  const height = lines.reduce((a, l, k) => a + (l.big ? sizes[k] * 0.86 : small * 1.2) + (l.small.length && l.big ? small * 0.55 : 0), 0);
+  const height = lines.reduce((a, l, k) => a + (l.big ? sizes[k] * 0.86 : small * 1.2), 0);
   let y = right ? H * 0.13 + m.dy * H : H * 0.84 - height + m.dy * H;
   if (it.over) y = H * 0.12;
   ctx.save();
@@ -326,13 +326,23 @@ function drawEditorial(ctx, W, H, it, t, m, L, base) {
     const fontS = `400 ${small}px ${SERIF}`;
     const sm = l.small.map((w) => ({ w: w.w.toLowerCase(), font: fontS, fill: '#FFFFFF', r: w.r, rise: small * 0.3, blur: small * 0.4 }));
     if (l.big) {
+      // The joining words tucked in against the big word, small and raised ("for OTHERS").
       const s = sizes[k];
-      if (sm.length) {
-        y += small * 0.55;
-        run(ctx, sm, right ? x - s * 0.1 : x + s * 0.1, y, align);
-      }
       y += s * 0.86;
-      run(ctx, [{ w: l.big.w.replace(/[,;:…]+$/, ''), font: fontB(s), fill: l.big.key && L.keyWords ? accent : '#FFFFFF', r: l.big.r, rise: s * 0.2, blur: s * 0.18, track: -s * 0.06 }], x, y, align);
+      const bigPart = { w: l.big.w.replace(/[,;:…]+$/, ''), font: fontB(s), fill: l.big.key && L.keyWords ? accent : '#FFFFFF', r: l.big.r, rise: s * 0.2, blur: s * 0.18, track: -s * 0.06 };
+      ctx.font = fontB(s);
+      spaced(ctx, -s * 0.06);
+      const bw = ctx.measureText(bigPart.w).width;
+      spaced(ctx, 0);
+      const gap = small * 0.35;
+      if (right) {
+        run(ctx, [bigPart], x, y, 'right');
+        if (sm.length) run(ctx, sm, x - bw - gap, y - s * 0.32, 'right');
+      } else {
+        let sw = 0;
+        if (sm.length) sw = run(ctx, sm, x, y - s * 0.32, 'left').width + gap;
+        run(ctx, [bigPart], x + sw, y, 'left');
+      }
     } else {
       y += small * 1.2;
       run(ctx, sm, x, y, align);
@@ -803,8 +813,8 @@ const SCENES = {
         ctx.fillRect(0, y0, W, H - y0);
         const dark = fills[k % fills.length] === '#D9D9D9';
         const ink = dark ? '#1C1C1C' : '#FFFFFF';
-        const num = Math.round(base * 0.07);
-        const small = Math.round(base * 0.045);
+        const num = Math.round(base * 0.085);
+        const small = Math.round(base * 0.062);
         const cy = y0 + hEach * 0.48;
         run(ctx, [{ w: `${n - Math.min(3, n) + k + 1}.`, font: `800 ${num}px ${SANS}`, fill: ink, r: 1, shadow: false }], W / 2, cy, 'center');
         const ws = cur ? words : String(s).split(/\s+/).map((w) => ({ w, r: 1 }));

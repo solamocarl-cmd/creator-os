@@ -1,4 +1,4 @@
-# Creator OS 5.2.0
+# Creator OS 5.3.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,36 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.3: Designer edits
+
+Five new library styles in a new group, **Designer edits**, each copied from a style of edit you
+sent and set up for fitness, life advice and motivation. Each has a Make card too.
+
+- **Studio kinetic** (Make: Gym promo): one huge clean word as you say it, the lead-in words small
+  above it ("one of the hardest" over **workouts**), the next words tucked in under it, and a dark
+  vignette. Pages: a light page with your clip in a frame and the move written huge down the side.
+- **Podcast glow** (Make: Podcast glow): small white words over one big glowing peach word. Pages:
+  light paper with a headline and two bars ("most people quit in week two").
+- **Red serif** (Make: Red serif): bold sans words with the key word in big red italic serif.
+  Pages: deep red with a question set in sans and italic serif ("paano ka magiging consistent?").
+- **Bold editorial** (Make: Bold editorial): your video in a rounded card on black, big italic
+  words with small serif words tucked in, the key word in green. Pages: numbered light and green
+  halves ("1. warm up properly", "2. train with intent").
+- **Cosmic subtitle** (Make: Cosmic): a blue night tint, a halo around you, a one-line subtitle with the key
+  word in light-blue italic serif, and the big point word on top with an orbit. Pages: a glass
+  habit card ("Daily habits").
+- **Pages on their own.** The page designer reads what you say: a list ("first", "una",
+  "pangalawa"), a question ("how", "paano", "bakit"), a number or "most", or a strong line, and
+  puts a full-screen page on it for a few seconds, never too many and never back to back. Pages
+  are on the Graphics lane, so you can move, trim or delete them.
+- **The reader sees the design**: the reference's accent colour, how much of it is full-screen
+  pages and whether the video sits in a card. It shows as a ninth row in What the app sees in it,
+  and it counts when matching (each of the five references matches its style).
+- Fonts are bundled and work offline (Inter, Poppins, Playfair Display, Instrument Serif; all OFL).
+- Not copied (say so in the Lab too): 3D objects and icons, cutting a person out of the picture,
+  phone and laptop mockups, AI backgrounds, the exact photos on the pages, and the creators' own
+  names and logos. Put your own photo or clip on a page instead.
 
 ## New in 5.2: Cinematic stack
 
@@ -315,7 +345,7 @@ Measured on a so-so phone connection (150 ms a request, 200 KB/s) and a 4-core c
 - **Editor's notes**: the app reviews the whole edit like a careful editor: the hook, the pacing, dead air, captions, sound, the ending and the finish. It scores each (and the edit, from “Needs work” to “Ready to post”), points every note at its moment, and most notes have a one-tap fix: start on the first word, cut the pauses (a breath kept around each word), punch in on a sentence break, captions from the transcript, a title card, an end card, lower the music, close gaps, give the picture a finish. **Fix everything** does them all in one step; one Undo takes it all back. Works on the device with no key.
 - **Ask Claude** (with your own key): **Deeper review with Claude** sends frames of the edit, what is said (as heard in the edit), the timeline and the app's own review, and gets notes and suggested changes back. **Ask the editor** takes requests in your own words (“make the start punchier”, “captions bigger and higher”, “warmer picture”). Every change is listed for you to approve and is applied as one undoable step; changes the app can't check are dropped.
 - **Finishing touches**: the picture (Natural, Pop, Warm, Cool, Moody, Black & white, or Brightness, Contrast, Colour and Warmth sliders; the same in the preview, the browser render and the FFmpeg worker), the captions' **size** and **height**, and **frame-by-frame trim** buttons (◀ ▶ on Start and End) in the clip panel.
-- **Editing style library** (in the Reference Lab, and as **Editing style** above the editor's notes): 16 styles in three groups. *Storytelling & pacing*: Cinematic motivation (podcast + film cutaways), Documentary / mini-doc, Fast-paced retention (jump cuts), Silent vlog / day in the life, Green screen commentary, Before and after / reveal. *Graphics & motion*: Motion graphics explainer, Text behind the subject, Scrapbook / collage, 3D camera & parallax, Minimal UI / glass cards. *Look, transitions & effects*: Velocity & speed ramps, Whip pans & motion blur, Retro film, Anime / fandom edit, Split screen & grids. Each is a recipe the app carries out: how long a picture may stay, which pauses go, how often it punches in (always on a break between words), the captions, the colour and the music. And each says plainly what the app can't do for it (cutting you out of the picture, a 3D camera, speed ramps, green-screen keying, grids, grain, glow, blur) and what to film or add instead. **Make it my style** starts every new video in it; **Use on a video** puts one video in it. Picking a style in the editor brings its captions and colour; the notes then judge the edit by its pace, and **Apply the style** cuts and punches in to match, as one undoable step. Your own brand captions (Fitness, Life advice, Motivation, My brand) stay. Measure a reference and the app says which styles it is closest to.
+- **Editing style library** (in the Reference Lab, and as **Editing style** above the editor's notes): 21 styles in four groups. *Storytelling & pacing*: Cinematic motivation (podcast + film cutaways), Documentary / mini-doc, Fast-paced retention (jump cuts), Silent vlog / day in the life, Green screen commentary, Before and after / reveal. *Graphics & motion*: Motion graphics explainer, Text behind the subject, Scrapbook / collage, 3D camera & parallax, Minimal UI / glass cards. *Look, transitions & effects*: Velocity & speed ramps, Whip pans & motion blur, Retro film, Anime / fandom edit, Split screen & grids. *Designer edits*: Studio kinetic, Podcast glow, Red serif, Bold editorial, Cosmic subtitle. Each is a recipe the app carries out: how long a picture may stay, which pauses go, how often it punches in (always on a break between words), the captions, the colour and the music. And each says plainly what the app can't do for it (cutting you out of the picture, a 3D camera, speed ramps, green-screen keying, grids, grain, glow, blur) and what to film or add instead. **Make it my style** starts every new video in it; **Use on a video** puts one video in it. Picking a style in the editor brings its captions and colour; the notes then judge the edit by its pace, and **Apply the style** cuts and punches in to match, as one undoable step. Your own brand captions (Fitness, Life advice, Motivation, My brand) stay. Measure a reference and the app says which styles it is closest to.
 
 ## What works in this build
 

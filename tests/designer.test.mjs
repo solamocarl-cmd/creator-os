@@ -28,7 +28,7 @@ test('designer captions: the key word is the big word, and the next words stay u
   const g = stackGroups(it, { keyEnds: true });
   const w = it.words.map((x) => x.w);
   const shown = g.map((x) => `${w.slice(x.from, x.big).join(' ')}[${w[x.big]}]${w.slice(x.big + 1, x.to).join(' ')}`);
-  assert.ok(shown.includes('build[discipline]every day'), shown.join(' | '));
+  assert.ok(shown.includes("here's how to build[discipline]every day"), shown.join(' | '));
   // Every word once, in order.
   assert.equal(g[0].from, 0);
   for (let i = 1; i < g.length; i++) assert.equal(g[i].from, g[i - 1].to);

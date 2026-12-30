@@ -1412,7 +1412,10 @@ export function stackGroups(it, { keyEnds = false } = {}) {
     if (strong(i)) {
       let end = i;
       while (end + 1 < ws.length && STACK_PARTICLE.test(plain(end + 1))) end++;
-      if (end - from + 1 >= 2 || end === ws.length - 1 || keys.has(i)) {
+      // (Designer styles: a key word just ahead keeps the lead-in words with it, as the
+      // reference's "one of the hardest / WORKOUTS".)
+      const keyAhead = keyEnds && !keys.has(i) && end - from < 4 && [1, 2, 3].some((k) => keys.has(end + k) && end + k - from < 6);
+      if (!keyAhead && (end - from + 1 >= 2 || end === ws.length - 1 || keys.has(i))) {
         // (Designer styles: up to two words said next stay under the big word, as its line
         // below; any words if it is a key word, else only small ones.)
         let to = end + 1;
@@ -1428,7 +1431,7 @@ export function stackGroups(it, { keyEnds = false } = {}) {
       }
       i = end;
     }
-    if (i - from + 1 >= STACK_GROUP) {
+    if (i - from + 1 >= STACK_GROUP && !(keyEnds && i - from < 5 && [1, 2, 3].some((k) => keys.has(i + k)))) {
       // Four small words in a row: the last strong one (or the last word) is big.
       let big = i;
       for (let k = i; k >= from; k--) if (strong(k)) { big = k; break; }

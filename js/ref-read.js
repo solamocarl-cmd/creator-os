@@ -923,6 +923,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   if (trans.seen.dissolve) cannot.push('dissolves between shots');
   if (cutaways.share >= 0.2) cannot.push('its cutaway clips themselves (add your own B-roll to the Footage library: the app puts it on the words it matches)');
   if (popups) cannot.push('its exact stickers (the app puts its own icons on your key words)');
+  if (design.pages >= 0.12) cannot.push('the photos, 3D objects, cut-out people and mockups on its pages (the app draws its own pages in the same colours, with your words)');
   const c = text.captions;
   const feel = { calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[emotion];
   const summary = [
@@ -933,6 +934,9 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
     camera.zoomIns !== 'none' ? `${camera.zoomIns === 'often' ? 'frequent' : 'some'} zoom-ins` : '',
     trans.kind ? `${trans.kind === 'flash' ? 'flash' : 'dip-to-black'} transitions` : '',
     cutaways.share >= 0.2 ? 'cutaways away from the speaker' : '',
+    design.accent ? `${design.accent} words and shapes` : '',
+    design.pages >= 0.12 ? 'full-screen pages' : '',
+    design.card >= 0.25 ? 'the video in a rounded card' : '',
     sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : 'no music',
     sound.soundEffects ? 'sound effects on the cuts' : '',
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
