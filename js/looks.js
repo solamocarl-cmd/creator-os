@@ -14,6 +14,16 @@ export const LOOKS = [
     styleId: 'creator-explainer', formatId: 'motivate', lengthSec: 30, sound: 'cinematic', look: { captionStyle: 'motivation' }, action: 'Save this for the hard days', sample: 'Nobody is coming to save you' },
   { id: 'cinematic', name: 'Cinematic', what: 'Fast cuts with your cinematic B-roll, small words stacked over one big word, the key word in red, dark film colour.',
     styleId: 'cinematic-motivation', formatId: 'motivate', lengthSec: 30, sound: 'cinematic', action: 'Save this for the hard days', sample: 'and they give up' },
+  { id: 'kinetic', name: 'Gym promo', what: 'Studio kinetic: small words around one big lowercase word, grey turning white; dark pages with fine lines and your topic huge on a light page.',
+    styleId: 'studio-kinetic', formatId: 'tip', lengthSec: 30, sound: 'upbeat', action: 'Follow for more training tips', sample: 'one of the best exercises' },
+  { id: 'glow', name: 'Podcast glow', what: 'A small line over one big glowing word in warm orange; cream paper pages with growing bars.',
+    styleId: 'studio-glow', formatId: 'motivate', lengthSec: 45, sound: 'chill', action: 'Follow for more life advice', sample: "Here's how to build Discipline" },
+  { id: 'serif', name: 'Red serif', what: 'Small bold words over one big red italic serif word; a red question page.',
+    styleId: 'studio-serif', formatId: 'motivate', lengthSec: 30, sound: 'tension', action: 'Save this for the hard days', sample: 'everyone is obsessed with motivation' },
+  { id: 'editorial', name: 'Bold editorial', what: 'Your video in a rounded card on black; heavy italic words, the key word in green; numbered blocks.',
+    styleId: 'studio-editorial', formatId: 'tip', lengthSec: 30, sound: 'cinematic', action: 'Follow for more', sample: 'People only root for you twice' },
+  { id: 'cosmic', name: 'Cosmic', what: 'Clean subtitles with a glowing blue serif key word, a blue halo and orbit rings; a glass checklist for your routine.',
+    styleId: 'studio-cosmic', formatId: 'motivate', lengthSec: 30, sound: 'cinematic', action: 'Save this routine', sample: 'your habits shape your world' },
   { id: 'advice', name: 'Life advice', what: 'Calm and personal. Clear captions, key words underlined.',
     styleId: 'creator-explainer', formatId: 'motivate', lengthSec: 45, sound: 'gentle', look: { captionStyle: 'advice' }, action: 'Follow for more life advice', sample: 'I wish I knew this at 20' },
   { id: 'fast', name: 'Fast cuts', what: 'Jump cuts every second or two, punch-ins, big punch words.',
@@ -84,6 +94,11 @@ export function suggestLooks({ analysis = null, asset = null, text = '', last = 
   add('fitness', 2 * hits(/\b(gym|workout|reps?|sets?|squats?|legs?|protein|muscle|cardio|fat|lift|training|exercise|ehersisyo|katawan)\b/g));
   add('motivation', 2 * hits(/\b(never|give up|discipline|dream|goal|hard|win|fail|push|keep going|kaya mo|laban|pangarap)\b/g));
   add('cinematic', hits(/\b(never|give up|discipline|dream|obsessed|grind\w*|quit|purpose|pangarap|laban)\b/g));
+  add('kinetic', hits(/\b(gym|coach\w*|training|bench|squats?|members?|program|ehersisyo)\b/g));
+  add('editorial', hits(/\b(first|second|third|step|una|pangalawa|pangatlo)\b/g));
+  add('cosmic', hits(/\b(habits?|routine|morning|journal\w*|mindset|aware\w*|gawi)\b/g));
+  add('serif', hits(/\b(how do i|why do|paano|bakit)\b/g));
+  add('glow', hits(/\b(\d+%|most people|half|karamihan)\b/g));
   add('advice', 2 * hits(/\b(life|learned|lesson|advice|relationship|money|people|mindset|buhay|natutunan|payo)\b/g));
   const ranked = LOOKS.slice().sort((a, b) => score.get(b.id) - score.get(a.id));
   const out = [];

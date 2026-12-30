@@ -4,6 +4,7 @@
 // a failure says which step stopped and why. Steps that can't run (no transcript model
 // offline, no Claude key) are skipped with a note, and the post is still made.
 
+import { addScenes } from './scenes.js';
 import { templateById, applyTemplate } from './templates.js';
 import { checkTranscript, designEdit, reviewEditTeam, creatorAbout, wordsDid, designDid, reviewDid, storyDid } from './ai-team.js';
 import { specNotes, memberById, applyDesign, editLines } from './team.js';
@@ -253,6 +254,8 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
   }
   // The reference's transitions on the cuts (a flash, a dip to black), as often as it has them.
   if (style.recipe.transitions?.kind) out = addTransitions(out, style.recipe.transitions, proj.rate);
+  // A designer style's full-screen pages (a list, a question, a chart…), from what you say.
+  if (style.recipe.scenes && heard.length >= 6) out = addScenes(out, heard, proj.rate).timeline;
   await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) }, headlines });
   return { timeline: out, style, headlines };
 }

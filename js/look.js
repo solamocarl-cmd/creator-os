@@ -11,6 +11,7 @@ import { addonById, addonFrame, addonAlpha, addonPlacement, drawAddon } from './
 import { wordWeight } from './words.js';
 import { drawIconTile, iconMotion, iconById } from './icons.js';
 import { bigLines } from './motion-graphics.js';
+import { isPro, drawPro, proKey, drawFrame, frameOf, drawScene, sceneKey, sceneAlpha, PRO_LOOKS } from './look-pro.js';
 
 export const CAPTION_STYLES = [
   ['bold', 'Bold: word by word, the one being said highlighted'],
@@ -22,6 +23,11 @@ export const CAPTION_STYLES = [
   ['advice', 'Life advice: calm and clear, your colour underlines the key words'],
   ['motivation', 'Motivation: big cinematic words that build as you say them'],
   ['stack', 'Cinematic stack: small words over one big word that fades in, the key word in your colour'],
+  ['kinetic', 'Studio kinetic: small words around one big lowercase word, grey turning white'],
+  ['glow', 'Podcast glow: a small line over one big glowing word in your colour'],
+  ['serif', 'Red serif: small bold words over one big italic serif word in red'],
+  ['editorial', 'Bold editorial: heavy italic words with small serif words, the video in a rounded card'],
+  ['cosmic', 'Cosmic subtitle: clean subtitles, the key word in a glowing italic serif, a blue halo'],
 ];
 
 // The three looks of "My brand": the same font, colour and @handle, a different energy.
@@ -53,10 +59,24 @@ let fontLoad = null;
 export function loadLookFonts() {
   if (typeof document === 'undefined' || !document.fonts || typeof FontFace !== 'function') return Promise.resolve(false);
   fontLoad ||= (async () => {
-    if ([...document.fonts].some((f) => f.family.replace(/"/g, '') === 'Anton' && f.status === 'loaded')) return true;
-    const face = new FontFace('Anton', `url("${new URL('../assets/fonts/anton-400.woff2', import.meta.url).href}")`);
-    await face.load();
-    document.fonts.add(face);
+    const url = (f) => `url("${new URL(`../assets/fonts/${f}`, import.meta.url).href}")`;
+    const want = [
+      ['Anton', 'anton-400.woff2', {}],
+      ['Inter', 'inter-var.woff2', { weight: '400 900', style: 'normal' }],
+      ['Inter', 'inter-var-italic.woff2', { weight: '400 900', style: 'italic' }],
+      ['Poppins', 'poppins-500.woff2', { weight: '500' }],
+      ['Poppins', 'poppins-600.woff2', { weight: '600' }],
+      ['Poppins', 'poppins-700.woff2', { weight: '700' }],
+      ['Playfair Display', 'playfair-italic-var.woff2', { weight: '600 900', style: 'italic' }],
+      ['Instrument Serif', 'instrument-serif-italic.woff2', { weight: '400', style: 'italic' }],
+    ];
+    const have = new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => `${f.family.replace(/"/g, '')}|${f.style}|${f.weight}`));
+    await Promise.all(want.map(async ([family, file, d]) => {
+      const face = new FontFace(family, url(file), d);
+      if (have.has(`${family}|${face.style}|${face.weight}`)) return;
+      await face.load();
+      document.fonts.add(face);
+    }));
     return true;
   })().catch(() => {
     fontLoad = null;
@@ -304,6 +324,7 @@ export function overlaysAt(timeline, f, rate) {
   return [...trans, ...fx, ...caps.map((c) => ({
     ...(c.role === 'chapter' ? { n: chapters.indexOf(c) + 1, of: chapters.length, chip: c.chip || '' } : {}),
     ...(c.role === 'icon' ? { icon: c.icon || '' } : {}),
+    ...(c.role === 'scene' ? { scene: c.scene || 'statement', items: c.items || [], bars: c.bars || null, head: c.head || '' } : {}),
     ...(c.cs && (!c.role || c.role === 'caption') ? { cs: c.cs } : {}),
     text: c.text,
     role: c.role || (c.title === 'Title card' ? 'title' : c.title === 'Call to action' ? 'cta' : c.auto ? 'caption' : 'caption'),
@@ -392,6 +413,8 @@ export function motion(role, style, t, dur) {
   if (style === 'fitness') return { scale: 0.9 + 0.1 * ease.outBack(t / 0.2), alpha: clamp01(t / 0.08), dy: 0, dx: -(1 - ease.outCubic(t / 0.2)) * 0.06 };
   // Cinematic stack: the caption is still; its words fade in as they are said (drawStack).
   if (style === 'stack') return { scale: 1, alpha: Math.min(clamp01(t / 0.05), out), dy: 0 };
+  // The designer styles: the caption is still; its words come in as they are said (look-pro.js).
+  if (isPro(style)) return { scale: 1, alpha: Math.min(clamp01(t / 0.05), out), dy: 0 };
   // One word: the caption itself is still; each word pops in its own box (drawWord).
   if (style === 'word') return { scale: 1, alpha: Math.min(clamp01(t / 0.04), out), dy: 0 };
   if (style === 'boxed') return { scale: 1, alpha: clamp01(t / 0.1), dy: (1 - ease.outCubic(t / 0.18)) * 0.01 };
@@ -414,6 +437,10 @@ export function emojiPop(it, t) {
 // still fading out, only the new one shows (never a second word stacked above).
 function shownItems(items, L) {
   let all = items || [];
+  // While a page is up, it says the words: the captions (and the app's other graphics) wait.
+  if (all.some((it) => it.role === 'scene' && sceneAlpha(it) > 0.05)) {
+    all = all.filter((it) => it.role === 'scene' || it.role === 'transition' || it.role === 'addon');
+  }
   // While an icon or big words are up, they say the words: the captions step aside.
   if (all.some((it) => (it.role === 'icon' && iconById(it.icon)) || (it.role === 'big' && String(it.text || '').trim()))) {
     all = all.filter((it) => (it.role || 'caption') !== 'caption');
@@ -482,6 +509,10 @@ export function frameKey(items, look = DEFAULT_LOOK) {
       if (a > 0.004) parts.push(`tr|${it.transition}|${q(a, 1 / 128)}`);
       continue;
     }
+    if (role === 'scene') {
+      parts.push(sceneKey(it, L));
+      continue;
+    }
     if (role === 'addon') {
       const a = addonById(it.addon);
       const k = addonFrame(a, t);
@@ -495,6 +526,8 @@ export function frameKey(items, look = DEFAULT_LOOK) {
   }
   const handle = String(L.handle || '').trim();
   if (handle) parts.push(`@${handle}`);
+  const fr = frameOf(L);
+  if (fr !== 'none') parts.push(`F${fr}`);
   const place = captionPlace(L);
   const at = place.moved ? `~${place.size}/${place.y}/${place.x}` : '';
   const tl = L.titleLook === 'headline' ? 'H' : '';
@@ -507,10 +540,10 @@ function captionKey(it, t, role, L) {
   {
     const m = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, it.dur ?? 20);
     if (m.alpha <= 0.001) return '';
-    const punch = role === 'caption' && isPunch(it, L);
+    const punch = role === 'caption' && !isPro(L.captionStyle) && isPunch(it, L);
     const word = role === 'caption' && L.captionStyle === 'word' && !punch ? oneWord(it, t).k
       : role === 'caption' && (L.captionStyle === 'bold' || L.captionStyle === 'fitness' || L.captionStyle === 'motivation' || punch) && it.words?.length ? wordAt(it.words, t) : -1;
-    const e = L.emojis && role === 'caption' && !punch ? emojiPop(it, t) : null;
+    const e = L.emojis && role === 'caption' && !punch && !isPro(L.captionStyle) ? emojiPop(it, t) : null;
     let fx = '';
     if (punch) {
       const keyAt = it.words[Math.min(...captionKeys(it))].a;
@@ -528,6 +561,7 @@ function captionKey(it, t, role, L) {
       const st = stackAt(it, t);
       fx += st ? `S${st.n}:${st.words.map((w) => q(w.r, 0.05)).join(',')}:${q(st.glow, 0.05)}${it.over ? 'B' : ''}` : 'S-';
     }
+    if (role === 'caption' && isPro(L.captionStyle)) fx += `X${proKey(it, t, L)}${it.over ? 'B' : ''}${it.emph ? '!' : ''}`;
     return [role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), q(m.dx || 0, 0.0005), word,
       e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : '', fx, csKey(it.cs)].join('|');
   }
@@ -539,7 +573,7 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 // How wide a caption may be. On a vertical video, clear of the buttons TikTok, Reels and
 // Shorts put down the right side (safe-zones.js): centred, it ends at 86% of the width.
-function textWidth(W, H, share) {
+export function textWidth(W, H, share) {
   return H > W * 1.4 ? W * Math.min(share, 0.72) : W * share;
 }
 
@@ -564,7 +598,7 @@ function wrapWords(ctx, words, maxWidth) {
   return { lines, space };
 }
 
-function roundRect(ctx, x, y, w, h, r) {
+export function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -593,6 +627,8 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   const shown = shownItems(items, L);
   const ordered = [...shown.filter((it) => it.role === 'transition'), ...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter' && it.role !== 'transition')];
   const cardUp = shown.some((it) => it.role === 'chapter' && chapterAlpha(it) > 0.05);
+  // The designer styles' frame on the picture (a vignette, a rounded card on black, a halo).
+  drawFrame(ctx, W, H, L);
   // Cinematic stack: the bottom of the picture fades to black under the words, like a film.
   if (L.captionStyle === 'stack') {
     const a = Math.max(0, ...shown.filter((it) => (it.role || 'caption') === 'caption' && !it.over).map((it) => motion('caption', 'stack', it.t ?? 10, it.dur ?? 20).alpha));
@@ -615,6 +651,11 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
     if (role === 'chapter') {
       ctx.globalAlpha = 1;
       drawChapter(ctx, W, H, it, L, base);
+      continue;
+    }
+    if (role === 'scene') {
+      ctx.globalAlpha = 1;
+      drawScene(ctx, W, H, it, L);
       continue;
     }
     if (role === 'addon') {
@@ -661,7 +702,7 @@ function drawCaption(ctx, W, H, it, t, dur, role, L, base) {
     const m = motion(role, L.captionStyle, t, dur);
     if (m.alpha <= 0.001) return;
     ctx.globalAlpha = m.alpha;
-    const punch = role === 'caption' && isPunch(it, L);
+    const punch = role === 'caption' && !isPro(L.captionStyle) && isPunch(it, L);
     // Finishing touch: captions bigger or smaller, higher or lower, left or right (cards stay
     // where they are); one caption can also move or grow on its own.
     const place = captionPlace(L);
@@ -680,10 +721,11 @@ function drawCaption(ctx, W, H, it, t, dur, role, L, base) {
     else if (L.captionStyle === 'advice') drawAdvice(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'motivation') drawMotivation(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'stack') drawStack(ctx, W, H, it, t, m, L, base);
+    else if (isPro(L.captionStyle)) drawPro(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'word') drawWord(ctx, W, H, it, t, m, L, base);
     else drawSimple(ctx, W, H, it, m, L, base);
-    if (L.emojis && role === 'caption' && !punch) {
+    if (L.emojis && role === 'caption' && !punch && !isPro(L.captionStyle)) {
       const e = emojiPop(it, t);
       if (e) {
         const size = Math.round(base * 0.13 * e.grow);
@@ -1252,7 +1294,7 @@ function drawFitness(ctx, W, H, it, t, m, L, base) {
 }
 
 // How far a word has faded in (0..1) at t, for words that appear as they are said.
-function revealOf(w, t) {
+export function revealOf(w, t) {
   return clamp01((t - w.a + 0.02) / 0.12);
 }
 
@@ -1349,7 +1391,7 @@ const STACK_FACE = '"Inter", "Helvetica Neue", system-ui, -apple-system, "Segoe 
 const STACK_GROUP = 4; // at most this many words up at once
 const STACK_PARTICLE = /^(up|down|out|off|over|away|back|through)$/i;
 // Words that stay small (and, the, I'm…; Tagalog ang, ng, sa, na…).
-const STACK_SMALL = /^(a|an|and|the|of|to|in|on|at|for|with|i|i'm|im|i've|i'd|you|you're|we|they|they've|they're|he|she|it|it's|is|are|was|were|be|been|being|that|this|what|who|so|but|or|my|your|our|their|me|just|like|if|then|than|as|do|did|get|got|have|has|had|ang|ng|sa|na|ay|ko|mo|ka|ba|ako|ikaw|siya|kami|tayo|sila|yung|lang|din|rin|pa|po|ito|yan|iyan|nang|kung|para|kasi|pero|mga|si|ni|kay)$/i;
+export const STACK_SMALL = /^(a|an|and|the|of|to|in|on|at|for|with|i|i'm|im|i've|i'd|you|you're|we|they|they've|they're|he|she|it|it's|is|are|was|were|be|been|being|that|this|what|who|so|but|or|my|your|our|their|me|just|like|if|then|than|as|do|did|get|got|have|has|had|ang|ng|sa|na|ay|ko|mo|ka|ba|ako|ikaw|siya|kami|tayo|sila|yung|lang|din|rin|pa|po|ito|yan|iyan|nang|kung|para|kasi|pero|mga|si|ni|kay)$/i;
 
 /**
  * A caption's words in groups, each ending on its big word: small words lead in and the strong
@@ -1357,9 +1399,11 @@ const STACK_SMALL = /^(a|an|and|the|of|to|in|on|at|for|with|i|i'm|im|i've|i'd|yo
  * keeps its particle ("give up"). At most four words a group. Returns
  * [{ from, to (exclusive), big, bigEnd (the big words, inclusive) }]. Pure.
  */
-export function stackGroups(it) {
+export function stackGroups(it, { keyEnds = false } = {}) {
   const ws = it.words?.length ? it.words : String(it.text || '').split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
   if (!ws.length) return [];
+  // (The designer styles: a key word always ends its group, so it is the one shown big.)
+  const keys = keyEnds ? captionKeys({ ...it, words: ws }) : new Set();
   const plain = (i) => String(ws[i].w).replace(/[^\p{L}\p{N}']/gu, '');
   const strong = (i) => !STACK_SMALL.test(plain(i)) && !STACK_PARTICLE.test(plain(i));
   const out = [];
@@ -1368,10 +1412,18 @@ export function stackGroups(it) {
     if (strong(i)) {
       let end = i;
       while (end + 1 < ws.length && STACK_PARTICLE.test(plain(end + 1))) end++;
-      if (end - from + 1 >= 2 || end === ws.length - 1) {
-        out.push({ from, to: end + 1, big: i, bigEnd: end });
-        from = end + 1;
-        i = end;
+      if (end - from + 1 >= 2 || end === ws.length - 1 || keys.has(i)) {
+        // (Designer styles: up to two words said next stay under the big word, as its line
+        // below; any words if it is a key word, else only small ones.)
+        let to = end + 1;
+        if (keyEnds) {
+          const take = (k) => keys.has(i) ? !keys.has(k) : !strong(k);
+          while (to < ws.length && to - end - 1 < 2 && take(to) && ws.length - to > 0) to++;
+          if (ws.length - to === 1 && !strong(to) ) to++;
+        }
+        out.push({ from, to, big: i, bigEnd: end });
+        from = to;
+        i = to - 1;
         continue;
       }
       i = end;
@@ -1399,8 +1451,8 @@ export function stackGroups(it) {
  * r: their fade-in 0..1), glow (the big word's grey→white, 0..1), key (is the big word a key
  * word) }, or null. Without word timings, the groups share the caption's time.
  */
-export function stackAt(it, t) {
-  const groups = stackGroups(it);
+export function stackAt(it, t, opts) {
+  const groups = stackGroups(it, opts);
   if (!groups.length) return null;
   const ws = it.words?.length ? it.words : String(it.text || '').split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
   const timed = ws.some((w) => w.a > 0);
@@ -1441,7 +1493,7 @@ function drawStackShade(ctx, W, H, a) {
   ctx.restore();
 }
 
-const mixHex = (a, b, k) => {
+export const mixHex = (a, b, k) => {
   const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const [x, y] = [p(a), p(b)];
   return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(',')})`;

@@ -16,6 +16,7 @@ export const STYLE_GROUPS = [
   ['story', 'Storytelling & pacing'],
   ['graphics', 'Graphics & motion'],
   ['effects', 'Look, transitions & effects'],
+  ['studio', 'Designer edits'],
 ];
 // Styles you copied from a reference (Editing DNA prefs.myStyles), shown in their own tab.
 export const MINE = ['mine', 'My styles'];
@@ -172,6 +173,48 @@ export const EDIT_STYLES = [
     measure: { shotSec: [2, 6], active: [0.5, 1] },
     yours: ['The app shows one picture at a time. Make the grid in your phone’s camera (dual or reaction recording) or another tool and add it as a clip; the app does the cut, the captions and the sound.'],
   },
+  // Designer edits: five looks from motion-design studios, read frame by frame from the
+  // references you sent, each with its own type, colour, frame and full-screen pages.
+  {
+    id: 'studio-kinetic', group: 'studio', name: 'Studio kinetic (gym promo)',
+    what: 'Small words around one big lowercase word that turns from grey to white; full-screen pages between the talking: a dark page with fine lines, a light page with your topic huge down the side and a window onto you.',
+    recipe: { maxShotSec: 2.6, punchSec: 2.2, pauseSec: 0.3, captions: true, mood: 'upbeat', sfx: false, zoom: 1.12, graphics: false, chapters: false, scenes: true,
+      look: { captionStyle: 'kinetic', accent: '#FFFFFF', keyWords: true, punchText: false, captionSize: 1, emojis: false, picture: { brightness: -0.03, contrast: 1.14, saturation: 0.9, warmth: 0.04 } } },
+    measure: { shotSec: [1.2, 2.6], active: [0.85, 1], cutaways: true, byLook: true, design: { accent: null, pages: true } },
+    yours: ['Film in your gym or training space against a dark wall: the pages show you in a window, so a clean frame looks best.', 'Say what you teach out loud (“bench press”, “three things”, “first…”): the pages come from your words.'],
+  },
+  {
+    id: 'studio-glow', group: 'studio', name: 'Podcast glow (warm, orange)',
+    what: 'A small line over one big Title Case word that glows in your colour (warm orange); cream paper pages with two growing bars when you compare, and your picture framed on paper.',
+    recipe: { maxShotSec: 3.6, punchSec: 3.5, pauseSec: 0.35, captions: true, mood: 'chill', sfx: false, zoom: 1.08, graphics: false, chapters: false, scenes: true,
+      look: { captionStyle: 'glow', accent: '#F4A07A', keyWords: true, punchText: false, captionSize: 1, emojis: false, picture: { brightness: -0.02, contrast: 1.08, saturation: 0.95, warmth: 0.22 } } },
+    measure: { shotSec: [1.8, 3.6], active: [0.85, 1], cutaways: true, byLook: true, design: { accent: 'orange', pages: true } },
+    yours: ['Sit like a podcast: a mic in frame, warm light, looking just off the camera.', 'Numbers and “most people…” lines become bar pages: say the number (“90% quit by week two”).'],
+  },
+  {
+    id: 'studio-serif', group: 'studio', name: 'Red serif (bold questions)',
+    what: 'Small bold white words over one big italic serif word in red; a full red page for your questions (“how do I stay consistent?”) and white grid pages with red question marks.',
+    recipe: { maxShotSec: 3, punchSec: 3, pauseSec: 0.3, captions: true, mood: 'tension', sfx: false, zoom: 1.1, graphics: false, chapters: false, scenes: true,
+      look: { captionStyle: 'serif', accent: '#D0142C', keyWords: true, punchText: false, captionSize: 1, emojis: false, picture: { brightness: -0.05, contrast: 1.16, saturation: 0.9, warmth: 0.14 } } },
+    measure: { shotSec: [1.5, 3], active: [0.85, 1], cutaways: true, byLook: true, design: { accent: 'red', pages: true } },
+    yours: ['A dark, warm room suits it: the red serif word needs a dark background to stand out.', 'Ask the question your viewer has (“paano ba maging consistent?”): questions become the red page.'],
+  },
+  {
+    id: 'studio-editorial', group: 'studio', name: 'Bold editorial (green, rounded card)',
+    what: 'Your video in a rounded card on black; heavy italic words stacked one per line with small serif words between them, the key word in green; split numbered blocks when you count, black statement pages.',
+    recipe: { maxShotSec: 3.2, punchSec: null, pauseSec: 0.3, captions: true, mood: 'cinematic', sfx: true, zoom: 1, graphics: false, chapters: false, scenes: true,
+      look: { captionStyle: 'editorial', accent: '#22C55E', keyWords: true, punchText: false, captionSize: 1, emojis: false, picture: { brightness: 0, contrast: 1.08, saturation: 1, warmth: 0.12 } } },
+    measure: { shotSec: [1.5, 3.2], active: [0.85, 1], cutaways: true, byLook: true, design: { accent: 'green', pages: true, card: true } },
+    yours: ['Count your points out loud (“first… second…”): each one gets a numbered block.', 'Short, strong lines (“Discipline is a decision.”) become the black statement pages.'],
+  },
+  {
+    id: 'studio-cosmic', group: 'studio', name: 'Cosmic subtitle (blue glow)',
+    what: 'Clean subtitles, each word grey until said, the key word in a glowing italic serif; a blue halo on the picture; lines you show big go huge at the top with an orbit ring; a glass checklist card for your routine.',
+    recipe: { maxShotSec: 2.6, punchSec: 2.5, pauseSec: 0.3, captions: true, mood: 'cinematic', sfx: false, zoom: 1.06, graphics: false, chapters: false, scenes: true,
+      look: { captionStyle: 'cosmic', accent: '#8FB6FF', keyWords: true, punchText: true, captionSize: 1, emojis: false, picture: { brightness: -0.02, contrast: 1.1, saturation: 0.95, warmth: -0.12 } } },
+    measure: { shotSec: [1.3, 2.6], active: [0.85, 1], byLook: true, design: { accent: 'blue', pages: false } },
+    yours: ['Blue or cool light behind you suits the halo.', 'List your routine (“5:30 wake up, train 60 minutes, journal”): it becomes the glass checklist card.'],
+  },
 ];
 
 export const styleById = (id, mine = []) => EDIT_STYLES.find((s) => s.id === id) || (mine || []).find((s) => s.id === id) || null;
@@ -187,7 +230,7 @@ export function styleOf(look) {
   return styleById(look.editStyle);
 }
 
-const CAPTION_NAMES = { word: 'one-word', bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand', stack: 'stacked (small words over a big one)' };
+const CAPTION_NAMES = { word: 'one-word', bold: 'bold word-by-word', boxed: 'boxed', clean: 'clean', fitness: 'Fitness', advice: 'Life advice', motivation: 'Motivation', brand: 'My brand', stack: 'stacked (small words over a big one)', kinetic: 'studio kinetic', glow: 'glowing key word', serif: 'red serif', editorial: 'bold editorial', cosmic: 'cosmic subtitle' };
 
 /** What the app does for this style, in plain words, derived from the recipe (so it stays true). */
 export function styleDoes(style) {
@@ -255,7 +298,7 @@ export function matchStyles(a, look = null) {
 }
 
 // Caption faces that look alike: one or two words big; bold word-by-word; calm; on a box.
-const FACE_GROUP = { word: 'few', motivation: 'few', bold: 'bold', fitness: 'bold', brand: 'bold', clean: 'calm', advice: 'calm', boxed: 'box', stack: 'stack' };
+const FACE_GROUP = { word: 'few', motivation: 'few', bold: 'bold', fitness: 'bold', brand: 'bold', clean: 'calm', advice: 'calm', boxed: 'box', stack: 'stack', kinetic: 'stack', glow: 'stack', serif: 'bold', editorial: 'bold', cosmic: 'bold' };
 const FEEL_MOODS = { calm: ['gentle', 'chill', 'cinematic'], warm: ['bright', 'gentle', 'cinematic', 'chill'], intense: ['tension', 'cinematic'], hype: ['upbeat', 'playful', 'tension'] };
 
 /** How far a style is from what a reference shows (0 = does the same), for matchStyles. */
@@ -278,7 +321,37 @@ export function lookDistance(style, look) {
     const has = look.cutaways.share >= 0.2;
     if (has !== !!style.measure.cutaways) d += has ? 0.2 : 0.1;
   }
+  // Its design (ref-read designOf): the colour of its letters, full-screen pages, a card frame.
+  const des = look.design;
+  if (des) {
+    const want = style.measure.design;
+    const pages = des.pages >= 0.12;
+    const card = des.card >= 0.25;
+    if (want) {
+      if ((des.accent || null) !== (want.accent ?? null)) d += 0.3;
+      if (pages !== !!want.pages) d += pages ? 0.25 : 0.15;
+      if (card !== !!want.card) d += card ? 0.35 : 0.2;
+    } else {
+      // A style without pages or a card; with a colour, only when it is the reference's.
+      if (pages) d += 0.25;
+      if (card) d += 0.35;
+      if (des.accent && des.accentShare >= 0.05 && hueOf(r.look.accent) !== des.accent) d += 0.1;
+    }
+  }
   return d;
+}
+
+const HUE_NAMES = [['red', 345, 15], ['orange', 15, 42], ['yellow', 42, 70], ['green', 85, 165], ['blue', 190, 255], ['purple', 255, 300], ['pink', 300, 345]];
+function hueOf(hex) {
+  if (!HEX.test(hex || '')) return 'yellow'; // the app's own default colour
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  if (mx - mn < 30) return null;
+  const d = mx - mn;
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  return (HUE_NAMES.find(([, a, z]) => (a > z ? h >= a || h < z : h >= a && h < z)) || [null])[0];
 }
 
 function lookWords(look) {
@@ -288,6 +361,9 @@ function lookWords(look) {
     look.camera?.zoomIns && look.camera.zoomIns !== 'none' ? `${look.camera.zoomIns === 'often' ? 'frequent' : 'some'} zoom-ins` : 'no zoom-ins',
     look.sound ? (look.sound.soundEffects ? 'sound effects' : 'no sound effects') : '',
     look.cutaways?.share >= 0.2 ? 'cutaways between the talking' : '',
+    look.design?.accent ? `${look.design.accent} letters and shapes` : '',
+    look.design?.pages >= 0.12 ? 'full-screen pages' : '',
+    look.design?.card >= 0.25 ? 'the picture in a rounded card' : '',
     look.emotion ? `${look.emotion === 'intense' ? 'an' : 'a'} ${{ calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[look.emotion] || look.emotion} feel` : '',
   ].filter(Boolean);
   return `In its frames and sound: ${parts.join(', ')}.`;
