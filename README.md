@@ -1,4 +1,4 @@
-# Creator OS 5.0.0
+# Creator OS 5.0.1
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,13 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.0.1
+
+- A pasted link with no cuts tapped no longer shows "1 shot" and 0% style matches. The Reference
+  Lab says plainly that nothing is copied from it yet, how to tap the cuts, and that to copy the
+  whole look (captions, graphics, zooms, transitions, music) you save the video and drop the file
+  on *Copy a video you like*.
 
 ## New in 5.0: copy any video for free
 

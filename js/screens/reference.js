@@ -248,6 +248,7 @@ export async function renderReference(view) {
 
   async function refPanel(ref, refA) {
     const isLink = ref.kind === 'link';
+    const untapped = isLink && !(refA.cuts?.length);
     return h('section', { class: 'panel' },
         h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `Reference profile · ${ref.title}`),
           isLink
@@ -263,8 +264,12 @@ export async function renderReference(view) {
           stat('First cut', refA.firstCutSec !== null ? `${refA.firstCutSec.toFixed(2)}s` : 'none'),
           isLink ? stat('Measured by', 'your taps', '±0.3 s per cut') : stat('Talking time', refA.activeRatio !== undefined ? `${Math.round(refA.activeRatio * 100)}%` : '–', 'share of time above the pause level'),
           isLink ? null : stat('Level', refA.rmsDb !== undefined ? `${refA.rmsDb} dBFS` : '–', 'RMS, not LUFS')) : null,
-        refA.avgShotSec ? styleMatchBlock(refA) : null,
-        refA.avgShotSec ? copyStyleBlock(ref, refA) : null,
+        // A link with no cuts tapped is one long shot to the app: say so, don't match styles to it.
+        untapped ? h('div', { class: 'callout-soft ref-untapped', id: 'ref-untapped' },
+          h('p', null, h('strong', null, 'No cuts tapped yet, so nothing is copied from this link.'), ' A link is never downloaded: the app only knows the cuts you tap while it plays. Press ', h('strong', null, 'Tap again'), ' and tap each cut.'),
+          h('p', null, 'A link can’t show the app its captions, graphics, zooms, transitions or music. To copy all of that, for free: save the video to your phone (TikTok: Share → Save video), then drop the file on ', h('a', { href: '#make' }, 'Make a video → Copy a video you like'), '.')) : null,
+        refA.avgShotSec && !untapped ? styleMatchBlock(refA) : null,
+        refA.avgShotSec && !untapped ? copyStyleBlock(ref, refA) : null,
         refA.shots ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Shot lengths'), shotStrip(refA)) : null,
         refA.energy?.length ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Audio level'), levelLine(refA)) : null,
         refA.evidence?.length ? h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence.length})`), await evidenceGrid(refA)) : null,
@@ -308,7 +313,8 @@ export async function renderReference(view) {
       h('p', { class: 'muted small' }, 'Your explicit settings win unless you pick a direction that follows the reference below.')));
 
     // Blueprint form
-    const hasRef = !!refA?.avgShotSec;
+    // (An untapped link is one long shot: there's no pacing to follow.)
+    const hasRef = !!refA?.avgShotSec && !(ref?.kind === 'link' && !refA.cuts?.length);
     const dirSel = h('div', { class: 'radio-list', role: 'radiogroup', 'aria-label': 'Creative direction' });
     const preview = h('p', { class: 'muted small' });
     for (const d of DIRECTIONS) {
