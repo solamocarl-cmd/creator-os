@@ -118,8 +118,9 @@ const HELP = {
       'Say what the video is for (teach, story, promote…) and what viewers should do at the end. The edit opens on the best line for that goal, keeps whole sentences, and cuts greetings, asides and the weakest lines to fit your length.',
       'Pick a creative direction (match, punchier or calmer) and press Create blueprint.',
       'No reference? That works too: the blueprint follows your Editing DNA.',
-      'Editing style library (at the bottom): 15 styles, each with what the app does for it and what is yours to do. Make it my style starts every new video in it. A measured reference shows the styles it is closest to.',
-      'Copy this edit as my style (under a measured reference): its pace, pauses, captions, sound and colour become a style of your own, with your name, colour, caption face and handle. It is under My styles in the library and in the editor.',
+      'What the app sees in it (under a measured video file, free): a checklist of what it found and what it didn’t (captions with their place and colours, a headline, graphics, zoom-ins, transitions, colour, music and its tempo, sound effects, feel), and frames of the video with pink boxes where it found the captions and blue where it found the headline. That is what gets copied. Read it again if the video changed.',
+      'Editing style library (at the bottom): 15 styles, each with what the app does for it and what is yours to do. Make it my style starts every new video in it. A measured reference shows the styles it is closest to, by its pace and, once it is read, by its look.',
+      'Copy this edit as my style (under a measured reference): its pace and pauses, and what the app saw (captions, headline, zooms, transitions, colour, music, sound effects), become a style of your own, with your name, colour, caption face and handle if you set them. It is under My styles in the library and in the editor.',
     ],
   },
   footage: {

@@ -14,6 +14,7 @@ import { findRetakes } from '../words.js';
 import { addLinkReference, PLATFORMS } from '../links.js';
 import { openTapper } from './tapper.js';
 import { styleLibraryPanel, styleMatchBlock, copyStyleBlock } from './styles-ui.js';
+import { lookBlock, LOOK_V } from './ref-look-ui.js';
 
 const linkLabel = (a) => `${a.title} (${PLATFORMS[a.platform]?.name || 'link'} link)`;
 
@@ -249,6 +250,16 @@ export async function renderReference(view) {
   async function refPanel(ref, refA) {
     const isLink = ref.kind === 'link';
     const untapped = isLink && !(refA.cuts?.length);
+    // A video file: the app reads how it looks and sounds (free, on this device), and the style
+    // match and Copy this edit use that, not only the cut timing.
+    const canMatch = refA.avgShotSec && !untapped;
+    const savedLook = refA.lookV === LOOK_V ? refA.look : null;
+    const matchWrap = h('div', { class: 'style-match-wrap' }, canMatch ? styleMatchBlock(refA, savedLook) : null);
+    const copyEl = canMatch ? copyStyleBlock(ref, refA) : null;
+    const lookEl = canMatch && !isLink && ref.kind === 'video' ? lookBlock(ref, refA, { onLook: (spec) => {
+      matchWrap.replaceChildren(styleMatchBlock(refA, spec) || '');
+      copyEl?.refresh?.();
+    } }) : null;
     return h('section', { class: 'panel' },
         h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `Reference profile · ${ref.title}`),
           isLink
@@ -268,8 +279,9 @@ export async function renderReference(view) {
         untapped ? h('div', { class: 'callout-soft ref-untapped', id: 'ref-untapped' },
           h('p', null, h('strong', null, 'No cuts tapped yet, so nothing is copied from this link.'), ' A link is never downloaded: the app only knows the cuts you tap while it plays. Press ', h('strong', null, 'Tap again'), ' and tap each cut.'),
           h('p', null, 'A link can’t show the app its captions, graphics, zooms, transitions or music. To copy all of that, for free: save the video to your phone (TikTok: Share → Save video), then drop the file on ', h('a', { href: '#make' }, 'Make a video → Copy a video you like'), '.')) : null,
-        refA.avgShotSec && !untapped ? styleMatchBlock(refA) : null,
-        refA.avgShotSec && !untapped ? copyStyleBlock(ref, refA) : null,
+        lookEl,
+        matchWrap,
+        copyEl,
         refA.shots ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Shot lengths'), shotStrip(refA)) : null,
         refA.energy?.length ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Audio level'), levelLine(refA)) : null,
         refA.evidence?.length ? h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence.length})`), await evidenceGrid(refA)) : null,

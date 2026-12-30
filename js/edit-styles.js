@@ -218,14 +218,19 @@ export function styleLook(style, current = null) {
 
 /**
  * Ranks the styles for a measured reference video (analysis from the Reference Lab):
- * how close its average shot length and its sound activity are to each style's.
- * Returns [{ style, score (0–100), why }], best first.
+ * how close its average shot length and its sound activity are to each style's, and, with
+ * `look` (what the app read in its frames and sound, ref-read.js), how its captions, zooms,
+ * sound effects and feel compare to what each style does.
+ * Returns [{ style, score (0–100), why, by: 'pace' | 'look' }], best first.
  */
-export function matchStyles(a) {
+export function matchStyles(a, look = null) {
   if (!a || !(a.avgShotSec > 0)) return [];
   const shot = a.medianShotSec > 0 ? (a.avgShotSec + a.medianShotSec) / 2 : a.avgShotSec;
   const active = Number.isFinite(a.activeRatio) ? a.activeRatio : null;
   const dist = ([lo, hi], v, scale) => (v < lo ? (lo - v) / scale : v > hi ? (v - hi) / scale : 0);
+  const talk = active === null ? '' : active > 0.8 ? ', with talking almost all the way through' : active < 0.5 ? ', with long quiet stretches' : '';
+  const seen = look ? lookWords(look) : '';
+  const why = `A new shot every ${shot.toFixed(1)} s on average${talk}.${seen ? ` ${seen}` : ''}`;
   return EDIT_STYLES.map((style) => {
     const m = style.measure;
     // Shot length on a log scale: 1 s vs 2 s is as different as 3 s vs 6 s.
@@ -234,10 +239,43 @@ export function matchStyles(a) {
     // Inside the range, closer to its middle is a better match (ranges overlap).
     const mid = (Math.log(m.shotSec[0]) + Math.log(m.shotSec[1])) / 2;
     const dc = Math.log(Math.max(0.1, shot)) - mid;
-    const score = Math.round(100 * Math.exp(-(ds * ds + da * da + 0.5 * dc * dc)));
-    const talk = active === null ? '' : active > 0.8 ? ', with talking almost all the way through' : active < 0.5 ? ', with long quiet stretches' : '';
-    return { style, score, why: `A new shot every ${shot.toFixed(1)} s on average${talk}.` };
+    const dl = look ? lookDistance(style, look) : 0;
+    const score = Math.round(100 * Math.exp(-(ds * ds + da * da + 0.5 * dc * dc + dl)));
+    return { style, score, why, by: look ? 'look' : 'pace' };
   }).sort((x, y) => y.score - x.score);
+}
+
+// Caption faces that look alike: one or two words big; bold word-by-word; calm; on a box.
+const FACE_GROUP = { word: 'few', motivation: 'few', bold: 'bold', fitness: 'bold', brand: 'bold', clean: 'calm', advice: 'calm', boxed: 'box' };
+const FEEL_MOODS = { calm: ['gentle', 'chill', 'cinematic'], warm: ['bright', 'gentle', 'cinematic', 'chill'], intense: ['tension', 'cinematic'], hype: ['upbeat', 'playful', 'tension'] };
+
+/** How far a style is from what a reference shows (0 = does the same), for matchStyles. */
+export function lookDistance(style, look) {
+  const r = style.recipe;
+  const c = look.captions || {};
+  let d = 0;
+  if (!!c.onScreen !== !!r.captions) d += 0.6;
+  else if (c.onScreen) {
+    if (FACE_GROUP[c.style] !== FACE_GROUP[r.look.captionStyle]) d += 0.25;
+    if (!!c.keyWords !== !!r.look.keyWords) d += 0.1;
+  }
+  const zooms = look.camera?.zoomIns || 'none';
+  if (r.punchSec && zooms === 'none') d += 0.2;
+  if (!r.punchSec && zooms === 'often') d += 0.2;
+  if (look.sound && !!look.sound.soundEffects !== !!r.sfx) d += 0.12;
+  if (look.emotion && FEEL_MOODS[look.emotion] && !FEEL_MOODS[look.emotion].includes(r.mood)) d += 0.12;
+  return d;
+}
+
+function lookWords(look) {
+  const c = look.captions || {};
+  const parts = [
+    c.onScreen ? `${CAPTION_NAMES[c.style] || c.style} captions${c.keyWords ? ' with key words in colour' : ''}` : 'no captions',
+    look.camera?.zoomIns && look.camera.zoomIns !== 'none' ? `${look.camera.zoomIns === 'often' ? 'frequent' : 'some'} zoom-ins` : 'no zoom-ins',
+    look.sound ? (look.sound.soundEffects ? 'sound effects' : 'no sound effects') : '',
+    look.emotion ? `${look.emotion === 'intense' ? 'an' : 'a'} ${{ calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[look.emotion] || look.emotion} feel` : '',
+  ].filter(Boolean);
+  return `In its frames and sound: ${parts.join(', ')}.`;
 }
 
 /**

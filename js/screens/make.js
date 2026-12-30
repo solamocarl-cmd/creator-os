@@ -5,7 +5,7 @@
 import { h, toast } from '../ui.js';
 import { listAssets, get, getMeta, setMeta, activeDna } from '../store.js';
 import { templateById, lookFromTemplate, templateScript } from '../templates.js';
-import { frameUrl } from '../db.js';
+import { frameUrl, put } from '../db.js';
 import { state } from '../state.js';
 import { quickRun as run, startQuick, watchPanel, editDoneCard } from './quick.js';
 import { prepareAhead, preparingState } from '../autopilot.js';
@@ -376,6 +376,9 @@ export async function renderMake(view) {
         try {
           const { readReferenceOnDevice } = await import('../ref-reader.js');
           spec = await readReferenceOnDevice(ref, analysis, { onStep: (m) => (copyStatus.textContent = m) });
+          // Kept with the reference, so the Reference Lab shows the same reading with its proof.
+          const { LOOK_V } = await import('./ref-look-ui.js');
+          await put('analyses', { ...((await get('analyses', ref.id)) || analysis), look: { ...spec, readAt: Date.now() }, lookV: LOOK_V }).catch(() => {});
         } catch (e) {
           watched += ` (The app couldn’t read its look: ${e.message}. Copied from its pace only.)`;
         }

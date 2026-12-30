@@ -8,6 +8,7 @@ import { state } from '../state.js';
 import { EDIT_STYLES, STYLE_GROUPS, MINE, styleById, styleOf, styleDoes, styleLook, matchStyles, styleFromReference, colourFromPixels } from '../edit-styles.js';
 import { CAPTION_STYLES } from '../look.js';
 import { frameUrl } from '../db.js';
+import { styleFromSpec } from '../team.js';
 
 // Your own styles (copied from references), kept in your Editing DNA.
 export async function myStyles() {
@@ -115,12 +116,12 @@ export async function styleLibraryPanel() {
 }
 
 /** For a measured reference: the three closest styles, with a button to make one yours. */
-export function styleMatchBlock(analysis) {
-  const top = matchStyles(analysis).slice(0, 3);
+export function styleMatchBlock(analysis, look = null) {
+  const top = matchStyles(analysis, look).slice(0, 3);
   if (!top.length) return null;
   const note = h('p', { class: 'small muted', 'aria-live': 'polite' });
   return h('div', { class: 'style-match', id: 'style-match' },
-    h('h3', { class: 'chart-title' }, 'Closest editing styles'),
+    h('h3', { class: 'chart-title' }, look ? 'Closest editing styles, by its pace and its look' : 'Closest editing styles, by its pace'),
     h('p', { class: 'small muted' }, top[0].why),
     h('ol', { class: 'style-match-list' }, ...top.map(({ style, score }) => h('li', { dataset: { style: style.id } },
       h('strong', null, style.name), h('span', { class: 'small muted' }, ` ${score}% match · ${style.what}`), ' ',
@@ -153,11 +154,26 @@ export function copyStyleBlock(ref, analysis) {
     accentTouched = true;
     paint();
   });
-  const build = () => styleFromReference(analysis, { name: name.value, accent: accentTouched ? accent.value : colour?.accent || accent.value, captionStyle: face.value || undefined, handle: handle.value, colour, from: ref.title });
+  // With the reference's look read (ref-look-ui.js), its captions, graphics, zooms,
+  // transitions, music and feel come too; your colour, caption face and handle stay yours.
+  const build = () => {
+    const opts = { name: name.value, accent: accentTouched ? accent.value : colour?.accent || accent.value, captionStyle: face.value || undefined, handle: handle.value, colour, from: ref.title };
+    let s = styleFromReference(analysis, opts);
+    if (analysis.look) {
+      s = styleFromSpec(s, analysis.look);
+      s.name = opts.name || s.name;
+      if (face.value) s.recipe.look.captionStyle = face.value;
+      if (accentTouched) s.recipe.look.accent = accent.value;
+      if (handle.value) s.recipe.look.handle = handle.value.replace(/^@/, '');
+    }
+    return s;
+  };
   function paint() {
     try {
       const s = build();
-      preview.replaceChildren(...styleDoes(s).map((t) => h('li', null, t)), h('li', null, `Colour ${s.recipe.look.accent || 'yours'}${s.recipe.look.handle ? ` · @${s.recipe.look.handle}` : ''}`));
+      if (!accentTouched && /^#[0-9a-f]{6}$/i.test(s.recipe.look.accent || '')) accent.value = s.recipe.look.accent.toLowerCase();
+      preview.replaceChildren(...styleDoes(s).map((t) => h('li', null, t)), h('li', null, `Colour ${s.recipe.look.accent || 'yours'}${s.recipe.look.handle ? ` · @${s.recipe.look.handle}` : ''}`),
+        analysis.look ? h('li', { id: 'copy-look' }, `Its look: ${analysis.look.summary}`) : h('li', { class: 'muted' }, 'Its look is still being read (above); until then only its pace is copied.'));
     } catch (e) {
       preview.replaceChildren(h('li', null, e.message));
     }
@@ -218,9 +234,9 @@ export function copyStyleBlock(ref, analysis) {
     }
   } }, 'Save as my style');
   paint();
-  return h('details', { class: 'copy-style', id: 'copy-style' },
+  const el = h('details', { class: 'copy-style', id: 'copy-style' },
     h('summary', null, h('strong', null, 'Copy this edit as my style')),
-    h('p', { class: 'small muted' }, 'Turns how this reference is cut (its pace, its pauses, its captions, its sound and its colour) into a style of your own, with your colour, caption face and handle. Your recordings, your brand, its rhythm.'),
+    h('p', { class: 'small muted' }, 'Turns this reference into a style of your own: how it is cut (its pace and pauses) and how it looks and sounds (its captions, headline, graphics, zooms, transitions, colour, music and sound effects, as read above), with your colour, caption face and handle if you set them.'),
     h('div', { class: 'copy-form' },
       h('label', { class: 'small', for: 'copy-name' }, 'Name'), name,
       h('label', { class: 'small', for: 'copy-accent' }, 'Your colour'), accent,
@@ -229,6 +245,8 @@ export function copyStyleBlock(ref, analysis) {
     h('p', { class: 'small style-sub' }, 'Your style will'), preview,
     h('label', { class: 'check small' }, asMine, ' Start every new video in it'),
     h('div', { class: 'row-actions' }, save), status);
+  el.refresh = paint;
+  return el;
 }
 
 /**
