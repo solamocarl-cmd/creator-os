@@ -90,6 +90,22 @@ setTimeout(() => {
   await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(S, 'reference-link.png'), fullPage: true });
   check(!(await page.isVisible('.evidence-wrap')), 'no empty evidence section for a link');
+  check(!(await page.isVisible('#ref-untapped')), 'a tapped link is not called untapped');
+  // A link saved with no cuts tapped: one long shot. Said plainly, with no styles matched to it.
+  await page.evaluate(async (id) => {
+    const db = await import('./js/db.js');
+    const a = await db.get('analyses', id);
+    await db.put('analyses', { ...a, cuts: [], shots: [{ start: 0, end: a.durationSec }], shotCount: 1, avgShotSec: a.durationSec, medianShotSec: a.durationSec, cutsPerMin: 0, firstCutSec: null });
+    (await import('./js/state.js')).state.refId = id;
+  }, tk.asset.id);
+  await page.goto(URL + '#today');
+  await page.goto(URL + '#reference');
+  await page.waitForSelector('#ref-untapped');
+  const untapped = await page.textContent('#ref-untapped');
+  check(/No cuts tapped yet/.test(untapped) && /Copy a video you like/.test(untapped), 'an untapped link says nothing is copied, and how to copy the whole look');
+  check((await page.locator('text=Closest editing styles').count()) === 0, 'and no 0% style matches');
+  await page.screenshot({ path: path.join(S, 'reference-untapped.png'), fullPage: true });
+  await page.evaluate(async (an) => (await import('./js/db.js')).put('analyses', an), tk.an);
 
   // Instagram reel, manual clock.
   await page.fill('#ref-link', 'https://www.instagram.com/reel/C1a2B3c4D5e/?igsh=xyz');
