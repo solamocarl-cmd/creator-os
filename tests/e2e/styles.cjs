@@ -2,7 +2,7 @@ const { chromium } = require('playwright');
 const path = require('path');
 const fs = require('fs');
 // The editing style library, end to end:
-// 1. The Reference Lab shows the library: 15 styles in 3 groups, each saying what the app does
+// 1. The Reference Lab shows the library: 16 styles in 3 groups, each saying what the app does
 //    and what is yours to do. "Make it my style" saves it to the Editing DNA; new videos start in it.
 // 2. A measured reference is matched to the closest styles.
 // 3. "Use on a video" puts a video in a style; on its Timeline the editor's notes judge the edit
@@ -65,7 +65,7 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
     await page.click(`#style-library [data-group="${g}"]`);
     names = names.concat(await page.$$eval('#style-grid .style-card h3', (h) => h.map((x) => x.textContent)));
   }
-  check(names.length === 16 && new Set(names).size === 16, `16 styles (${names.join(', ')})`);
+  check(names.length === 17 && new Set(names).size === 17, `17 styles (${names.join(', ')})`);
   const card = (id) => page.locator(`.style-card[data-style="${id}"]`);
   await page.click('#style-library [data-group="graphics"]');
   const depth = await card('depth-sandwich').textContent();

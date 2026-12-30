@@ -39,12 +39,13 @@ async function appLineHeights(width, height) {
   const c = new OffscreenCanvas(width, height);
   const ctx = c.getContext('2d', { willReadFrequently: true });
   const out = new Map();
-  for (const style of ['bold', 'boxed', 'word', 'motivation', 'clean']) {
+  for (const style of ['bold', 'boxed', 'word', 'motivation', 'clean', 'stack']) {
     for (const font of ['', 'condensed', 'clean']) {
       ctx.fillStyle = '#5a6470';
       ctx.fillRect(0, 0, width, height);
       // One line of capitals, as most creator captions are: its height is the letters' full height.
-      const text = style === 'word' || style === 'motivation' ? 'TRAIN' : 'TRAIN HARD';
+      // (Stacked: its big word, lower case as those edits are; the reader measures its body.)
+      const text = style === 'stack' ? 'success' : style === 'word' || style === 'motivation' ? 'TRAIN' : 'TRAIN HARD';
       const look = { captionStyle: style, accent: '#FFD400', keyWords: false, punchText: false, emojis: false, captionFont: font || null, face: font ? fontFace(font) : null };
       drawOverlays(ctx, width, height, [{ text, role: 'caption', t: 1.2, dur: 3, words: text.split(' ').map((w, i) => ({ w, a: i * 0.05 })) }], look);
       const f = { width, height, data: ctx.getImageData(0, 0, width, height).data };

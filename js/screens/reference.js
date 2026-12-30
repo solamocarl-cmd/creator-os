@@ -282,7 +282,7 @@ export async function renderReference(view) {
         lookEl,
         matchWrap,
         copyEl,
-        refA.shots ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Shot lengths'), shotStrip(refA)) : null,
+        refA.shots && !untapped ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Shot lengths'), shotStrip(refA)) : null,
         refA.energy?.length ? h('div', { class: 'chart-wrap' }, h('h3', { class: 'chart-title' }, 'Audio level'), levelLine(refA)) : null,
         refA.evidence?.length ? h('details', { class: 'evidence-wrap' }, h('summary', null, `Evidence frames (${refA.evidence.length})`), await evidenceGrid(refA)) : null,
         h('ul', { class: 'notes' }, (refA.notes || []).map((n) => h('li', { class: 'muted small' }, n))));

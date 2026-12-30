@@ -12,6 +12,8 @@ export const LOOKS = [
     styleId: 'creator-explainer', formatId: 'tip', lengthSec: 30, sound: 'upbeat', look: { captionStyle: 'fitness' }, action: 'Follow for more fitness tips', sample: 'Stop skipping leg day' },
   { id: 'motivation', name: 'Motivation', what: 'A slow build. Big cinematic words, moody colour.',
     styleId: 'creator-explainer', formatId: 'motivate', lengthSec: 30, sound: 'cinematic', look: { captionStyle: 'motivation' }, action: 'Save this for the hard days', sample: 'Nobody is coming to save you' },
+  { id: 'cinematic', name: 'Cinematic', what: 'Fast cuts with your cinematic B-roll, small words stacked over one big word, the key word in red, dark film colour.',
+    styleId: 'cinematic-motivation', formatId: 'motivate', lengthSec: 30, sound: 'cinematic', action: 'Save this for the hard days', sample: 'and they give up' },
   { id: 'advice', name: 'Life advice', what: 'Calm and personal. Clear captions, key words underlined.',
     styleId: 'creator-explainer', formatId: 'motivate', lengthSec: 45, sound: 'gentle', look: { captionStyle: 'advice' }, action: 'Follow for more life advice', sample: 'I wish I knew this at 20' },
   { id: 'fast', name: 'Fast cuts', what: 'Jump cuts every second or two, punch-ins, big punch words.',
@@ -28,7 +30,7 @@ export const LOOKS = [
 
 export const lookById = (id) => LOOKS.find((l) => l.id === id) || null;
 
-/** A look from one of the 15 library styles, for “All styles”. */
+/** A look from one of the library styles, for “All styles”. */
 export function lookFromStyle(style) {
   const story = (style.recipe.pauseSec ?? 1) >= 0.6;
   return { id: `style:${style.id}`, name: style.name.replace(/\s*\(.*\)$/, ''), what: style.what, styleId: style.id, formatId: story ? 'story' : 'tip', lengthSec: story ? 45 : 30, sound: style.recipe.mood || 'auto', sample: 'Your words here' };
@@ -81,6 +83,7 @@ export function suggestLooks({ analysis = null, asset = null, text = '', last = 
   const hits = (re) => (t.match(re) || []).length;
   add('fitness', 2 * hits(/\b(gym|workout|reps?|sets?|squats?|legs?|protein|muscle|cardio|fat|lift|training|exercise|ehersisyo|katawan)\b/g));
   add('motivation', 2 * hits(/\b(never|give up|discipline|dream|goal|hard|win|fail|push|keep going|kaya mo|laban|pangarap)\b/g));
+  add('cinematic', hits(/\b(never|give up|discipline|dream|obsessed|grind\w*|quit|purpose|pangarap|laban)\b/g));
   add('advice', 2 * hits(/\b(life|learned|lesson|advice|relationship|money|people|mindset|buhay|natutunan|payo)\b/g));
   const ranked = LOOKS.slice().sort((a, b) => score.get(b.id) - score.get(a.id));
   const out = [];

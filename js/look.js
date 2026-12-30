@@ -21,6 +21,7 @@ export const CAPTION_STYLES = [
   ['fitness', 'Fitness: bold slanted capitals, your colour on the key words'],
   ['advice', 'Life advice: calm and clear, your colour underlines the key words'],
   ['motivation', 'Motivation: big cinematic words that build as you say them'],
+  ['stack', 'Cinematic stack: small words over one big word that fades in, the key word in your colour'],
 ];
 
 // The three looks of "My brand": the same font, colour and @handle, a different energy.
@@ -294,6 +295,8 @@ export function overlaysAt(timeline, f, rate) {
     dur: framesToSeconds(c.duration, rate),
   }));
   const caps = (on.captions || []).filter((c) => String(c.text || '').trim());
+  // A cutaway on the B-roll track covers the picture: some styles move their words up for it.
+  const overBroll = (on.broll || []).some((c) => c.assetId && !c.hidden);
   // Chapter cards are numbered in the order they come (01 / 04), so deleting one renumbers.
   const chapters = caps.some((c) => c.role === 'chapter')
     ? (timeline.tracks.find((x) => x.id === 'captions')?.clips || []).filter((c) => c.role === 'chapter').sort((a, b) => a.start - b.start)
@@ -308,6 +311,7 @@ export function overlaysAt(timeline, f, rate) {
     words: c.words || null,
     emph: !!c.emph,
     kw: !!c.kw,
+    ...(overBroll && (!c.role || c.role === 'caption') ? { over: 'broll' } : {}),
     t: framesToSeconds(f - c.start, rate),
     dur: framesToSeconds(c.duration, rate),
   }))];
@@ -386,6 +390,8 @@ export function motion(role, style, t, dur) {
   if (style === 'motivation') return { scale: 1 + 0.05 * clamp01(t / Math.max(1, dur)), alpha: clamp01(t / 0.15), dy: 0 };
   // Fitness: snaps in from the left like the start of a rep.
   if (style === 'fitness') return { scale: 0.9 + 0.1 * ease.outBack(t / 0.2), alpha: clamp01(t / 0.08), dy: 0, dx: -(1 - ease.outCubic(t / 0.2)) * 0.06 };
+  // Cinematic stack: the caption is still; its words fade in as they are said (drawStack).
+  if (style === 'stack') return { scale: 1, alpha: Math.min(clamp01(t / 0.05), out), dy: 0 };
   // One word: the caption itself is still; each word pops in its own box (drawWord).
   if (style === 'word') return { scale: 1, alpha: Math.min(clamp01(t / 0.04), out), dy: 0 };
   if (style === 'boxed') return { scale: 1, alpha: clamp01(t / 0.1), dy: (1 - ease.outCubic(t / 0.18)) * 0.01 };
@@ -517,6 +523,11 @@ function captionKey(it, t, role, L) {
     if (!punch && role === 'caption' && L.captionStyle === 'word') fx += `W${q(oneWord(it, t).pop, 0.04)}`;
     // Motivation: the newest word fades in.
     if (!punch && role === 'caption' && L.captionStyle === 'motivation' && word >= 0) fx += `R${q(revealOf(it.words[word], t), 0.05)}`;
+    // Cinematic stack: which group of words is up, each word's fade, and the big word's grey to white.
+    if (!punch && role === 'caption' && L.captionStyle === 'stack') {
+      const st = stackAt(it, t);
+      fx += st ? `S${st.n}:${st.words.map((w) => q(w.r, 0.05)).join(',')}:${q(st.glow, 0.05)}${it.over ? 'B' : ''}` : 'S-';
+    }
     return [role, it.text, q(m.alpha, 1 / 255), q(m.scale, 0.002), q(m.dy, 0.0005), q(m.dx || 0, 0.0005), word,
       e ? `${q(e.grow, 0.01)}/${q(e.tilt, 0.004)}` : '', fx, csKey(it.cs)].join('|');
   }
@@ -582,6 +593,11 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   const shown = shownItems(items, L);
   const ordered = [...shown.filter((it) => it.role === 'transition'), ...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter' && it.role !== 'transition')];
   const cardUp = shown.some((it) => it.role === 'chapter' && chapterAlpha(it) > 0.05);
+  // Cinematic stack: the bottom of the picture fades to black under the words, like a film.
+  if (L.captionStyle === 'stack') {
+    const a = Math.max(0, ...shown.filter((it) => (it.role || 'caption') === 'caption' && !it.over).map((it) => motion('caption', 'stack', it.t ?? 10, it.dur ?? 20).alpha));
+    if (a > 0.004) drawStackShade(ctx, W, H, a);
+  }
   for (const it of ordered) {
     const t = it.t ?? 10;
     const dur = it.dur ?? 20;
@@ -663,6 +679,7 @@ function drawCaption(ctx, W, H, it, t, dur, role, L, base) {
     else if (L.captionStyle === 'fitness') drawFitness(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'advice') drawAdvice(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'motivation') drawMotivation(ctx, W, H, it, t, m, L, base);
+    else if (L.captionStyle === 'stack') drawStack(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'bold') drawBold(ctx, W, H, it, t, m, L, base);
     else if (L.captionStyle === 'word') drawWord(ctx, W, H, it, t, m, L, base);
     else drawSimple(ctx, W, H, it, m, L, base);
@@ -1321,6 +1338,174 @@ function drawMotivation(ctx, W, H, it, t, m, L, base) {
       idx++;
     }
   });
+  ctx.restore();
+}
+
+// ---- Cinematic stack ---------------------------------------------------------------------
+// Small lead-in words over one big, heavy word ("and I'm" over OBSESSED), a few words at a
+// time. Each word fades in as it is said; the big word comes in grey and turns white (or your
+// colour, when it is a key word). Over a cutaway on the B-roll track the words go to the top.
+const STACK_FACE = '"Inter", "Helvetica Neue", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const STACK_GROUP = 4; // at most this many words up at once
+const STACK_PARTICLE = /^(up|down|out|off|over|away|back|through)$/i;
+// Words that stay small (and, the, I'm…; Tagalog ang, ng, sa, na…).
+const STACK_SMALL = /^(a|an|and|the|of|to|in|on|at|for|with|i|i'm|im|i've|i'd|you|you're|we|they|they've|they're|he|she|it|it's|is|are|was|were|be|been|being|that|this|what|who|so|but|or|my|your|our|their|me|just|like|if|then|than|as|do|did|get|got|have|has|had|ang|ng|sa|na|ay|ko|mo|ka|ba|ako|ikaw|siya|kami|tayo|sila|yung|lang|din|rin|pa|po|ito|yan|iyan|nang|kung|para|kasi|pero|mga|si|ni|kay)$/i;
+
+/**
+ * A caption's words in groups, each ending on its big word: small words lead in and the strong
+ * word that ends the thought is big ("and I'm" over OBSESSED, "version of" over MYSELF). A verb
+ * keeps its particle ("give up"). At most four words a group. Returns
+ * [{ from, to (exclusive), big, bigEnd (the big words, inclusive) }]. Pure.
+ */
+export function stackGroups(it) {
+  const ws = it.words?.length ? it.words : String(it.text || '').split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
+  if (!ws.length) return [];
+  const plain = (i) => String(ws[i].w).replace(/[^\p{L}\p{N}']/gu, '');
+  const strong = (i) => !STACK_SMALL.test(plain(i)) && !STACK_PARTICLE.test(plain(i));
+  const out = [];
+  let from = 0;
+  for (let i = 0; i < ws.length; i++) {
+    if (strong(i)) {
+      let end = i;
+      while (end + 1 < ws.length && STACK_PARTICLE.test(plain(end + 1))) end++;
+      if (end - from + 1 >= 2 || end === ws.length - 1) {
+        out.push({ from, to: end + 1, big: i, bigEnd: end });
+        from = end + 1;
+        i = end;
+        continue;
+      }
+      i = end;
+    }
+    if (i - from + 1 >= STACK_GROUP) {
+      // Four small words in a row: the last strong one (or the last word) is big.
+      let big = i;
+      for (let k = i; k >= from; k--) if (strong(k)) { big = k; break; }
+      out.push({ from, to: i + 1, big, bigEnd: big });
+      from = i + 1;
+    }
+  }
+  if (from < ws.length) {
+    const rest = Array.from({ length: ws.length - from }, (_, k) => from + k);
+    const s = rest.filter(strong);
+    // Only small words left: they trail the last group ("for me" under IT WASN'T).
+    if (!s.length && out.length && ws.length - from <= 2) out[out.length - 1].to = ws.length;
+    else out.push({ from, to: ws.length, big: s.length ? s[s.length - 1] : ws.length - 1, bigEnd: s.length ? s[s.length - 1] : ws.length - 1 });
+  }
+  return out;
+}
+
+/**
+ * The group of a stacked caption up at t: { n (group index), before, big, after (words with
+ * r: their fade-in 0..1), glow (the big word's grey→white, 0..1), key (is the big word a key
+ * word) }, or null. Without word timings, the groups share the caption's time.
+ */
+export function stackAt(it, t) {
+  const groups = stackGroups(it);
+  if (!groups.length) return null;
+  const ws = it.words?.length ? it.words : String(it.text || '').split(/\s+/).filter(Boolean).map((w) => ({ w, a: 0 }));
+  const timed = ws.some((w) => w.a > 0);
+  const dur = it.dur ?? 20;
+  let n = 0;
+  if (timed) {
+    for (let g = 0; g < groups.length; g++) if (t >= ws[groups[g].from].a - 0.02) n = g;
+  } else n = Math.min(groups.length - 1, Math.floor((t / Math.max(0.01, dur)) * groups.length));
+  const g = groups[n];
+  const start = timed ? 0 : (n * dur) / groups.length;
+  const r = (i) => (timed ? revealOf(ws[i], t) : clamp01((t - start) / 0.12));
+  const word = (i) => ({ w: String(ws[i].w), r: r(i), i });
+  const bigAt = timed ? ws[g.big].a : start;
+  const keys = captionKeys({ ...it, words: ws });
+  const end = g.bigEnd ?? g.big;
+  const bigWords = Array.from({ length: end - g.big + 1 }, (_, k) => word(g.big + k));
+  return {
+    n,
+    before: Array.from({ length: g.big - g.from }, (_, k) => word(g.from + k)),
+    big: { w: bigWords.map((w) => w.w).join(' '), r: bigWords[0].r, i: g.big },
+    after: Array.from({ length: g.to - end - 1 }, (_, k) => word(end + 1 + k)),
+    get words() { return [...this.before, this.big, ...this.after]; },
+    // Grey once it is up, then white over a third of a second (the reference holds grey a beat).
+    glow: clamp01((t - bigAt - 0.12) / 0.35),
+    key: bigWords.some((w) => keys.has(w.i)),
+  };
+}
+
+function drawStackShade(ctx, W, H, a) {
+  const g = ctx.createLinearGradient(0, H * 0.45, 0, H);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(0.55, `rgba(0,0,0,${0.45 * a})`);
+  g.addColorStop(1, `rgba(0,0,0,${0.82 * a})`);
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = g;
+  ctx.fillRect(0, H * 0.45, W, H * 0.55);
+  ctx.restore();
+}
+
+const mixHex = (a, b, k) => {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(',')})`;
+};
+
+function drawStack(ctx, W, H, it, t, m, L, base) {
+  const st = stackAt(it, t);
+  if (!st) return;
+  const maxW = textWidth(W, H, 0.84);
+  const face = L.face || STACK_FACE;
+  let big = Math.round(base * 0.17);
+  ctx.save();
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${-Math.round(big * 0.045)}px`;
+  ctx.font = `800 ${big}px ${face}`;
+  const bw = ctx.measureText(st.big.w).width;
+  if (bw > maxW) big = Math.max(Math.round(base * 0.07), Math.floor((big * maxW) / bw));
+  const small = Math.round(Math.max(base * 0.045, big * 0.34));
+  const cy = H * (it.over ? 0.22 : 0.66) + m.dy * H;
+  const ink = L.ink || '#FFFFFF';
+  const white = HEX.test(ink) ? ink : '#FFFFFF';
+  const keyCol = L.keyWords && st.key && HEX.test(L.accent || '') ? L.accent : white;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.translate(W / 2, cy);
+  // One line of small words, each fading in where it will be (the line never jumps).
+  const line = (words, y) => {
+    if (!words.length) return;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${-Math.round(small * 0.03)}px`;
+    ctx.font = `700 ${small}px ${face}`;
+    const sp = ctx.measureText(' ').width;
+    const widths = words.map((w) => ctx.measureText(w.w).width);
+    let x = -(widths.reduce((s, v) => s + v, 0) + sp * (words.length - 1)) / 2;
+    ctx.textAlign = 'left';
+    words.forEach((w, k) => {
+      if (w.r > 0) {
+        ctx.save();
+        ctx.globalAlpha *= w.r;
+        ctx.shadowColor = 'rgba(0,0,0,0.7)';
+        ctx.shadowBlur = small * 0.35;
+        ctx.fillStyle = white;
+        ctx.fillText(w.w, x, y + (1 - ease.outCubic(w.r)) * small * 0.3);
+        ctx.restore();
+      }
+      x += widths[k] + sp;
+    });
+    ctx.textAlign = 'center';
+  };
+  // The big word: grey as it is said, then white (or your colour), with a slight settle.
+  if (st.big.r > 0) {
+    ctx.save();
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${-Math.round(big * 0.045)}px`;
+    ctx.font = `800 ${big}px ${face}`;
+    ctx.globalAlpha *= st.big.r;
+    const s = 0.94 + 0.06 * ease.outCubic(st.big.r);
+    ctx.scale(s, s);
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = big * 0.25;
+    ctx.shadowOffsetY = big * 0.03;
+    ctx.fillStyle = mixHex('#8C8C8C', keyCol.length === 7 ? keyCol : '#FFFFFF', ease.outCubic(st.glow));
+    ctx.fillText(st.big.w, 0, 0);
+    ctx.restore();
+  }
+  line(st.before, -big * 0.56);
+  line(st.after, big * 0.54);
   ctx.restore();
 }
 
