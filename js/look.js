@@ -1391,7 +1391,7 @@ const STACK_FACE = '"Inter", "Helvetica Neue", system-ui, -apple-system, "Segoe 
 const STACK_GROUP = 4; // at most this many words up at once
 const STACK_PARTICLE = /^(up|down|out|off|over|away|back|through)$/i;
 // Words that stay small (and, the, I'm…; Tagalog ang, ng, sa, na…).
-export const STACK_SMALL = /^(a|an|and|the|of|to|in|on|at|for|with|i|i'm|im|i've|i'd|you|you're|we|they|they've|they're|he|she|it|it's|is|are|was|were|be|been|being|that|this|what|who|so|but|or|my|your|our|their|me|just|like|if|then|than|as|do|did|get|got|have|has|had|ang|ng|sa|na|ay|ko|mo|ka|ba|ako|ikaw|siya|kami|tayo|sila|yung|lang|din|rin|pa|po|ito|yan|iyan|nang|kung|para|kasi|pero|mga|si|ni|kay)$/i;
+export const STACK_SMALL = /^(a|an|and|the|of|to|in|on|at|for|with|i|i'm|im|i've|i'd|you|you're|we|they|they've|they're|he|she|it|it's|is|are|was|were|be|been|being|that|this|what|who|so|but|or|my|your|our|their|me|just|like|if|then|than|as|do|did|get|got|have|has|had|not|very|really|its|his|her|us|them|from|by|about|ang|hindi|ng|sa|na|ay|ko|mo|ka|ba|ako|ikaw|siya|kami|tayo|sila|yung|lang|din|rin|pa|po|ito|yan|iyan|nang|kung|para|kasi|pero|mga|si|ni|kay)$/i;
 
 /**
  * A caption's words in groups, each ending on its big word: small words lead in and the strong
@@ -1420,7 +1420,9 @@ export function stackGroups(it, { keyEnds = false } = {}) {
         // below; any words if it is a key word, else only small ones.)
         let to = end + 1;
         if (keyEnds) {
-          const take = (k) => keys.has(i) ? !keys.has(k) : !strong(k);
+          // (Not a word that leads into a key word just after: "you're" goes with "not that BAD".)
+          const leads = (k) => [1, 2, 3].some((d) => keys.has(k + d));
+          const take = (k) => !leads(k) && (keys.has(i) ? !keys.has(k) : !strong(k));
           while (to < ws.length && to - end - 1 < 2 && take(to) && ws.length - to > 0) to++;
           if (ws.length - to === 1 && !strong(to) ) to++;
         }

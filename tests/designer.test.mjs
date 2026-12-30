@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stackGroups, stackAt, CAPTION_STYLES, cleanCaptionStyle, frameKey, overlaysAt } from '../js/look.js';
 import { editorialAt, lineAt, proKey, frameOf, PRO_IDS, sceneAlpha } from '../js/look-pro.js';
-import { scenesByRules, addScenes, sceneKindOf, spokenLines } from '../js/scenes.js';
+import { scenesByRules, addScenes, sceneKindOf, spokenLines, pagePhrase } from '../js/scenes.js';
 import { designOf } from '../js/ref-read.js';
-import { matchStyles, styleById, EDIT_STYLES } from '../js/edit-styles.js';
+import { matchStyles, styleById, EDIT_STYLES, styleFromReference, designerFor, onDesigner, withDesigner, styleLook } from '../js/edit-styles.js';
+import { styleFromSpec } from '../js/team.js';
+import { keepMyBrand } from '../js/free-design.js';
 import { LOOKS } from '../js/looks.js';
 import { makeRate } from '../js/time.js';
 
@@ -191,4 +193,76 @@ test('designer styles: in the library and on the Make screen, each in your niche
     const l = LOOKS.find((x) => x.id === id);
     assert.ok(l && styleById(l.styleId)?.group === 'studio' && l.sample, id);
   }
+});
+
+test('copying a designer reference: you get that look whole, with its pace, and no icons', () => {
+  const a = { avgShotSec: 2, medianShotSec: 1.9, activeRatio: 0.95 };
+  // What the reader saw in the orange podcast reference: stacked words, icons and 3D objects.
+  const spec = {
+    by: 'app', summary: 'Stacked words, orange.', captions: { onScreen: true, style: 'stack', keyWords: true, size: 1.1, highlight: '#F4A07A' },
+    headline: { onScreen: true }, graphics: { amount: 'some', icons: true, bigWords: true, chapterCards: false, emojis: false, animations: [] },
+    camera: { zoomIns: 'some', zoom: 1.1 }, sound: { music: 'chill', soundEffects: false }, cutaways: { share: 0.3 },
+    design: { accent: 'orange', accentShare: 0.1, pages: 0.21, card: 0 }, cannotCopy: ['3D objects and icons'],
+  };
+  assert.equal(designerFor(a, spec)?.id, 'studio-glow');
+  // The old way: a generic copy with icons, big words and a title box.
+  const old = styleFromSpec(styleFromReference(a, { from: 'ref', handle: 'yourname' }), spec);
+  assert.ok(old.recipe.icons && old.recipe.bigWords && old.recipe.look.titleLook === 'headline');
+  const s = onDesigner(old, designerFor(a, spec));
+  assert.equal(s.designer, 'studio-glow');
+  assert.equal(s.recipe.look.captionStyle, 'glow');
+  assert.equal(s.recipe.look.accent, '#F4A07A');
+  assert.equal(s.recipe.look.handle, 'yourname');
+  assert.ok(s.recipe.scenes && s.recipe.graphics === false && !s.recipe.icons && !s.recipe.bigWords && !s.recipe.chapters);
+  assert.equal(s.recipe.look.titleLook, null);
+  assert.equal(s.recipe.look.punchText, false);
+  assert.equal(s.recipe.maxShotSec, old.recipe.maxShotSec, 'the pace is the reference\'s');
+  assert.ok(s.mine && s.id === old.id);
+  assert.ok(s.yours.some((y) => /3D objects/.test(y)));
+  // Your brand keeps only your handle: the type and colour are the look.
+  const b = keepMyBrand(s, { captionStyle: 'fitness', accent: '#FFD21F', handle: 'me' });
+  assert.equal(b.recipe.look.captionStyle, 'glow');
+  assert.equal(b.recipe.look.accent, '#F4A07A');
+  assert.equal(b.recipe.look.handle, 'me');
+  // A copy saved before this existed is put on its look when used.
+  const up = withDesigner(old);
+  assert.equal(up.designer, 'studio-glow');
+  assert.equal(styleLook(old).captionStyle, 'glow');
+  assert.equal(styleLook(old).customStyle.designer, 'studio-glow');
+  // A reference that is none of them stays a plain copy.
+  const plain = { ...spec, design: { accent: null, accentShare: 0, pages: 0, card: 0 }, cutaways: { share: 0 } };
+  assert.equal(designerFor(a, plain), null);
+  assert.equal(withDesigner({ ...old, spec: plain }).designer, undefined);
+});
+
+test('a designer style from the library keeps its own captions over your brand face', () => {
+  const glow = styleById('studio-glow');
+  assert.equal(styleLook(glow, { captionStyle: 'fitness' }).captionStyle, 'glow');
+  // Other library styles still keep your brand face.
+  const doc = EDIT_STYLES.find((s) => s.group !== 'studio' && s.recipe.captions);
+  assert.equal(styleLook(doc, { captionStyle: 'fitness' }).captionStyle, 'fitness');
+});
+
+test('pages from the words as the pipeline gives them ({ w, s, e })', async () => {
+  const { makeRate } = await import('../js/time.js');
+  const said = "whether you win or you lose I heard this quote and it goes if you win you're not that good and if you lose you're not that bad. why does it matter? the lessons the experience the person you become along the way keep going because someday you'll get there";
+  const ws = said.split(' ').map((w, i) => ({ w, s: 0.2 + i * 0.36, e: 0.2 + i * 0.36 + 0.3 }));
+  const rate = makeRate(30);
+  const end = Math.round(ws[ws.length - 1].e * 30) + 30;
+  const tl = { tracks: [{ id: 'main', clips: [{ id: 'm', start: 0, duration: end, assetId: 'a' }] }, { id: 'captions', clips: [] }] };
+  const out = addScenes(tl, ws, rate);
+  assert.ok(out.scenes.length >= 1, 'at least one page');
+  for (const c of out.timeline.tracks.find((t) => t.id === 'captions').clips) {
+    assert.ok(Number.isInteger(c.start) && Number.isInteger(c.duration) && c.duration > 0, JSON.stringify(c));
+    assert.ok(c.text && c.words.length, 'a page has its words');
+  }
+});
+
+test('a page shows a phrase that stands on its own', () => {
+  const W = (t) => t.split(' ').map((w, i) => ({ w, at: i, end: i + 0.5 }));
+  const say = (t, k = 'statement') => pagePhrase(W(t), k).map((x) => x.w).join(' ');
+  assert.equal(say("goes, you win, you're not that good."), "you win, you're not that good.");
+  assert.equal(say('You win, it pushes you.'), 'You win, it pushes you.');
+  assert.equal(say('the lessons, the experience, the person you become along the way,'), 'the person you become along the way,');
+  assert.equal(say('how do I stay consistent when nobody is watching me?', 'question'), 'how do I stay consistent when nobody is watching me?');
 });

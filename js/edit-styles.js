@@ -253,6 +253,7 @@ const BRAND_FACES = new Set(['brand', 'fitness', 'advice', 'motivation']);
  * look) a caption face of your own brand stays: the style brings its pace, size and colour.
  */
 export function styleLook(style, current = null) {
+  style = withDesigner(style);
   const { picture, ...rest } = style.recipe.look;
   const out = { titleLook: null, ...rest, picture: { ...picture }, editStyle: style.id };
   // Your own style carries itself (and its colour, face and handle are the point of it).
@@ -262,8 +263,9 @@ export function styleLook(style, current = null) {
   }
   out.customStyle = null;
   // (Not when the face came from the style the video was in before: then it's that style's.)
+  // A designer style's captions are the style itself: they don't give way to your brand face.
   const fromStyle = styleOf(current)?.recipe.look.captionStyle === current?.captionStyle;
-  if (BRAND_FACES.has(current?.captionStyle) && !fromStyle) out.captionStyle = current.captionStyle;
+  if (BRAND_FACES.has(current?.captionStyle) && !fromStyle && style.group !== 'studio') out.captionStyle = current.captionStyle;
   return out;
 }
 
@@ -532,4 +534,60 @@ export function styleFromReference(a, opts = {}) {
     ],
     createdAt: Date.now(),
   };
+}
+
+// ---- A copied reference that is a designer look ------------------------------------------------
+
+/**
+ * The designer style (Designer edits) a reference is, from what the app read in it, or null:
+ * the best match is one of them and close (50% or more), and the reading has its design.
+ */
+export function designerFor(a, look) {
+  if (!look?.design || !(a?.avgShotSec > 0)) return null;
+  const top = matchStyles(a, look)[0];
+  return top && top.style.group === 'studio' && top.score >= 50 ? top.style : null;
+}
+
+/**
+ * A copied style on a designer look: its captions, pages, frame, colour and clean picture
+ * (no icons, big words, cards or title box: the references have none), with the reference's
+ * own pace, pauses, music and transitions, and your @handle.
+ */
+export function onDesigner(style, designer) {
+  if (!designer || !style) return style;
+  const s = structuredClone(style);
+  const r = s.recipe;
+  const d = structuredClone(designer.recipe);
+  const handle = r.look?.handle;
+  s.recipe = {
+    ...d,
+    maxShotSec: r.maxShotSec || d.maxShotSec,
+    punchSec: d.punchSec === null ? null : r.punchSec || d.punchSec,
+    pauseSec: r.pauseSec === undefined ? d.pauseSec : r.pauseSec,
+    mood: r.mood || d.mood,
+    ...(r.music === false ? { music: false } : {}),
+    ...(r.musicVolume ? { musicVolume: r.musicVolume } : {}),
+    sfx: !!r.sfx,
+    transitions: r.transitions || null,
+    ...(r.emotion ? { emotion: r.emotion } : {}),
+    bigWords: false,
+    icons: false,
+    chapters: false,
+    animations: [],
+    look: { ...d.look, titleLook: null, progressBar: false, ...(handle ? { handle } : {}) },
+  };
+  s.designer = designer.id;
+  const name = designer.name.replace(/\s*\(.*\)$/, '');
+  s.what = `In the ${name} look, copied from the reference: ${designer.what}`;
+  const cannot = (s.yours || []).filter((y) => /^Not in the app yet/.test(y));
+  s.yours = [...cannot, ...designer.yours];
+  return s;
+}
+
+/** A style of yours copied before the designer looks existed, put on its designer look now. */
+export function withDesigner(style) {
+  if (!style?.mine || style.designer || !style.spec?.design || !style.measure?.shotSec) return style;
+  const [lo] = style.measure.shotSec;
+  const act = style.measure.active ? (style.measure.active[0] + style.measure.active[1]) / 2 : null;
+  return onDesigner(style, designerFor({ avgShotSec: lo / 0.75, activeRatio: act }, style.spec));
 }

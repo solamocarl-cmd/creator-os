@@ -208,6 +208,12 @@ export function keepMyBrand(style, brand) {
   if (!brand) return style;
   const s = structuredClone(style);
   const L = s.recipe.look;
+  // On a designer look its type and colour are the look: only your @handle comes along.
+  if (s.designer) {
+    if (brand.handle) L.handle = brand.handle;
+    s.brand = true;
+    return s;
+  }
   for (const k of ['captionStyle', 'accent', 'handle', 'captionFont', 'face', 'ink', 'emojis']) if (brand[k] !== undefined && brand[k] !== null && brand[k] !== '') L[k] = brand[k];
   s.brand = true;
   s.what = `${s.what} In your brand: your caption look, colour${brand.handle ? ' and @handle' : ''}.`;

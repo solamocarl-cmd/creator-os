@@ -30,7 +30,7 @@ import { findFocus, focusTimes } from './face.js';
 import { reviewEdit, applyFix, spokenWords } from './review.js';
 import { headlineOptions } from './headlines.js';
 import { sentences } from './words.js';
-import { styleOf, styleById, styleLook, DEFAULT_STYLE } from './edit-styles.js';
+import { styleOf, styleById, styleLook, withDesigner, DEFAULT_STYLE } from './edit-styles.js';
 import { designByRules, addTransitions } from './free-design.js';
 
 export const STEPS = [
@@ -243,7 +243,8 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
   if (style.recipe.graphics === false) {
     out = structuredClone(out);
     const caps = out.tracks.find((t) => t.id === 'captions');
-    if (caps) caps.clips = caps.clips.filter((c) => c.role !== 'icon' && c.role !== 'big');
+    // A designer look has no title box either: its pages and captions carry the words.
+    if (caps) caps.clips = caps.clips.filter((c) => c.role !== 'icon' && c.role !== 'big' && !(style.recipe.scenes && c.role === 'title'));
   }
   // A style copied by the reference watcher says which graphics the reference has.
   const drop = new Set([style.recipe.bigWords === false && 'big', style.recipe.icons === false && 'icon', style.recipe.chapters === false && 'chapter'].filter(Boolean));
@@ -306,7 +307,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   const created = await createProject({ title: title || shortTitle(inRange?.length ? joinWords(cleanWords(inRange).slice(0, 12)) : asset.title) || asset.title, rate: asset.rate });
   // The series' style (or the one picked), on the project before the cut is styled.
   // style: a style object (one copied from a video you dropped), else the library's by id.
-  const pickStyle = givenStyle || (styleId ? styleById(styleId) : null);
+  const pickStyle = withDesigner(givenStyle || (styleId ? styleById(styleId) : null));
   let startLook = pickStyle ? { ...(created.look || {}), ...styleLook(pickStyle, created.look) } : created.look;
   // look: what the chosen look card sets on top (a caption face, its colour).
   if (lookPatch) startLook = { ...(startLook || {}), ...lookPatch };
@@ -409,7 +410,7 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
       } catch (e) {
         did('design', `didn't run (${e.message}); the app's own graphics are on`, true);
       }
-    } else if (spec) {
+    } else if (spec && styleOf(proj.look)?.recipe.graphics !== false) {
       // No key: the app's own designer, as much as the copied video has, from what you say.
       try {
         const heard = spokenWords(tl, proj.rate, captions.assets, captions.transcripts);
@@ -429,6 +430,23 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
         }
       } catch (e) {
         notesOut.push(`The app's designer didn't run (${e.message}).`);
+      }
+    }
+    // A style with a clean picture (a designer look, a documentary) keeps it clean: whatever
+    // the designers added on top of it (icons, big words, cards) comes off again.
+    const kept = styleOf((await get('projects', proj.id))?.look);
+    if (kept?.recipe.graphics === false) {
+      const caps = tl.tracks.find((t) => t.id === 'captions');
+      const off = new Set(['icon', 'big', 'chapter', ...(kept.recipe.scenes ? ['title'] : [])]);
+      if (caps?.clips.some((c) => off.has(c.role))) {
+        tl = structuredClone(tl);
+        const c2 = tl.tracks.find((t) => t.id === 'captions');
+        c2.clips = c2.clips.filter((c) => !off.has(c.role));
+      }
+      if (kept.recipe.scenes) {
+        const p2 = await get('projects', proj.id);
+        await put('projects', { ...p2, look: { ...(p2.look || {}), punchText: kept.recipe.look.punchText, emojis: false, titleLook: null } });
+        proj = { ...(await get('projects', proj.id)) };
       }
     }
     await saveTimeline(tl);

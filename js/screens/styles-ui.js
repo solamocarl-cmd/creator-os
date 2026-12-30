@@ -5,7 +5,7 @@
 import { h, toast, select } from '../ui.js';
 import { activeDna, saveDnaVersion, listProjects, saveProject } from '../store.js';
 import { state } from '../state.js';
-import { EDIT_STYLES, STYLE_GROUPS, MINE, styleById, styleOf, styleDoes, styleLook, matchStyles, styleFromReference, colourFromPixels } from '../edit-styles.js';
+import { EDIT_STYLES, STYLE_GROUPS, MINE, styleById, styleOf, styleDoes, styleLook, matchStyles, styleFromReference, colourFromPixels, designerFor, onDesigner } from '../edit-styles.js';
 import { CAPTION_STYLES } from '../look.js';
 import { frameUrl } from '../db.js';
 import { styleFromSpec } from '../team.js';
@@ -161,6 +161,8 @@ export function copyStyleBlock(ref, analysis) {
     let s = styleFromReference(analysis, opts);
     if (analysis.look) {
       s = styleFromSpec(s, analysis.look);
+      // One of the designer looks: copied whole (your face, if you pick one, still wins).
+      s = onDesigner(s, designerFor(analysis, analysis.look));
       s.name = opts.name || s.name;
       if (face.value) s.recipe.look.captionStyle = face.value;
       if (accentTouched) s.recipe.look.accent = accent.value;
