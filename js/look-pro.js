@@ -237,7 +237,9 @@ function drawGlow(ctx, W, H, it, t, m, L, base) {
   const sm = (w) => ({ w: w.w, font: fontS, fill: '#FFFFFF', r: w.r, rise: small * 0.3, blur: small * 0.5 });
   ctx.save();
   ctx.textBaseline = 'alphabetic';
-  if (!st.key || !L.keyWords) {
+  // Every group has its big word in the reference, key word or not (only a group of small
+  // words, "and it", stays a line).
+  if (!L.keyWords || (!st.key && isSmall(st.big.w))) {
     run(ctx, st.words.map(sm), W / 2, cy, 'center');
     ctx.restore();
     return;
@@ -268,7 +270,7 @@ function drawSerif(ctx, W, H, it, t, m, L, base) {
   const sm = (w) => ({ w: spokenCase(w.w), font: fontS, fill: mixHex('#8F8F8F', '#FFFFFF', ease.outCubic(clamp01((w.r - 0.3) / 0.7))), r: w.r, rise: small * 0.25, blur: small * 0.4 });
   ctx.save();
   ctx.textBaseline = 'alphabetic';
-  if (!st.key || !L.keyWords) {
+  if (!L.keyWords || (!st.key && isSmall(st.big.w))) {
     run(ctx, st.words.map(sm), W / 2, cy, 'center');
     ctx.restore();
     return;
@@ -558,10 +560,20 @@ function typeset(ctx, W, H, lines, cx, y0, f) {
   let y = y0;
   for (const line of lines) {
     const bigLine = line.some((w) => !w.small);
-    const size = bigLine ? f.big : f.small;
+    // A line wider than the page shrinks to fit it.
+    let k = 1;
+    const maxW = f.maxW || W * 0.86;
+    const widthAt = (q) => line.reduce((sum, w) => {
+      const sz = (w.small ? f.small : f.big) * q;
+      ctx.font = w.small ? f.smallFont(sz) : f.bigFont(sz);
+      return sum + ctx.measureText(`${f.case ? f.case(w.w) : w.w} `).width;
+    }, 0);
+    const wide = widthAt(1);
+    if (wide > maxW) k = maxW / wide;
+    const size = (bigLine ? f.big : f.small) * k;
     y += size * (bigLine ? 0.95 : 1.15);
     const parts = line.map((w) => {
-      const s = w.small ? f.small : f.big;
+      const s = (w.small ? f.small : f.big) * k;
       return { w: f.case ? f.case(w.w) : w.w, font: w.small ? f.smallFont(s) : f.bigFont(s), fill: w.key ? f.keyFill : w.small ? f.smallFill : f.bigFill, r: w.r, rise: s * 0.25, shadow: f.shadow ?? false, glow: w.key && f.keyGlow ? f.keyGlow : null, blur: s * 0.4, track: w.small ? 0 : -s * (f.track || 0) };
     });
     run(ctx, parts, cx, y, f.align || 'center');
@@ -664,22 +676,14 @@ const SCENES = {
       const strong = words.filter((w) => !w.small);
       const key = words.find((w) => w.key) || strong.sort((a, b) => b.w.length - a.w.length)[0];
       const ki = words.indexOf(key);
-      const small = Math.round(base * 0.04);
-      const big = Math.round(base * 0.085);
+      const small = Math.round(base * 0.055);
+      const big = fitSize(ctx, (s) => `800 ${s}px ${SANS}`, titleCase(String(key?.w || '')), Math.round(base * 0.15), W * 0.84, Math.round(base * 0.08));
       const lead = words.slice(0, Math.max(0, ki));
-      run(ctx, lead.map((w) => ({ w: w.w, font: `500 ${small}px ${SANS}`, fill: '#8E8880', r: w.r, rise: small * 0.3, shadow: false })), W / 2, H * 0.3, 'center');
-      if (key) run(ctx, [{ w: titleCase(key.w.replace(/[,.;:!?…]+$/, '')), font: `800 ${big}px ${SANS}`, fill: key.key ? accent : '#3A3633', r: key.r, rise: big * 0.2, shadow: false }], W / 2, H * 0.3 + big * 1.05, 'center');
+      const y0 = H * 0.4;
+      run(ctx, lead.map((w) => ({ w: w.w, font: `500 ${small}px ${SANS}`, fill: '#8E8880', r: w.r, rise: small * 0.3, shadow: false })), W / 2, y0, 'center');
+      if (key) run(ctx, [{ w: titleCase(key.w.replace(/[,.;:!?…]+$/, '')), font: `800 ${big}px ${SANS}`, fill: key.key ? accent : '#3A3633', r: key.r, rise: big * 0.2, shadow: false, glow: key.key ? `${accent}66` : null, blur: big * 0.3 }], W / 2, y0 + big * 1.05, 'center');
       const rest = words.slice(ki + 1);
-      if (rest.length) run(ctx, rest.map((w) => ({ w: w.w, font: `500 ${small}px ${SANS}`, fill: '#8E8880', r: w.r, shadow: false })), W / 2, H * 0.3 + big * 1.05 + small * 1.6, 'center');
-      // Swatches, like a mood board.
-      const sw = base * 0.07;
-      ['#C9B8A6', accent, '#E7D6C8'].forEach((c, k) => {
-        const p = clamp01((t - 0.3 - k * 0.12) / 0.3);
-        ctx.globalAlpha = p;
-        ctx.fillStyle = c;
-        ctx.fillRect(W / 2 - sw * 1.75 + k * sw * 1.25, H * 0.78, sw, sw);
-      });
-      ctx.globalAlpha = 1;
+      if (rest.length) run(ctx, rest.map((w) => ({ w: w.w, font: `500 ${small}px ${SANS}`, fill: '#8E8880', r: w.r, shadow: false })), W / 2, y0 + big * 1.05 + small * 1.6, 'center');
     },
     question(ctx, W, H, o) {
       SCENES.glow.statement(ctx, W, H, o);
@@ -734,7 +738,7 @@ const SCENES = {
 
   serif: {
     // A red page: strong words bold, joining words in the italic serif, a column in the middle.
-    question(ctx, W, H, { base, words }) {
+    question(ctx, W, H, { it, base, words }, ask = true) {
       paper(ctx, W, H, '#B70F1E', '#8E0A16');
       ctx.save();
       ctx.globalAlpha *= 0.18;
@@ -744,15 +748,20 @@ const SCENES = {
       ctx.fill();
       ctx.restore();
       const lines = columns(words, 1);
-      const big = Math.round(base * 0.1);
-      const y = typeset(ctx, W, H, lines, W / 2, H * 0.36 - lines.length * big * 0.4, { big, small: Math.round(big * 0.75), bigFont: (s) => `700 ${s}px ${GEO}`, smallFont: (s) => `italic 400 ${s}px ${DIDONE}`, bigFill: '#FFFFFF', smallFill: '#FFFFFF', keyFill: '#FFFFFF', case: spokenCase });
-      if (/\?$/.test(words.map((w) => w.w).join(' ')) || true) run(ctx, [{ w: '?', font: `700 ${big}px ${GEO}`, fill: '#FFFFFF', r: words[words.length - 1]?.r || 0, shadow: false }], W / 2, y + big * 1.05, 'center');
+      const big = Math.round(base * (lines.length > 4 ? 0.105 : 0.13));
+      const y = typeset(ctx, W, H, lines, W / 2, H * 0.44 - (lines.length + (ask ? 1 : 0)) * big * 0.5, { big, small: Math.round(big * 0.75), bigFont: (s) => `700 ${s}px ${GEO}`, smallFont: (s) => `italic 400 ${s}px ${DIDONE}`, bigFill: '#FFFFFF', smallFill: '#FFFFFF', keyFill: '#FFFFFF', case: spokenCase });
+      if (ask) run(ctx, [{ w: '?', font: `700 ${big}px ${GEO}`, fill: '#FFFFFF', r: words[words.length - 1]?.r || 0, shadow: false }], W / 2, y + big * 1.05, 'center');
     },
-    // A white page with a grid, red question marks, the words dark with the key word red.
-    statement(ctx, W, H, { t, base, words, accent }) {
+    // A strong line: the red page, without the question mark.
+    statement(ctx, W, H, o) {
+      SCENES.serif.question(ctx, W, H, o, false);
+    },
+    // A white page with a grid, the words dark with the key word red; red question marks
+    // around it when you ask.
+    gridPage(ctx, W, H, { it, t, base, words, accent }) {
       paper(ctx, W, H, '#F6F6F6', '#E9E9E9');
       grid(ctx, W, H, W / 7, 'rgba(0,0,0,0.07)');
-      const marks = [[0.86, 0.1, 0.11], [0.12, 0.82, 0.16], [0.08, 0.2, 0.05]];
+      const marks = /\?/.test(it.text || '') ? [[0.86, 0.1, 0.11], [0.12, 0.82, 0.16], [0.08, 0.2, 0.05]] : [];
       marks.forEach(([x, y, s], k) => {
         const p = clamp01((t - 0.15 * k) / 0.35);
         ctx.globalAlpha = p;
@@ -763,14 +772,14 @@ const SCENES = {
       });
       ctx.globalAlpha = 1;
       const lines = columns(words, 2);
-      const big = Math.round(base * 0.068);
+      const big = Math.round(base * 0.085);
       typeset(ctx, W, H, lines, W * 0.12, H * 0.27, { align: 'left', big, small: Math.round(big * 0.8), bigFont: (s) => `700 ${s}px ${GEO}`, smallFont: (s) => `500 ${s}px ${GEO}`, bigFill: '#1C1C1C', smallFill: '#5C5C5C', keyFill: accent, case: spokenCase });
     },
     list(ctx, W, H, o) {
       SCENES.serif.listPage(ctx, W, H, o);
     },
     chart(ctx, W, H, o) {
-      SCENES.serif.statement(ctx, W, H, o);
+      SCENES.serif.gridPage(ctx, W, H, o);
     },
     // The white grid page with a window onto the video below the words.
     window(ctx, W, H, o) {
@@ -780,7 +789,7 @@ const SCENES = {
       ctx.rect(0, 0, W, H);
       ctx.rect(W * win[0], H * win[1], W * (win[2] - win[0]), H * (win[3] - win[1]));
       ctx.clip('evenodd');
-      SCENES.serif.statement(ctx, W, H, o);
+      SCENES.serif.gridPage(ctx, W, H, o);
       ctx.restore();
     },
     listPage(ctx, W, H, { it, t, base, words, accent }) {

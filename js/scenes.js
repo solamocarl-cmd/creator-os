@@ -6,6 +6,7 @@
 
 import { secondsToFrames, framesToSeconds } from './time.js';
 import { wordWeight } from './words.js';
+import { STACK_SMALL } from './look.js';
 
 const LIST = /^(first(ly)?|second(ly)?|third(ly)?|fourth|fifth|next|finally|lastly|step|number|una|pangalawa|pangatlo|pang-apat|1\.?|2\.?|3\.?|4\.?|5\.?)$/i;
 const NUMBERED = /^(one|two|three|four|five|1|2|3|4|5)[,.:]?$/i;
@@ -14,10 +15,16 @@ const MOST = /\b(most|only|few|majority|percent|half|everyone|nobody|karamihan|h
 const TOPIC = /\b(gym|bench press|squats?|deadlifts?|push[- ]?ups?|pull[- ]?ups?|protein|cardio|workouts?|training|coach|diet|meal prep|sleep|journal(ing)?|habits?|routine|discipline|money|business|career|morning|mindset|focus|goals?|dreams?|family|relationships?)\b/i;
 const plain = (w) => String(w).toLowerCase().replace(/[^\p{L}\p{N}%'-]/gu, '');
 
-/** Lines of what is said: [{ words: [{ w, at, end }], at, end, text }] (pure). */
+/**
+ * Lines of what is said: [{ words: [{ w, at, end }], at, end, text }] (pure). The words come
+ * as { w, at, end } or as review.spokenWords gives them, { w, s, e } (seconds on the edit).
+ */
 export function spokenLines(heard) {
   const out = [];
   let cur = [];
+  heard = (heard || [])
+    .map((x) => ({ ...x, w: String(x.w ?? x.text ?? ''), at: Number(x.at ?? x.s), end: Number(x.end ?? x.e) }))
+    .filter((x) => x.w.trim() && Number.isFinite(x.at) && Number.isFinite(x.end));
   const push = () => {
     if (cur.length) out.push({ words: cur, at: cur[0].at, end: cur[cur.length - 1].end, text: cur.map((x) => x.w).join(' ') });
     cur = [];
@@ -48,6 +55,34 @@ export function sceneKindOf(line, { listOpen = false } = {}) {
 const PRIORITY = { list: 5, question: 4, chart: 3, statement: 2, window: 1 };
 
 /**
+ * The words a page shows from a line (pure): a list item or a question whole; otherwise a
+ * short phrase that stands on its own, about six words: a dangling word before the first
+ * comma goes ("goes, you win, you're not that good" → "you win, you're not that good"), and
+ * a long line keeps its strongest part ("you're not that good").
+ */
+export function pagePhrase(words, scene) {
+  if (scene === 'list' || scene === 'question') return words;
+  const clauses = [];
+  let cur = [];
+  for (const x of words) {
+    cur.push(x);
+    if (/[,;:.!?…—]["”']?$/.test(x.w)) {
+      clauses.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) clauses.push(cur);
+  while (clauses.length > 1 && clauses[0].length <= 1) clauses.shift();
+  const all = clauses.flat();
+  if (all.length <= 6) return all;
+  const weight = (c) => Math.max(...c.map((x) => wordWeight(x.w)));
+  let best = clauses.filter((c) => c.length >= 2).sort((a, b) => weight(b) - weight(a) || clauses.indexOf(b) - clauses.indexOf(a))[0] || all;
+  // A long clause: its end, which is where the point lands ("…you become along the way").
+  if (best.length > 7) best = best.slice(-6);
+  return best;
+}
+
+/**
  * The pages for a video from what is said: [{ scene, at, dur, words: [{ w, a, b, k }], text,
  * items, bars, why }], at most one every ~5 s, none in the first second or the last 1.5 s, none
  * back to back, at most a third of the video. Pure.
@@ -73,16 +108,25 @@ export function scenesByRules(heard, { total = null, max = null } = {}) {
   let used = 0;
   for (const c of cand) {
     if (picked.length >= cap) break;
-    const at = c.line.at - 0.05;
-    const dur = Math.max(1.2, Math.min(3.5, c.line.end - c.line.at + 0.45));
+    const phrase = pagePhrase(c.line.words, c.scene);
+    if (!phrase.length) continue;
+    const at = phrase[0].at - 0.05;
+    const dur = Math.max(1.2, Math.min(3.5, phrase[phrase.length - 1].end - phrase[0].at + 0.45));
     if (at < 1 || at + dur > end - 1.5) continue;
     if (picked.some((p) => at < p.at + p.dur + 2.5 && p.at < at + dur + 2.5)) continue;
     if (used + dur > end / 3) continue;
     used += dur;
-    const ws = c.line.words.filter((x) => x.at < at + dur - 0.2);
+    const ws = phrase.filter((x) => x.at < at + dur - 0.2);
+    // The key word is the point the line lands on: the strongest word of its last clause
+    // ("you win, you're not that GOOD"), else of the whole line.
     let best = -1;
     let bestV = 2.4;
-    ws.forEach((x, i) => { const v = wordWeight(x.w); if (v > bestV) { best = i; bestV = v; } });
+    let lastStart = 0;
+    ws.forEach((x, i) => { if (i < ws.length - 1 && /[,;:—]["”']?$/.test(x.w)) lastStart = i + 1; });
+    ws.forEach((x, i) => { const v = wordWeight(x.w); if (i >= lastStart && v > bestV) { best = i; bestV = v; } });
+    // (A plain word can be the point too: the last word of the last clause that isn't small.)
+    if (best < 0 && lastStart > 0) for (let i = ws.length - 1; i >= lastStart && best < 0; i--) if (!STACK_SMALL.test(plain(ws[i].w))) best = i;
+    if (best < 0) ws.forEach((x, i) => { const v = wordWeight(x.w); if (v > bestV) { best = i; bestV = v; } });
     const pct = c.line.text.match(/(\d+)\s?%/);
     picked.push({
       scene: c.scene,
@@ -109,6 +153,8 @@ export function addScenes(timeline, heard, rate, opts = {}) {
   caps.clips = caps.clips.filter((c) => c.role !== 'scene');
   const F = (s) => secondsToFrames(s, rate);
   for (const s of scenes) {
+    // (Never a page that would stop the edit: no time, no length or no words.)
+    if (!Number.isFinite(s.at) || !(s.dur > 0) || !String(s.text || '').trim()) continue;
     caps.clips.push({
       id: `scene_${Math.random().toString(36).slice(2, 9)}`, role: 'scene', scene: s.scene, title: `Page: ${s.scene}`,
       start: F(s.at), duration: F(s.dur), text: s.text, words: s.words, kw: true, items: s.items, bars: s.bars,

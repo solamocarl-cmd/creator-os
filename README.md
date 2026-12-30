@@ -1,4 +1,4 @@
-# Creator OS 5.3.0
+# Creator OS 5.3.1
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,25 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.3.1: copying a designer reference copies its look
+
+- **Copy a video you like** (Make) and **Copy this style** (Reference Lab): when the reference is
+  one of the Designer edits looks (it matches one at 50% or more), your copy is that look whole:
+  its captions, pages, frame and colour, with the reference's own pace and your @handle. Before,
+  a copy was rebuilt from parts and came out with generic captions, icons, big punch words and a
+  title box the reference doesn't have. Copies you saved before are put on their look when used.
+- **A clean look stays clean**: the free graphics designer no longer adds icons, big words or
+  cards on top of a style that has none, and a designer look has no title box.
+- **Your brand doesn't override a designer look**: only your @handle comes along (your caption
+  face and colour stay for the other styles).
+- **The Reference Lab reads old references again**, so ones read before 5.3 get their design.
+- **Pages on real speech**: pages now work with the words as the app hears them (they could
+  stop the edit before), show a phrase that stands on its own ("you win, you're not that good"),
+  light up the word the line lands on, and fit the screen. Red serif statement pages are the red
+  page; the question marks are only for questions.
+- **Captions**: every group has its big word (a key word or not), and the words that lead into
+  a key word stay with it ("you're not that **bad**").
 
 ## New in 5.3: Designer edits
 

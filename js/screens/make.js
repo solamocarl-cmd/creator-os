@@ -15,7 +15,7 @@ import { openRecorder, recordingSupported } from './recorder.js';
 import { postCard } from './post-ui.js';
 import { blackPicture, blackPictureNotice } from './convert-ui.js';
 import { LOOKS, lookById, lookFromCopied, moreLooks, styleOfLook, suggestLooks } from '../looks.js';
-import { styleLook, styleFromReference, colourFromPixels } from '../edit-styles.js';
+import { styleLook, styleFromReference, colourFromPixels, designerFor, onDesigner } from '../edit-styles.js';
 import { myStyles, saveMyStyles } from './styles-ui.js';
 import { analyzeAsset, grabFramesAt } from '../media.js';
 import { watchReference, referenceTimes } from '../ai-team.js';
@@ -385,6 +385,8 @@ export async function renderMake(view) {
       }
       if (spec) {
         style = styleFromSpec(style, spec);
+        // One of the designer looks (Designer edits): copied whole, not rebuilt from parts.
+        style = onDesigner(style, designerFor(analysis, spec));
         if (keepBrand.checked) style = keepMyBrand(style, (await activeDna())?.prefs?.look || null);
         const wish = wishBox.value.trim();
         if (wish) {

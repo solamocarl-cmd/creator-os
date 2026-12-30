@@ -5,7 +5,7 @@ import { h } from '../ui.js';
 import { get, put } from '../db.js';
 import { grabFramesAt } from '../media.js';
 
-export const LOOK_V = 1; // bump when the reader changes what it writes
+export const LOOK_V = 2; // bump when the reader changes what it writes (2: the design)
 
 const FEEL = { calm: 'Calm', warm: 'Warm', intense: 'Intense', hype: 'High-energy' };
 const FACE = { word: 'One word at a time, on a box', motivation: 'A word or two, big', bold: 'Bold, word by word', boxed: 'On a box', clean: 'Clean, plain', stack: 'Stacked: small words over one big word' };
