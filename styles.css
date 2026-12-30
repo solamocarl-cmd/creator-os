@@ -1308,3 +1308,17 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 #team-about { width: 100%; }
 .panel-sub { font-size: 1rem; margin: 0 0 6px; }
 .make-team { color: var(--muted); } .make-team.is-on { color: var(--accent); font-weight: 600; }
+
+/* What the app sees in a reference (ref-look-ui.js) */
+.ref-look { margin: 1rem 0; padding: .75rem 1rem; border: 1px solid var(--line, #3a3a6a); border-radius: 10px; }
+.ref-look .panel-head { margin-bottom: .25rem; }
+.look-rows { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .35rem; }
+.look-row { display: grid; grid-template-columns: 1.4rem auto 1fr; gap: .4rem; align-items: baseline; }
+.look-mark { font-weight: 700; text-align: center; }
+.look-row.is-found .look-mark { color: #4ADE80; }
+.look-row.is-missing .look-mark { color: var(--muted, #8a8ab0); }
+.look-swatch { display: inline-block; width: .9em; height: .9em; border-radius: 3px; border: 1px solid rgba(255,255,255,.5); vertical-align: -0.1em; }
+.look-proofs { display: flex; gap: .6rem; overflow-x: auto; padding: .25rem 0; }
+.look-proof { margin: 0; flex: 0 0 auto; }
+.look-proof-frame { display: block; height: 220px; width: auto; border-radius: 8px; }
+@media (max-width: 600px) { .look-row { grid-template-columns: 1.4rem 1fr; } .look-row > .small { grid-column: 2; } .look-proof-frame { height: 180px; } }

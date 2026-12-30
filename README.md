@@ -1,4 +1,4 @@
-# Creator OS 5.0.1
+# Creator OS 5.1.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,22 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.1: see what was copied
+
+- **What the app sees in it**, in the Reference Lab, for a video file: a checklist of the seven
+  things it copies (captions, headline, graphics, zoom-ins, transitions, music, sound effects),
+  each marked found or not found with what it saw (place, colours with swatches, size next to the
+  app's, how often, tempo), plus colour and feel. Under it, frames of the reference with a **pink
+  box where it found the captions** and a **blue box on the headline**, so you can check it
+  against the video yourself. Free, on the device; the reading is kept, so it's done once. Copy a
+  video you like (Make) saves the same reading.
+- **The closest styles are matched by look, not only pace.** A slow talking video with bold
+  captions, zoom-ins and sound effects no longer comes out as "Documentary 100%": the match also
+  compares its captions, zooms, sound effects and feel with what each style does, and says so.
+- **Copy this edit as my style** copies the look too (captions, headline, zooms, transitions,
+  colour, music, sound effects), not only the pace; your colour, caption face and handle win when
+  you set them.
 
 ## New in 5.0.1
 

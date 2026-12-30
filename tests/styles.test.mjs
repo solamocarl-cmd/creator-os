@@ -153,3 +153,17 @@ test('the talking-head explainer edits like the reference videos: first word, ti
   assert.ok(title && title.start === 0 && title.duration === 120, 'a 4 s headline at the start');
   assert.ok(caps.filter((c) => c.role !== 'title').length >= 5, 'captions');
 });
+
+test('the style match uses what the reference looks like, not only its pace', () => {
+  const a = { avgShotSec: 5.07, medianShotSec: 4.97, activeRatio: 1 };
+  assert.equal(matchStyles(a)[0].style.id, 'mini-doc', 'by pace alone, a slow talking video reads as a mini-doc');
+  assert.equal(matchStyles(a)[0].by, 'pace');
+  const talking = { captions: { onScreen: true, style: 'bold', keyWords: true }, camera: { zoomIns: 'some' }, sound: { soundEffects: true }, emotion: 'hype' };
+  const m = matchStyles(a, talking);
+  assert.equal(m[0].by, 'look');
+  assert.notEqual(m[0].style.id, 'mini-doc', 'bold captions, zoom-ins and sound effects are not a mini-doc');
+  assert.ok(m[0].style.recipe.captions && m[0].style.recipe.punchSec, 'the best match has captions and punch-ins');
+  assert.match(m[0].why, /bold word-by-word captions/);
+  const plain = matchStyles(a, { captions: { onScreen: false }, camera: { zoomIns: 'none' }, sound: { soundEffects: false }, emotion: 'calm' });
+  assert.ok(plain[0].score < 100, 'a style that adds captions the reference doesn\u2019t have is not a 100% match');
+});

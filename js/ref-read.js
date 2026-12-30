@@ -242,6 +242,18 @@ function zones(frames) {
   return list.sort((a, b) => b.frames - a.frames);
 }
 
+/**
+ * Proof of where text was found: up to `n` items spread across the video, each the frame's
+ * time and the text's box as shares of the picture ({ sec, x0, y0, x1, y1 }).
+ */
+export function proofOf(items, n) {
+  const byFrame = new Map();
+  for (const it of items) if (!byFrame.has(it.f.sec)) byFrame.set(it.f.sec, it);
+  const list = [...byFrame.values()].sort((a, b) => a.f.sec - b.f.sec);
+  const pick = list.length <= n ? list : Array.from({ length: n }, (_, i) => list[Math.round((i * (list.length - 1)) / Math.max(1, n - 1))]);
+  return pick.map(({ f, b }) => ({ sec: f.sec, x0: r2(b.x0 / f.width), y0: r2(b.y0 / f.height), x1: r2((b.x1 + 1) / f.width), y1: r2((b.y1 + 1) / f.height) }));
+}
+
 const CAPTION_CENTRE = 0.66; // look.js: captions sit at 66% of the height, moved by captionY
 
 /**
@@ -261,7 +273,7 @@ export function readText(frames, { appLineH = null } = {}) {
   const early = read.filter((f) => f.sec < 3.2);
   const head = all.find((z) => z.cy < 0.42 && early.length && z.items.filter((it) => it.f.sec < 3.2).length >= Math.max(1, early.length * 0.5));
   const capZone = all.find((z) => z !== head && z.cy > 0.2 && z.frames >= Math.max(2, n * 0.25)) || null;
-  const out = { captions: { onScreen: false }, headline: { onScreen: !!head, evidence: head ? `text near the top (${Math.round(head.cy * 100)}% down) over the first seconds` : 'no text at the top at the start' }, bigWords: 0, notes: [] };
+  const out = { captions: { onScreen: false }, headline: { onScreen: !!head, evidence: head ? `text near the top (${Math.round(head.cy * 100)}% down) over the first seconds` : 'no text at the top at the start', proof: head ? proofOf(head.items, 1) : [] }, bigWords: 0, notes: [] };
   if (capZone) {
     const items = capZone.items;
     const looks = items.slice(0, 16).map(({ f, b }) => ({ ...textLook(f, b, f.L), b, f }));
@@ -302,6 +314,7 @@ export function readText(frames, { appLineH = null } = {}) {
       highlight: highlight || '',
       outline, keyWords: !!highlight, box: box ? hex(box) : null, words, lines,
       evidence: `text ${Math.round(capZone.cy * 100)}% down in ${capZone.frames} of ${n} frames, about ${words} words at a time${box ? ', on a box' : ''}${highlight ? `, some words in ${highlight}` : ''}`,
+      proof: proofOf(items, 3),
     };
     // Big words: much taller text than the captions, away from the headline.
     const big = new Set();
@@ -694,7 +707,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   return {
     by: 'app',
     summary: `${summary}.`,
-    captions: { onScreen: !!c.onScreen, style: c.style || 'bold', font: c.font || '', size: c.size || 1, position: c.position || 'lower', y: c.y ?? 0, ink: c.ink || '#FFFFFF', highlight: c.highlight || '', outline: c.outline || 'default', keyWords: !!c.keyWords, box: c.box || null, words: c.words || null, evidence: c.evidence || '' },
+    captions: { onScreen: !!c.onScreen, style: c.style || 'bold', font: c.font || '', size: c.size || 1, position: c.position || 'lower', y: c.y ?? 0, ink: c.ink || '#FFFFFF', highlight: c.highlight || '', outline: c.outline || 'default', keyWords: !!c.keyWords, box: c.box || null, words: c.words || null, evidence: c.evidence || '', proof: c.proof || [] },
     headline: text.headline,
     graphics: { amount, bigWords: text.bigWords > 0, icons: popups >= 2, emojis: false, chapterCards: cards > 0, progressBar: bar, animations: [], evidence: `${text.bigWords} big-word moments, ${popups} pop-ups, ${cards} chapter cards${bar ? ', a progress bar' : ''}`, counts: { bigWords: text.bigWords, popups, cards } },
     camera,
