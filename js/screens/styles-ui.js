@@ -1,4 +1,4 @@
-// The editing style library on screen: in the Reference Lab (browse the 16 styles, make one
+// The editing style library on screen: in the Reference Lab (browse the 21 styles, make one
 // your style for new videos, use one on a video, see which styles a measured reference is
 // closest to) and in the editor (pick the video's style; the editor's notes follow it).
 
@@ -111,7 +111,7 @@ export async function styleLibraryPanel() {
   paintGrid();
   return h('section', { class: 'panel', id: 'style-library' },
     h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Editing style library')),
-    h('p', { class: 'muted small' }, 'Your own styles (copied from a reference above) and 16 styles short videos are edited in. Each one says what the app does for it (the pace, the pause cuts, the punch-ins, the captions, the colour, the music) and, plainly, what it can’t do, so you know what to film or add yourself. Measure a reference above and the app tells you which styles it is closest to.'),
+    h('p', { class: 'muted small' }, 'Your own styles (copied from a reference above) and 21 styles short videos are edited in. Each one says what the app does for it (the pace, the pause cuts, the punch-ins, the captions, the colour, the music) and, plainly, what it can’t do, so you know what to film or add yourself. Measure a reference above and the app tells you which styles it is closest to.'),
     head, tabs, grid);
 }
 

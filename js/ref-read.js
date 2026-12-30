@@ -782,6 +782,124 @@ export function cutawaysOf(frames, shots) {
   return { share, count: away, shots: idx.length, evidence: `${away} of ${idx.length} shots look nothing like the main shot` };
 }
 
+// ---- Design: colour, pages, frame ---------------------------------------------------------
+
+const HUES = [['red', 345, 15], ['orange', 15, 42], ['yellow', 42, 70], ['green', 85, 165], ['blue', 190, 255], ['purple', 255, 300], ['pink', 300, 345]];
+const hueName = (h) => (HUES.find(([, a, b]) => (a > b ? h >= a || h < b : h >= a && h < b)) || [null])[0];
+
+/**
+ * How the video is designed, beyond its captions: the colour of its letters and graphics (the
+ * saturated pixels on sharp edges: letters and shapes, not skin or lights), how often a flat
+ * full-screen page covers the picture (and its colours), whether the picture sits in a card
+ * with black margins, and a blue tint. Returns { accent, accentHex, accentShare, pages,
+ * pageColors, card, tint, evidence }.
+ */
+export function designOf(frames) {
+  if (!frames.length) return { accent: null, accentHex: '', accentShare: 0, pages: 0, pageColors: [], card: 0, tint: null, evidence: 'no frames' };
+  const hue = new Map();
+  let edgePx = 0;
+  let pageN = 0;
+  let cardN = 0;
+  let blue = 0;
+  let px = 0;
+  const pageCols = new Map();
+  for (const f of frames) {
+    const { width: W, height: H, data: d } = f;
+    // Coloured edges.
+    for (let y = 1; y < H - 1; y += 2) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = (y * W + x) * 4;
+        const l = lumaAt(d, i);
+        const dl = Math.max(Math.abs(l - lumaAt(d, i - 4)), Math.abs(l - lumaAt(d, i + 4)));
+        if (dl < 48) continue;
+        edgePx++;
+        // The coloured side of the edge, a pixel in.
+        const c0 = hsv(d[i], d[i + 1], d[i + 2]);
+        const j = lumaAt(d, i - 4) > lumaAt(d, i + 4) ? i - 8 : i + 8;
+        const c1 = hsv(d[j], d[j + 1], d[j + 2]);
+        const c = c0.s * c0.v >= c1.s * c1.v ? c0 : c1;
+        if (c.s < 0.42 || c.v < 0.5) continue;
+        const n = hueName(c.h);
+        const e = hue.get(n) || { n: 0, w: 0, r: 0, g: 0, b: 0 };
+        const k = c === c0 ? i : j;
+        e.n++;
+        // Graphics are pure colour; a wall or skin is duller: the purer, the more it counts.
+        e.w += (c.s - 0.3) ** 2 * c.v;
+        if (c.s >= 0.75 && c.v >= 0.55) e.pure = (e.pure || 0) + 1;
+        e.r += d[k];
+        e.g += d[k + 1];
+        e.b += d[k + 2];
+        hue.set(n, e);
+      }
+    }
+    // A flat page: most of the frame one even colour.
+    const bins = new Map();
+    let n = 0;
+    for (let y = 0; y < H; y += 6) for (let x = 0; x < W; x += 6) {
+      const i = (y * W + x) * 4;
+      const key = `${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`;
+      bins.set(key, (bins.get(key) || 0) + 1);
+      n++;
+      blue += (d[i + 2] - d[i]) / 255;
+      px++;
+    }
+    let top = null;
+    let topN = 0;
+    for (const [k, v] of bins) if (v > topN) { top = k; topN = v; }
+    // Neighbouring colour bins count too (a soft gradient on paper).
+    const [tr, tg, tb] = top.split(',').map(Number);
+    let near = 0;
+    for (const [k, v] of bins) {
+      const [r, g, b] = k.split(',').map(Number);
+      if (Math.abs(r - tr) <= 1 && Math.abs(g - tg) <= 1 && Math.abs(b - tb) <= 1) near += v;
+    }
+    const col = [tr * 16 + 8, tg * 16 + 8, tb * 16 + 8];
+    const cl = 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2];
+    if (near / n >= 0.6 && cl > 40) {
+      pageN++;
+      const c = hsv(...col);
+      const name = c.s < 0.2 ? (cl > 200 ? 'white' : cl > 120 ? 'grey' : 'black') : hueName(c.h);
+      pageCols.set(name, (pageCols.get(name) || 0) + 1);
+    } else if (near / n >= 0.85 && cl <= 22) {
+      pageN++;
+      pageCols.set('black', (pageCols.get('black') || 0) + 1);
+    }
+    // A card: black side margins and top band, with a picture in the middle.
+    const dark = (x0, x1, y0, y1) => {
+      let k = 0;
+      let all = 0;
+      for (let y = Math.floor(y0 * H); y < Math.floor(y1 * H); y += 3) for (let x = Math.floor(x0 * W); x < Math.max(Math.floor(x0 * W) + 1, Math.floor(x1 * W)); x++) {
+        all++;
+        if (lumaAt(d, (y * W + x) * 4) < 16) k++;
+      }
+      return all ? k / all : 0;
+    };
+    let mid = 0;
+    let midN = 0;
+    for (let y = Math.floor(H * 0.3); y < H * 0.7; y += 8) for (let x = Math.floor(W * 0.3); x < W * 0.7; x += 8) { mid += lumaAt(d, (y * W + x) * 4); midN++; }
+    if (dark(0, 0.025, 0.2, 0.8) > 0.92 && dark(0.975, 1, 0.2, 0.8) > 0.92 && dark(0.3, 0.7, 0, 0.08) > 0.9 && mid / midN > 30) cardN++;
+  }
+  // Pure colour first (graphics and coloured words are; a lit wall or skin isn't), else softer.
+  const pure = [...hue.entries()].filter(([, e]) => (e.pure || 0) / frames.length >= 4).sort((a, b) => b[1].pure - a[1].pure);
+  const ranked = pure.length ? pure : [...hue.entries()].sort((a, b) => b[1].w - a[1].w);
+  const best = ranked[0];
+  const share = best && edgePx ? best[1].n / edgePx : 0;
+  // (A soft colour needs more of the edges than a pure one: warm light on a wall is soft.)
+  const accent = best && share >= (pure.length ? 0.02 : 0.024) && best[1].n / frames.length >= 6 ? best[0] : null;
+  const accentHex = accent ? hex([best[1].r / best[1].n, best[1].g / best[1].n, best[1].b / best[1].n]) : '';
+  const pages = r2(pageN / frames.length);
+  const card = r2(cardN / frames.length);
+  const tint = blue / px > 0.07 ? 'blue' : null;
+  const pageColors = [...pageCols.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 3);
+  const evidence = [
+    accent ? `${accent} letters and shapes (${Math.round(share * 100)}% of the sharp edges)` : 'no colour on its letters',
+    pages >= 0.05 ? `full-screen pages in ${Math.round(pages * 100)}% of the frames (${pageColors.join(', ')})` : 'no full-screen pages',
+    card >= 0.3 ? `the picture in a card with black margins in ${Math.round(card * 100)}% of the frames` : '',
+    tint ? 'a blue tint' : '',
+  ].filter(Boolean).join('; ');
+  return { accent, accentHex, accentShare: r2(share), pages, pageColors, card, tint, evidence };
+}
+
 export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs = [], kinds = [], audio = null, analysis = {}, appLineH = null, transcript = '' }) {
   const text = readText(frames, { appLineH });
   const read = text.read;
@@ -793,6 +911,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   const trans = transitionsOf(cutThumbs, kinds);
   const picture = pictureOf(frames);
   const cutaways = cutawaysOf(frames, analysis.shots || []);
+  const design = designOf(frames);
   const sound = audio ? soundOf(audio.samples, audio.rate, analysis.cuts || []) : { music: 'none', hasMusic: false, soundEffects: false, evidence: 'no sound read' };
   const emotion = emotionOf({ cutsPerMin: analysis.cutsPerMin || 0, sound });
   const tpl = transcript ? templateFromWords(transcript) : null;
@@ -804,6 +923,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   if (trans.seen.dissolve) cannot.push('dissolves between shots');
   if (cutaways.share >= 0.2) cannot.push('its cutaway clips themselves (add your own B-roll to the Footage library: the app puts it on the words it matches)');
   if (popups) cannot.push('its exact stickers (the app puts its own icons on your key words)');
+  if (design.pages >= 0.12) cannot.push('the photos, 3D objects, cut-out people and mockups on its pages (the app draws its own pages in the same colours, with your words)');
   const c = text.captions;
   const feel = { calm: 'calm', warm: 'warm', intense: 'intense', hype: 'high-energy' }[emotion];
   const summary = [
@@ -814,6 +934,9 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
     camera.zoomIns !== 'none' ? `${camera.zoomIns === 'often' ? 'frequent' : 'some'} zoom-ins` : '',
     trans.kind ? `${trans.kind === 'flash' ? 'flash' : 'dip-to-black'} transitions` : '',
     cutaways.share >= 0.2 ? 'cutaways away from the speaker' : '',
+    design.accent ? `${design.accent} words and shapes` : '',
+    design.pages >= 0.12 ? 'full-screen pages' : '',
+    design.card >= 0.25 ? 'the video in a rounded card' : '',
     sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : 'no music',
     sound.soundEffects ? 'sound effects on the cuts' : '',
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -828,6 +951,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
     sound: { music: sound.music, soundEffects: !!sound.soundEffects, bpm: sound.bpm ?? null, evidence: sound.evidence },
     transitions: trans,
     cutaways,
+    design,
     emotion,
     template: tpl?.id || null,
     cannotCopy: cannot,

@@ -28,9 +28,9 @@ const timeline = () => {
   return tl;
 };
 
-test('the library: your reference style plus 16 styles in 3 groups, every recipe uses what the app has', () => {
-  assert.equal(EDIT_STYLES.length, 17);
-  assert.equal(new Set(EDIT_STYLES.map((s) => s.id)).size, 17);
+test('the library: your reference style plus 21 styles in 4 groups, every recipe uses what the app has', () => {
+  assert.equal(EDIT_STYLES.length, 22);
+  assert.equal(new Set(EDIT_STYLES.map((s) => s.id)).size, 22);
   for (const [g] of STYLE_GROUPS) assert.equal(EDIT_STYLES.filter((s) => s.group === g).length, g === 'ref' ? 1 : g === 'story' ? 6 : 5);
   assert.equal(styleById(DEFAULT_STYLE).group, 'ref');
   const styles = CAPTION_STYLES.map(([id]) => id);

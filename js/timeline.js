@@ -233,6 +233,11 @@ export function renderableSnapshot(timeline, project) {
           kw: c.kw && t.id === 'captions' ? 1 : undefined,
           chip: c.role === 'chapter' && c.chip ? c.chip : undefined,
           icon: c.role === 'icon' && c.icon ? c.icon : undefined,
+          // A full-screen page (scenes.js): its kind, list items and bars.
+          scene: c.role === 'scene' && c.scene ? c.scene : undefined,
+          items: c.role === 'scene' && c.items?.length ? [...c.items] : undefined,
+          bars: c.role === 'scene' && c.bars?.length ? [...c.bars] : undefined,
+          head: c.role === 'scene' && c.head ? c.head : undefined,
           // A caption styled on its own (look.js cleanCaptionStyle).
           cs: t.id === 'captions' && c.cs && Object.keys(c.cs).length ? { ...c.cs } : undefined,
           addon: c.addon || undefined,
@@ -328,8 +333,8 @@ export function checkTimeline(timeline, project, assets, ctx = {}) {
     }
 
     // Overlaps (animations may sit on top of each other; on the captions track, icons, big
-    // words, chapter cards and the title sit on top of the captions by design).
-    const LAYERED = new Set(['icon', 'big', 'chapter', 'title']);
+    // words, chapter cards, pages and the title sit on top of the captions by design).
+    const LAYERED = new Set(['icon', 'big', 'chapter', 'title', 'scene']);
     const flat = t.id === 'captions' ? clips.filter((c) => !LAYERED.has(c.role)) : clips;
     for (let i = 1; i < flat.length && t.id !== 'fx'; i++) {
       const prev = flat[i - 1];

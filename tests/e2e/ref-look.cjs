@@ -40,7 +40,7 @@ const check = (ok, msg) => { if (!ok) errors.push(msg); log(`${ok ? 'ok' : 'FAIL
   check(rows.transitions?.found && /White flash/.test(rows.transitions.text), 'flash transitions found');
   check(rows.music?.found && /bpm/.test(rows.music.text), 'music found, with its tempo');
   check(rows.sfx?.found, 'sound effects found');
-  check(/Found \d of 8/.test(await page.textContent('#ref-look-status')), 'says how many things it found');
+  check(/Found \d of 9/.test(await page.textContent('#ref-look-status')), 'says how many things it found');
   await page.waitForFunction(() => document.querySelectorAll('#ref-look-proofs canvas').length >= 2, null, { timeout: 30000 });
   const proofs = await page.$$eval('#ref-look-proofs figure', (els) => els.map((e) => e.textContent));
   log('proof frames', proofs.join(' | '));

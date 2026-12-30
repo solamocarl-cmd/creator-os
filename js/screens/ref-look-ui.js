@@ -41,6 +41,16 @@ export function lookRows(spec) {
   const cut = spec.cutaways;
   if (cut) rows.push({ id: 'cutaways', found: cut.share >= 0.2, label: 'Cutaways (B-roll)',
     detail: [cut.share >= 0.2 ? `${cut.count} of ${cut.shots} shots are away from the speaker (film clips, B-roll). The app puts your own B-roll there, from the Footage library.` : `None: it stays on the main shot${cut.shots ? ` (${cut.shots} shots looked at)` : ''}.`] });
+  const des = spec.design;
+  if (des) {
+    const bits = [
+      des.accent ? `Its words and shapes are ${des.accent}` : '',
+      des.pages >= 0.12 ? `full-screen pages cover ${Math.round(des.pages * 100)}% of it (${(des.pageColors || []).join(', ')})` : '',
+      des.card >= 0.25 ? 'the video sits in a rounded card on black' : '',
+    ].filter(Boolean);
+    rows.push({ id: 'design', found: bits.length > 0, label: 'Design (colour, pages, frame)',
+      detail: [bits.length ? `${bits.join('; ')}.` : 'Plain: no coloured words, no full-screen pages.', ...(des.accentHex ? [{ swatch: des.accentHex }] : [])] });
+  }
   rows.push({ id: 'colour', found: true, label: 'Colour', detail: [`The closest of the app’s looks: ${spec.picture?.preset || 'natural'}.`] });
   rows.push({ id: 'music', found: snd.music && snd.music !== 'none', label: 'Music',
     detail: [snd.music && snd.music !== 'none' ? `A music bed under the voice: ${snd.music}${snd.bpm ? `, ${snd.bpm} bpm` : ''}. The app composes its own in that mood and tempo (not the same song).` : 'None heard (the sound drops away between words).'] });
