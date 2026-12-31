@@ -1,4 +1,4 @@
-# Creator OS 5.4.0
+# Creator OS 5.5.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,41 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.5: every caption word on the beat of your voice
+
+Whisper writes the right words but its word times are rough: it times a word from where it was
+"looking" while writing it, so captions lit up late, and a word could stretch over a pause. Now
+every word is lined up with your voice, letter by letter, by a second on-device model (Meta's MMS
+forced aligner, which hears letters every 20 ms in English, Tagalog and 1,100 other languages).
+
+Measured in the browser on your test recording, against the same aligner at full size:
+
+| | Whisper's own times | Lined up with your voice |
+| --- | --- | --- |
+| How far a word's start is off (median) | 142 ms (up to 1.5 s) | 8 ms |
+| Word starts within 50 ms | 10% | 90% |
+| Word starts within 100 ms | 39% | 95% |
+
+On seven clips of English, Tagalog and Taglish (622 words), word starts went from 115 ms off
+(median) to 10 ms, with 91% within 50 ms.
+
+- **Captions light up when you say the word**, not a beat later, in every caption style, the
+  preview and the MP4 (each word within half a frame of its start).
+- **Captions are exactly the words in the transcript**, in order, none dropped or doubled (checked
+  through cut edits: every word left in the edit is in a caption once).
+- **Cuts at pauses fit the voice.** At a pause, a word's end is where your voice really stops (a
+  held “s” is kept), and the next starts where it comes back, so a cut doesn't clip a word.
+- **Words the word checker fixes are timed too**, from the sound, not spread over the old
+  words' times.
+- **Videos transcribed before are lined up** the next time you make them: quick (about half the
+  length of the video), and your words, fixed ones included, stay exactly as they were.
+- It's a one-time download of about 320 MB (Settings → On-device AI → Download for offline
+  includes it). If it can't load, the words keep Whisper's times and the app says so.
+
+What it can't do: line up a word that isn't what you said. If Whisper misheard a word, the wrong
+word is timed to the sound of the right one. Numbers written as digits (“2000”) have no letters to
+line up, so they're placed between the words around them. Check the words before you post.
 
 ## New in 5.4: transcription you can trust in English, Tagalog and Taglish
 
@@ -461,9 +496,9 @@ Measured on a so-so phone connection (150 ms a request, 200 KB/s) and a 4-core c
 ## Honest limits
 
 - **Claude needs your Anthropic API key and an internet connection, and is billed to your Anthropic account.** A reference explanation sends the measurements, up to 12 small JPEG frames and the transcript. Directing sends the transcript with measured facts and up to 16 frames (384 px JPEG) from your recording. The key is stored in this browser and goes only to `api.anthropic.com`. Without a key, everything else works and Claude features stay hidden behind a Settings link.
-- **Cuts are measured, not guessed, but retakes are found from words.** Retake detection compares sentences in the transcript, so a reworded retake it can't match is kept (Claude, when on, catches more). Cut points are only as good as Whisper's word timings, which are snapped to measured pauses and quiet moments.
+- **Cuts are measured, not guessed, but retakes are found from words.** Retake detection compares sentences in the transcript, so a reworded retake it can't match is kept (Claude, when on, catches more). Cut points follow the word times, which are lined up with your voice (about 9 word starts in 10 within 50 ms); a word Whisper misheard is still timed, but to the sound of what was really said.
 - **Claude sees samples, not the whole video.** Claims are tied to the frames and numbers it was given. Check them against the video.
-- **On-device models download once:** Whisper large turbo is about 1.1 GB, the default on computers (small about 250 MB, the default on phones; base 80 MB, tiny 45 MB), CLIP about 90 MB, and there is a 26 MB WASM runtime. They come from Hugging Face and are then cached. Large turbo needs a few GB of memory and takes about 3 s per second of video on 4 cores; a computer that runs out of memory uses small instead.
+- **On-device models download once:** Whisper large turbo is about 1.1 GB, the default on computers (small about 250 MB, the default on phones; base 80 MB, tiny 45 MB), the word-timing model (MMS forced aligner) about 320 MB, CLIP about 90 MB, and there is a 26 MB WASM runtime. They come from Hugging Face and are then cached. Large turbo needs a few GB of memory and takes about 3 s per second of video on 4 cores; a computer that runs out of memory uses small instead.
 - **Transcription quality is Whisper's.** About 1 word in 8 of Tagalog and 1 in 25 of English is still wrong (names, numbers, mumbled words), and noisy speech gets misheard more. Fix captions on the timeline before posting.
 - **Sync is to your own Supabase project.** You create it and run `supabase/schema.sql` once. Large files are limited by your Supabase plan's upload size and storage. Concurrent edits to the same item on two devices are not merged: the one synced last wins. Search indexes (CLIP) and thumbnails are rebuilt per device rather than synced.
 - **Renders get AAC sound everywhere.** Desktop Chrome has no AAC encoder, so its renders are encoded with Opus and then the sound alone is re-encoded to AAC with ffmpeg.wasm (the picture is copied untouched). If that step fails, the Opus file is kept and the render report says so.

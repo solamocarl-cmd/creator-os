@@ -42,6 +42,16 @@ export async function asrModel() {
   return ASR_MODELS.some((m) => m.id === saved) ? saved : best;
 }
 
+// The word-timing version: transcripts without it have Whisper's own word times (typically
+// 150 ms late, up to 1.5 s) and are lined up with the sound the next time a video is made
+// (quick: the words, and any you fixed, stay as they are).
+export const ALIGN_V = 1;
+
+/** Whether a saved transcript's words still have Whisper's own times (not lined up with the sound). */
+export function untimedTranscript(t) {
+  return !!t?.words?.length && !(t.exact >= ALIGN_V);
+}
+
 /** Whether a saved transcript is from the older, less accurate transcription (and nobody fixed it since). */
 export function staleTranscript(t) {
   return !!t?.words?.length && !(t.asrV >= ASR_V) && !t.checked && !t.fixed;
@@ -153,12 +163,23 @@ export async function transcriptsFor(assetIds) {
   return m;
 }
 
-export async function transcribeBlob(blob, { model = ASR_BEST, language = null, q = null } = {}, onProgress = () => {}) {
+// Progress over the steps of a transcription: reading the sound, downloading the speech model,
+// hearing the words, then (downloading the word-timing model and) lining them up.
+function stepProgress(onProgress) {
+  let heard = false;
+  return (p) => {
+    if (p.stage !== 'download') heard = true;
+    const f = p.stage === 'download' ? (heard ? 0.9 + p.fraction * 0.04 : 0.15 + p.fraction * 0.25)
+      : p.stage === 'align' ? 0.94 + p.fraction * 0.06
+        : 0.4 + p.fraction * 0.5;
+    onProgress(f, p.message);
+  };
+}
+
+export async function transcribeBlob(blob, { model = ASR_BEST, language = null, q = null, exact = true } = {}, onProgress = () => {}) {
   onProgress(0.02, 'Reading the sound');
   const audio = await decodeSpeech(blob, (f) => onProgress(0.02 + f * 0.13, 'Reading the sound'));
-  const run = (m, a) => call('transcribe', { audio: a, model: m, language, q }, (p) => {
-    onProgress(p.stage === 'download' ? 0.15 + p.fraction * 0.25 : 0.4 + p.fraction * 0.6, p.message);
-  }, [a.buffer]);
+  const run = (m, a) => call('transcribe', { audio: a, model: m, language, q, exact }, stepProgress(onProgress), [a.buffer]);
   let res;
   let used = model;
   let note = null;
@@ -174,21 +195,41 @@ export async function transcribeBlob(blob, { model = ASR_BEST, language = null, 
     res = await run(ASR_LIGHT, audio);
   }
   const words = cleanWords(res.words);
-  return { words, text: words.map((w) => w.w).join(' '), language: res.language || language || null, detected: res.detected || null, model: used, note };
+  if (exact && !res.aligned && res.alignError) note = [note, `Word times are Whisper's own this time (the word-timing model didn't load: ${res.alignError}).`].filter(Boolean).join(' ');
+  return { words, text: words.map((w) => w.w).join(' '), language: res.language || language || null, detected: res.detected || null, model: used, note, aligned: res.aligned || 0 };
+}
+
+/**
+ * Lines a saved transcript up with the sound (its words, and any you fixed, stay). Much quicker
+ * than transcribing again. Returns the saved transcript.
+ */
+export async function timeTranscript(asset, onProgress = () => {}) {
+  const t = await get('transcripts', asset.id);
+  if (!t?.words?.length) return t;
+  const rec = asset.blobId ? await get('blobs', asset.blobId) : null;
+  if (!rec) throw new Error(`The file for “${asset.title}” isn't stored in this browser.`);
+  onProgress(0.02, 'Reading the sound');
+  const audio = await decodeSpeech(rec.blob, (f) => onProgress(0.02 + f * 0.13, 'Reading the sound'));
+  const res = await call('align', { audio, words: t.words }, (p) => onProgress(p.stage === 'download' ? 0.15 + p.fraction * 0.35 : 0.5 + p.fraction * 0.5, p.message), [audio.buffer]);
+  if (!res.aligned) throw new Error(res.alignError || 'No word could be lined up with the sound.');
+  const words = cleanWords(res.words);
+  const next = { ...t, words, text: words.map((w) => w.w).join(' '), wordCount: words.length, exact: ALIGN_V, aligned: res.aligned, timedAt: now() };
+  await put('transcripts', next);
+  return next;
 }
 
 export async function transcribeAsset(asset, { model = ASR_BEST, language = null } = {}, onProgress = () => {}) {
   const rec = asset.blobId ? await get('blobs', asset.blobId) : null;
   if (!rec) throw new Error(`The file for “${asset.title}” isn't stored in this browser.`);
-  const { words, text, language: heard, detected, model: used, note } = await transcribeBlob(rec.blob, { model, language }, onProgress);
-  const t = { assetId: asset.id, model: used, asrV: ASR_V, language: heard, chosen: language || null, detected, text, words, wordCount: words.length, createdAt: now(), ...(note ? { note } : {}) };
+  const { words, text, language: heard, detected, model: used, note, aligned } = await transcribeBlob(rec.blob, { model, language }, onProgress);
+  const t = { assetId: asset.id, model: used, asrV: ASR_V, language: heard, chosen: language || null, detected, text, words, wordCount: words.length, createdAt: now(), ...(aligned ? { exact: ALIGN_V, aligned } : {}), ...(note ? { note } : {}) };
   await put('transcripts', t);
   return t;
 }
 
 // ---- CLIP footage search --------------------------------------------------------------
 
-// Downloads the speech model and the footage-search model now, for offline use.
+// Downloads the speech model, the word-timing model and the footage-search model now, for offline use.
 export async function prepareModels(model = ASR_BEST, onProgress = () => {}) {
   return call('prepare', { model }, onProgress);
 }

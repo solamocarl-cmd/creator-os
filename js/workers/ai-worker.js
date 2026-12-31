@@ -1,9 +1,12 @@
 // Background worker for on-device models (transformers.js + ONNX Runtime Web):
-// Whisper speech recognition with word timestamps, and CLIP image/text embeddings.
+// Whisper speech recognition, exact word times (the MMS forced aligner), and CLIP image/text
+// embeddings.
 // Models download once from Hugging Face and stay in the browser cache.
 
 import { pickLanguage } from '../asr-lang.js';
-import { pipeline, env, AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage } from '../vendor/transformers.js';
+import { cleanWords } from '../words.js';
+import { ALIGN_MODEL, alignSegments, timesFromLogits, mergeTimes, segmentInput, soundEdges } from '../align.js';
+import { pipeline, env, AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage, AutoModelForCTC, Tensor } from '../vendor/transformers.js';
 
 env.allowLocalModels = false;
 env.backends.onnx.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
@@ -65,7 +68,60 @@ async function languageOdds(asr, seg) {
   return Object.fromEntries(scores.map(([c, v]) => [c, Math.exp(v - max) / sum]));
 }
 
-async function transcribe(id, { audio, model, language, q = null }) {
+// The forced aligner (about 320 MB, 8-bit: on the test clips its word times are within 20 ms of
+// the full-size model's for 95% of words).
+const loadAligner = (id) => get('align', () => AutoModelForCTC.from_pretrained(ALIGN_MODEL, { dtype: 'q8', device: 'wasm', progress_callback: progress(id, 'the word-timing model') }));
+
+/**
+ * Lines the words up with the sound: each word's start and end where its letters are heard.
+ * Returns { words, aligned } (how many words it timed), or Whisper's times with a reason if
+ * the model can't be loaded (offline before it was downloaded).
+ */
+async function alignWords(id, audio, words) {
+  const sr = 16000;
+  const total = audio.length / sr;
+  let model;
+  try {
+    model = await loadAligner(id);
+  } catch (e) {
+    return { words, aligned: 0, alignError: e?.message || String(e) };
+  }
+  const times = words.map(() => null);
+  const segs = alignSegments(words, total);
+  // Out of memory or any other failure part way: the words keep Whisper's times.
+  try {
+    await alignAll(id, model, audio, words, segs, times, total);
+  } catch (e) {
+    return { words, aligned: 0, alignError: e?.message || String(e) };
+  }
+  const out = mergeTimes(words, times);
+  const aligned = out.filter((w) => w.a).length;
+  return { words: soundEdges(out, audio).map(({ w, s, e }) => ({ w, s, e })), aligned };
+}
+
+async function alignAll(id, model, audio, words, segs, times, total) {
+  const sr = 16000;
+  for (let k = 0; k < segs.length; k++) {
+    const seg = segs[k];
+    const x = segmentInput(audio, seg);
+    if (x.length < sr * 0.1) continue;
+    const { logits } = await model({ input_values: new Tensor('float32', x, [1, x.length]) });
+    const [, T, V] = logits.dims;
+    const span = { ...seg, to: seg.from + x.length / sr };
+    timesFromLogits(words.slice(seg.first, seg.last + 1), span, logits.data, T, V).forEach((t, j) => {
+      times[seg.first + j] = t;
+    });
+    logits.dispose?.();
+    self.postMessage({ id, type: 'progress', stage: 'align', fraction: (k + 1) / segs.length, message: `Lining up every word with your voice (${Math.round(seg.to)} of ${Math.round(total)} s)` });
+  }
+}
+
+// Exact times for words already written (a transcript from before, with any words you fixed).
+async function align(id, { audio, words }) {
+  return alignWords(id, audio, cleanWords(words));
+}
+
+async function transcribe(id, { audio, model, language, q = null, exact = true }) {
   const asr = await loadAsr(id, model, q);
   const sr = 16000;
   const total = audio.length / sr;
@@ -124,7 +180,14 @@ async function transcribe(id, { audio, model, language, q = null }) {
     if (last && !(kept && speechAfter(start + end + 0.3))) break;
     start += kept ? Math.max(1, end) : KEEP;
   }
-  return { words: words.filter((w) => w.w), text: words.map((w) => w.w).join(' '), language: language || null, detected };
+  let heard = cleanWords(words);
+  let timing = { aligned: 0 };
+  if (exact && heard.length) {
+    self.postMessage({ id, type: 'progress', stage: 'align', fraction: 0, message: 'Lining up every word with your voice' });
+    timing = await alignWords(id, audio, heard);
+    heard = timing.words;
+  }
+  return { words: heard, text: heard.map((w) => w.w).join(' '), language: language || null, detected, aligned: timing.aligned, alignError: timing.alignError || null };
 }
 
 const CLIP_MODEL = 'Xenova/clip-vit-base-patch32';
@@ -176,11 +239,12 @@ async function embedTexts(id, { texts }) {
 // offline later. Loads them too, which proves the download is whole.
 async function prepare(id, { model }) {
   if (model) await loadAsr(id, model);
+  await loadAligner(id);
   await clipParts(id);
   return { ok: true };
 }
 
-const handlers = { transcribe, embedImages, embedTexts, prepare };
+const handlers = { transcribe, align, embedImages, embedTexts, prepare };
 
 self.onmessage = (e) => {
   const { id, op, args } = e.data;

@@ -19,7 +19,7 @@ import { buildSoundtrack } from './soundtrack-build.js';
 import { MOODS } from './soundtrack.js';
 import { checkTimeline } from './timeline.js';
 import { analyzeAsset, grabFramesAt } from './media.js';
-import { transcribeAsset, asrModel, staleTranscript } from './ai-local.js';
+import { transcribeAsset, asrModel, staleTranscript, untimedTranscript, timeTranscript } from './ai-local.js';
 import { hasClaudeKey, directEdit, directorFrameTimes, writePostCaption, writeHeadlines } from './ai-claude.js';
 import { renderInBrowser, saveBrowserRender } from './render-browser.js';
 import { findRetakes, joinWords, cleanWords } from './words.js';
@@ -56,10 +56,25 @@ async function prepare(asset, step) {
   const lookNotes = [];
   const listen = (async () => {
     // A transcript from the older, less accurate transcription is heard again.
-    const stale = staleTranscript(await get('transcripts', asset.id));
-    const words = stale ? null : await alignedTranscript(asset.id);
+    const saved = await get('transcripts', asset.id);
+    const stale = staleTranscript(saved);
     let heard = null;
     let failed = null;
+    let timed = false;
+    // A transcript with Whisper's own word times: lined up with the sound (the words stay).
+    if (!stale && untimedTranscript(saved) && asset.blobId) {
+      step('transcribe', 'running', 'Lining up every word with your voice');
+      try {
+        await runJob({ station: 'script', type: 'transcribe', label: `Time the words of ${asset.title}` }, (u) => timeTranscript(asset, (f, m) => {
+          u(f * 100, m);
+          step('transcribe', 'running', m, f);
+        }).then((t) => ({ summary: `Lined up ${t.aligned} of ${t.wordCount} words` })));
+        timed = true;
+      } catch (e) {
+        listenNotes.push(`Word times are Whisper's own (they could not be lined up with your voice: ${e.message}).`);
+      }
+    }
+    const words = stale ? null : await alignedTranscript(asset.id);
     if (!words && asset.hasAudio !== false) {
       step('transcribe', 'running', 'Listening (the speech model downloads once)');
       try {
@@ -79,7 +94,7 @@ async function prepare(asset, step) {
       }
     }
     const LANG = { tl: 'Tagalog / Taglish', en: 'English', es: 'Spanish' };
-    step('transcribe', 'done', words ? 'Already transcribed' : failed ? `No captions this time: ${failed}` : `Transcribed${heard ? ` (heard ${LANG[heard] || heard})` : ''}`);
+    step('transcribe', 'done', words ? (timed ? 'Already transcribed · every word lined up with your voice' : 'Already transcribed') : failed ? `No captions this time: ${failed}` : `Transcribed${heard ? ` (heard ${LANG[heard] || heard})` : ''}`);
   })();
   const look = (async () => {
     // The face finder's pictures come from the measuring pass when there is one.
@@ -298,6 +313,11 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
         return { ...out, summary: wordsDid(out) };
       });
       did('words', wordsDid(r));
+      // The fixed words, timed from the sound too.
+      if (r.applied?.length && !r.already && asset.blobId) {
+        step('edit', 'running', 'Lining up the fixed words with your voice');
+        await timeTranscript(asset).catch((e) => notesOut.push(`The fixed words keep the old words' times (${e.message}).`));
+      }
       words = (await alignedTranscript(asset.id)) || words;
     } catch (e) {
       did('words', `didn't run (${e.message})`, true);

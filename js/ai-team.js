@@ -45,8 +45,11 @@ export async function checkTranscript(asset, { title = '' } = {}) {
   if (!list.length) throw new Error('No sentences to check.');
   const res = await askClaude({ system: WORDS_SYSTEM, content: [{ type: 'text', text }], schema: WORDS_SCHEMA, effort: 'low' });
   const fx = applyWordFixes(t.words, res.data.fixes);
+  // Fixed words have the old words' times (spread out when the count changed): the transcript
+  // is lined up with the sound again (timeTranscript) before captions are made.
+  const { exact, aligned, ...base } = t;
   await put('transcripts', {
-    ...t,
+    ...(fx.applied.length ? base : t),
     words: fx.words,
     text: fx.text,
     wordCount: fx.words.length,
