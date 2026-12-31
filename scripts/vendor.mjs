@@ -1,14 +1,17 @@
 // Bundles third-party libraries into js/vendor so the app runs offline with no CDN.
 // Run after `npm install`: node scripts/vendor.mjs
 import { build } from 'esbuild';
-import { mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 const root = new URL('..', import.meta.url).pathname;
 const out = `${root}js/vendor/`;
-rmSync(out, { recursive: true, force: true });
+// Everything here is rebuilt, except the face detector (js/vendor/mediapipe, added by hand).
+const KEEP = new Set(['mediapipe']);
+const kept = existsSync(`${out}VERSIONS.json`) ? JSON.parse(readFileSync(`${out}VERSIONS.json`, 'utf8')) : {};
+if (existsSync(out)) for (const f of readdirSync(out)) if (!KEEP.has(f)) rmSync(out + f, { recursive: true, force: true });
 mkdirSync(`${out}ort`, { recursive: true });
 
 const entries = {
-  'transformers.js': "export { pipeline, env, AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage } from '@huggingface/transformers';",
+  'transformers.js': "export { pipeline, env, AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage, AutoModelForCTC, Tensor } from '@huggingface/transformers';",
   'anthropic.js': "export { default } from '@anthropic-ai/sdk';",
   'supabase.js': "export { createClient } from '@supabase/supabase-js';",
 };
@@ -58,5 +61,6 @@ const versions = {};
 for (const p of ['mediabunny', '@huggingface/transformers', '@anthropic-ai/sdk', '@supabase/supabase-js', 'onnxruntime-web', '@ffmpeg/ffmpeg', '@ffmpeg/core', '@ffmpeg/core-mt']) {
   versions[p] = JSON.parse(readFileSync(`${root}node_modules/${p}/package.json`, 'utf8')).version;
 }
+for (const k of ['@mediapipe/tasks-vision', 'blaze_face_short_range']) if (kept[k]) versions[k] = kept[k];
 writeFileSync(`${out}VERSIONS.json`, JSON.stringify(versions, null, 2) + '\n');
 console.log('vendored', versions);

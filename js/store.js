@@ -239,10 +239,12 @@ export async function blueprintSuggestions(blueprintId) {
   return (await byIndex('suggestions', 'blueprintId', blueprintId)).sort((a, b) => a.order - b.order);
 }
 
-// Transcript words snapped to the measured pauses (when the file was measured).
+// Transcript words snapped to the measured pauses (when the file was measured). Words lined up
+// with the sound already have exact times, and stay as they are.
 export async function alignedTranscript(assetId) {
   const t = assetId ? await get('transcripts', assetId) : null;
   if (!t?.words?.length) return null;
+  if (t.exact) return t.words;
   const an = await get('analyses', assetId);
   return an?.silences?.length ? alignToSilences(t.words, an.silences) : t.words;
 }

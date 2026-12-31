@@ -4,7 +4,7 @@
 
 import { h, toast, fmtAgo, fmtBytes, progressBar, dialog, download, chip } from '../ui.js';
 import { getMeta, all } from '../store.js';
-import { ASR_MODELS, asrModel } from '../ai-local.js';
+import { ASR_MODELS, asrModel, bigDevice } from '../ai-local.js';
 import { makeFullBackup, restoreFullBackup, readBackupHeader, backupSummary, lastBackupAt, markBackedUp, backupDue, BACKUP_EXT } from '../backup.js';
 import { protectStorage, storageStatus, offlineReady, prepareOffline } from '../safety.js';
 import { runJob } from '../jobs.js';
@@ -79,7 +79,7 @@ export async function safetyPanel(rerender = () => {}) {
         busy(false);
         paint();
       }
-    } }, off() ? 'Download again' : 'Get ready for offline (about 250 MB, once)'),
+    } }, off() ? 'Download again' : `Get ready for offline (about ${bigDevice() ? '1.6 GB' : '800 MB'}, once)`),
   };
   const off = () => offlineReady();
 
