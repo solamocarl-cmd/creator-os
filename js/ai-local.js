@@ -11,8 +11,8 @@ import { cleanWords } from './words.js';
 export const ASR_BEST = 'onnx-community/whisper-large-v3-turbo_timestamped';
 export const ASR_LIGHT = 'onnx-community/whisper-small_timestamped';
 export const ASR_MODELS = [
-  { id: ASR_BEST, label: 'Whisper large turbo · about 760 MB, once · most accurate (English, Tagalog, Taglish)' },
-  { id: ASR_LIGHT, label: 'Whisper small · about 250 MB · lighter, gets more Tagalog words wrong' },
+  { id: ASR_BEST, label: 'Whisper large turbo · about 1.1 GB, once · most accurate (English, Tagalog, Taglish), slower' },
+  { id: ASR_LIGHT, label: 'Whisper small · about 250 MB · about 4× faster, gets more words wrong (accented English, Tagalog)' },
   { id: 'onnx-community/whisper-base_timestamped', label: 'Whisper base · about 80 MB · faster, less accurate' },
   { id: 'onnx-community/whisper-tiny_timestamped', label: 'Whisper tiny · about 45 MB · faster on phones' },
 ];
@@ -22,14 +22,24 @@ export const ASR_MODELS = [
 export const ASR_V = 2;
 
 /** The speech model to use: the one chosen in Settings, with the old default moved up once. */
+// A computer (not a phone or tablet) with the memory for the large model (about 1.1 GB).
+export function bigDevice(nav = globalThis.navigator) {
+  if (!nav) return true;
+  const mobile = nav.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || '');
+  return !mobile && (nav.deviceMemory ?? 8) >= 6;
+}
+
+/** The speech model to use: the one you chose, else the large one on a computer, small on a phone. */
 export async function asrModel() {
   const saved = await getMeta('asrModel', null);
-  if (saved === ASR_LIGHT && !(await getMeta('asrModelMoved', false))) {
+  const best = bigDevice() ? ASR_BEST : ASR_LIGHT;
+  // Had the old default (small) on a computer: moved up once (you can choose small again).
+  if (saved === ASR_LIGHT && best === ASR_BEST && !(await getMeta('asrModelMoved', false))) {
     await setMeta('asrModelMoved', true);
     await setMeta('asrModel', ASR_BEST);
     return ASR_BEST;
   }
-  return ASR_MODELS.some((m) => m.id === saved) ? saved : ASR_BEST;
+  return ASR_MODELS.some((m) => m.id === saved) ? saved : best;
 }
 
 /** Whether a saved transcript is from the older, less accurate transcription (and nobody fixed it since). */

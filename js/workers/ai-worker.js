@@ -89,6 +89,20 @@ async function transcribe(id, { audio, model, language, q = null }) {
   // at the seams). A window keeps the words that end by 28.5 s; the rest are heard again whole.
   const WIN = 30;
   const KEEP = 28.5;
+  // Whether someone still speaks after `from` (s): a tenth of it louder than a quiet room.
+  const speechAfter = (from) => {
+    const a = audio.subarray(Math.floor(from * sr));
+    const n = Math.floor(sr * 0.05);
+    let loud = 0;
+    let frames = 0;
+    for (let i = 0; i + n <= a.length; i += n) {
+      let e = 0;
+      for (let j = i; j < i + n; j++) e += a[j] * a[j];
+      if (Math.sqrt(e / n) > 0.02) loud++;
+      frames++;
+    }
+    return frames >= 20 && loud / frames > 0.1;
+  };
   for (let start = 0; start < total;) {
     const seg = audio.subarray(Math.floor(start * sr), Math.min(audio.length, Math.floor((start + WIN) * sr)));
     if (seg.length < sr * 0.3) break;
@@ -105,7 +119,9 @@ async function transcribe(id, { audio, model, language, q = null }) {
       kept++;
     }
     self.postMessage({ id, type: 'progress', stage: 'run', fraction: Math.min(1, (start + (last ? WIN : Math.max(1, end))) / total), message: `Transcribing ${Math.min(Math.round(start + WIN), Math.round(total))} of ${Math.round(total)} s` });
-    if (last) break;
+    // Whisper sometimes stops before the end of the last window: if there is still speech after
+    // the last word it wrote, it listens again from there (a lost last sentence, before).
+    if (last && !(kept && speechAfter(start + end + 0.3))) break;
     start += kept ? Math.max(1, end) : KEEP;
   }
   return { words: words.filter((w) => w.w), text: words.map((w) => w.w).join(' '), language: language || null, detected };

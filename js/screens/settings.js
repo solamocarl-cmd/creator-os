@@ -136,7 +136,7 @@ async function localAiPanel() {
   showCache().catch(() => {});
   return h('section', { class: 'panel', id: 'settings-local-ai' },
     h('h2', { class: 'panel-title' }, 'On-device AI'),
-    h('p', { class: 'muted small' }, 'Transcription (Whisper) and visual footage search (CLIP) run inside this browser. Your video never leaves the device. Each model downloads once and then works offline: the speech model is about 760 MB (the most accurate for English, Tagalog and Taglish; on a phone that runs out of memory the lighter one is used instead), footage search about 150 MB.'),
+    h('p', { class: 'muted small' }, 'Transcription (Whisper) and visual footage search (CLIP) run inside this browser. Your video never leaves the device. Each model downloads once and then works offline: on a computer the speech model is the large one, about 1.1 GB (the most accurate for English, Tagalog and Taglish; on a 4-core computer it takes about 3 s for each second of video, so a 10-minute video about half an hour); on a phone, or if it runs out of memory, the small one (about 250 MB, about 4× faster, more words wrong). Footage search is about 150 MB.'),
     h('div', { class: 'form' },
       h('div', { class: 'row-2' }, field('Transcription model', asr), field('Spoken language', lang, 'Automatic and Tagalog / Taglish keep English words in English when you mix them. “English only” writes everything in English, so pick it only if you never speak Tagalog.')),
       cacheInfo,

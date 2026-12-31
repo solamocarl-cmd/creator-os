@@ -463,13 +463,23 @@ export function applyTemplate(timeline, t, rate) {
     return true;
   };
   let animations = 0;
+  // The ending's place is kept for it: the point animations stop before it (the last point's
+  // used to run into it and push the Follow out).
+  let endSlot = null;
+  if (t.end && addonById(t.end)) {
+    const cta = caps.clips.find((c) => c.role === 'cta');
+    const d = Math.min(Math.round(addonById(t.end).sec * fps), total);
+    const s = cta ? cta.start : Math.max(0, total - d);
+    endSlot = { s, d: Math.min(d, total - s) };
+  }
   for (const c of chapters()) {
     const m = c.beat != null ? t.markers?.[c.beat] : null;
     const addon = m ? m.addon : t.point;
     if (!addon) continue;
     const a = addonById(addon);
     const s = c.start + F(0.35);
-    const d = Math.min(c.duration - F(0.35), Math.round(a.sec * fps * (a.end === 'hold' ? 2 : 1)));
+    let d = Math.min(c.duration - F(0.35), Math.round(a.sec * fps * (a.end === 'hold' ? 2 : 1)));
+    if (endSlot && s < endSlot.s) d = Math.min(d, endSlot.s - s);
     const place = addon === 'confetti' ? null : BESIDE_CARD;
     if (add(addon, s, d, place, `The template’s ${a.label.toLowerCase()} on “${c.text}”.`)) animations++;
   }
@@ -481,12 +491,9 @@ export function applyTemplate(timeline, t, rate) {
     const s = t.start === 'countdown' && first && first.start - d >= titleEnd ? first.start - d : F(0.3);
     if (add(t.start, s, d, null, `The template opens with ${a.label.toLowerCase()}.`)) animations++;
   }
-  if (t.end) {
+  if (endSlot) {
     const a = addonById(t.end);
-    const cta = caps.clips.find((c) => c.role === 'cta');
-    const d = Math.min(Math.round(a.sec * fps), total);
-    const s = cta ? cta.start : Math.max(0, total - d);
-    if (add(t.end, s, Math.min(d, total - s), null, `The template ends with ${a.label.toLowerCase()}.`)) animations++;
+    if (add(t.end, endSlot.s, endSlot.d, null, `The template ends with ${a.label.toLowerCase()}.`)) animations++;
   }
   for (const tr of tl.tracks) tr.clips.sort((a, b) => a.start - b.start);
   return { timeline: tl, added: { cards, animations } };

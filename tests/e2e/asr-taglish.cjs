@@ -7,7 +7,7 @@ const fs = require('fs');
 //  - Tagalog (Google FLEURS, read Filipino speech) with no sentence lost between windows,
 //  - Tagalog and English mixed in one clip: the English stays English, the Tagalog Tagalog.
 // Fixtures (gitignored): mine-taglish.mp4, asr-tl1.m4a, asr-mix1.m4a and asr-refs.json.
-// The model (about 760 MB) is kept in a browser profile so it downloads once (ASR_PROFILE).
+// The model (about 1.1 GB) is kept in a browser profile so it downloads once (ASR_PROFILE).
 const URL = process.env.APP_URL || 'http://localhost:8000/';
 const FIX = path.join(__dirname, 'fixtures');
 const PROFILE = process.env.ASR_PROFILE || path.join(__dirname, 'out', 'asr-profile');
@@ -32,6 +32,9 @@ function wer(r, h) {
   // As on a phone that has opened the app before: the offline worker controls the page, which
   // makes it cross-origin isolated, so the speech model runs on every core.
   await page.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 60000 });
+  // The app's own files fresh (a profile kept for the model holds the app from its last run; the
+  // downloaded model stays).
+  await page.evaluate(async () => { for (const k of await caches.keys()) if (k.startsWith('creator-os-v')) await caches.delete(k); });
   await page.reload();
   const iso = await page.evaluate(() => ({ iso: self.crossOriginIsolated, cores: navigator.hardwareConcurrency }));
   check(iso.iso, `the page is cross-origin isolated (${iso.cores} cores)`);
@@ -53,11 +56,16 @@ function wer(r, h) {
     check(e <= limits[f], `${f}: ${(e * 100).toFixed(1)}% of words wrong (at most ${limits[f] * 100}%)`);
     check(res.ordered && res.n > 10, `${f}: ${res.n} words with timings in order`);
     if (f === 'mine-taglish.mp4') {
-      check(res.language === 'en', `English with a Filipino accent is written in English (${res.language})`);
+      // English or Tagalog mode: the large model keeps English words in English either way.
+      check(['en', 'tl'].includes(res.language) && !/\b(wala|ang|ng|mga)\b/i.test(res.text), `English with a Filipino accent comes out in English words (${res.language} mode)`);
       check(/so whether you win/i.test(res.text) && /quote/i.test(res.text), 'it hears “so whether you win” and “quote”, not “wala you win” and “code”');
     }
     if (f === 'asr-tl1.m4a') check(/manlalangoy/i.test(res.text), 'the sentence at the window seam is kept (“ang manlalangoy…”)');
-    if (f === 'asr-mix1.m4a') check(/if you win it pushes you/i.test(norm(res.text).join(' ')) && /selyo/i.test(res.text), 'mixed: the English stays English and the Tagalog Tagalog');
+    if (f === 'asr-mix1.m4a') {
+      const t = norm(res.text).join(' ');
+      check(/it pushes you/.test(t) && /sometimes we win and sometimes we lose/.test(t) && /selyo/.test(t) && /gumagamit ka ng satellite/.test(t), 'mixed: the English stays English and the Tagalog Tagalog');
+      check(/the person you become/.test(t), 'mixed: the last sentence, after the first window, is kept');
+    }
   }
   await ctx.close();
   console.log(fails.length ? `\nFAILED (${fails.length}):\n- ${fails.join('\n- ')}` : '\nPASS: transcription in English, Tagalog and Taglish');

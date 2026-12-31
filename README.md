@@ -21,16 +21,20 @@ Your library lives in your browser. Video only leaves the device when you turn o
 Measured on Google's FLEURS Filipino recordings, English said with a Filipino accent, and clips
 that switch between the two, in the browser, still free and on the device:
 
-| | Words wrong before | Now |
+| | Words wrong before (small model) | Now (large model, in the browser) |
 | --- | --- | --- |
-| Tagalog | about 1 in 3 | about 1 in 8 (most of the rest are spelling variants: *kanya / kaniya*) |
-| English with a Filipino accent | 11% (“wala you win”, “I hear this code”) | 4% (“so whether you win”, “I hear this quote”) |
-| English and Tagalog mixed | n/a | about 1 in 8 |
+| Tagalog | about 1 in 3 | about 1 in 9 (10.9%; much of the rest is spelling variants: *kanya / kaniya*) |
+| English with a Filipino accent | 11% (“So wala you win”, “I hear this code”) | 6% (“So whether you win”, “I hear this quote”) |
+| English and Tagalog mixed in one clip | its last sentence could be lost | all of it kept, 26% wrong on a hard test clip (a Swedish name, and “thus the hard work matters” heard as “does the heart matter”) |
 
-- **A bigger, better speech model is the default**: Whisper large turbo (about 760 MB, downloaded
-  once, then offline). If you had the old default (small), you're moved up once; you can still
-  choose small in Settings → On-device AI. A phone that runs out of memory uses small instead and
-  says so.
+- **A bigger, better speech model is the default on a computer**: Whisper large turbo (about
+  1.1 GB, downloaded once, then offline). If you had the old default (small), you're moved up
+  once. Phones and tablets keep the small one (about 250 MB); a computer that runs out of memory
+  uses small instead and says so. Either can be chosen in Settings → On-device AI.
+- **It is slower, and that's the price of getting the words right.** On a 4-core computer the
+  large model took about 70 s for a 25 s clip (about 3 s per second of video, so roughly half an
+  hour for a 10-minute video; faster with more cores). The small one took 18 s, but wrote “So wala
+  you win” and “I hear this code” for “So whether you win” and “I hear this quote”.
 - **Taglish comes out as you say it.** Whisper writes one language per window: told "English" it
   translates your Tagalog into English, told "Tagalog" it keeps your English words in English. So
   whenever Tagalog is heard at all (checked at the start, middle and end of a long video), it
@@ -38,6 +42,8 @@ that switch between the two, in the browser, still free and on the device:
   Taglish" in Settings no longer turns plain English into Tagalog spelling.
 - **No more lost sentences.** Whisper hears 30 s at a time; each window now starts where the last
   whole word ended, so nothing falls between two windows (a whole sentence could go missing before).
+  And when Whisper stops early at the end while you're still talking, it listens again from the
+  last word it wrote.
 - **Videos transcribed before are heard again** the next time you make them (unless the word
   checker already fixed them).
 
@@ -64,6 +70,12 @@ browser's memory, then copied it, and a long one ran out. Now:
 
 It takes time: here a minute of 1080×1920 HEVC took about 95 s to convert (faster with more cores,
 in Chrome or Edge). Keep the tab open while it works.
+
+### Also fixed
+
+- **Templates keep their ending.** With every point heard (the better speech model hears “myth” and
+  “fact” each time), the last point's animation ran into the end and pushed the Follow out. The
+  ending's place is now kept for it.
 
 ### A preview for every editing style
 
@@ -451,7 +463,7 @@ Measured on a so-so phone connection (150 ms a request, 200 KB/s) and a 4-core c
 - **Claude needs your Anthropic API key and an internet connection, and is billed to your Anthropic account.** A reference explanation sends the measurements, up to 12 small JPEG frames and the transcript. Directing sends the transcript with measured facts and up to 16 frames (384 px JPEG) from your recording. The key is stored in this browser and goes only to `api.anthropic.com`. Without a key, everything else works and Claude features stay hidden behind a Settings link.
 - **Cuts are measured, not guessed, but retakes are found from words.** Retake detection compares sentences in the transcript, so a reworded retake it can't match is kept (Claude, when on, catches more). Cut points are only as good as Whisper's word timings, which are snapped to measured pauses and quiet moments.
 - **Claude sees samples, not the whole video.** Claims are tied to the frames and numbers it was given. Check them against the video.
-- **On-device models download once:** Whisper large turbo is about 760 MB (small about 250 MB, base 80 MB, tiny 45 MB), CLIP about 90 MB, and there is a 26 MB WASM runtime. They come from Hugging Face and are then cached. Large turbo needs a few GB of memory; a phone that runs out uses small instead.
+- **On-device models download once:** Whisper large turbo is about 1.1 GB, the default on computers (small about 250 MB, the default on phones; base 80 MB, tiny 45 MB), CLIP about 90 MB, and there is a 26 MB WASM runtime. They come from Hugging Face and are then cached. Large turbo needs a few GB of memory and takes about 3 s per second of video on 4 cores; a computer that runs out of memory uses small instead.
 - **Transcription quality is Whisper's.** About 1 word in 8 of Tagalog and 1 in 25 of English is still wrong (names, numbers, mumbled words), and noisy speech gets misheard more. Fix captions on the timeline before posting.
 - **Sync is to your own Supabase project.** You create it and run `supabase/schema.sql` once. Large files are limited by your Supabase plan's upload size and storage. Concurrent edits to the same item on two devices are not merged: the one synced last wins. Search indexes (CLIP) and thumbnails are rebuilt per device rather than synced.
 - **Renders get AAC sound everywhere.** Desktop Chrome has no AAC encoder, so its renders are encoded with Opus and then the sound alone is re-encoded to AAC with ffmpeg.wasm (the picture is copied untouched). If that step fails, the Opus file is kept and the render report says so.

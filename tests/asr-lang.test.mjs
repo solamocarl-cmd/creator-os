@@ -38,3 +38,12 @@ test('old transcripts are heard again unless someone fixed them', () => {
   assert.equal(staleTranscript({ words: [] }), false);
   assert.equal(staleTranscript(null), false);
 });
+
+test('the large speech model on a computer, the small one on a phone', async () => {
+  const { bigDevice } = await import('../js/ai-local.js');
+  assert.equal(bigDevice({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130', deviceMemory: 8 }), true);
+  assert.equal(bigDevice({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605' }), true);
+  assert.equal(bigDevice({ userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/130 Mobile', deviceMemory: 8 }), false);
+  assert.equal(bigDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' }), false);
+  assert.equal(bigDevice({ userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130', deviceMemory: 4 }), false);
+});
