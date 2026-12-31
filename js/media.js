@@ -234,7 +234,16 @@ export async function importFile(file, { role = 'broll', title, tags = [], descr
     if (probe.video) Object.assign(asset, { codec: probe.video.codec, rotation: probe.video.rotation });
   }
   Object.assign(asset, await readVideoFacts(source, asset, probe, (p, m) => onProgress(converted ? 50 + p / 2 : p, m)));
-  await put('blobs', { id: blobId, blob: source });
+  // The converted video can be bigger than the file you picked: check the room again.
+  if (converted) await roomFor(source.size);
+  try {
+    await put('blobs', { id: blobId, blob: source });
+  } catch (e) {
+    if (e?.name === 'QuotaExceededError' || /quota/i.test(e?.message || '')) {
+      throw new Error(`There isn't room in this browser to keep “${asset.title}” (${(source.size / 1e9).toFixed(1)} GB). In a private or incognito window the browser keeps very little: open the app in a normal window. Otherwise back up and remove old footage in Settings → Safe and ready, then try again.`);
+    }
+    throw e;
+  }
   if (asset.previewUnsupported) {
     await put('assets', asset);
     onProgress(100, asset.convertError ? 'Saved, but the picture will be black here' : 'Saved without preview');

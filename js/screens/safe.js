@@ -4,7 +4,7 @@
 
 import { h, toast, fmtAgo, fmtBytes, progressBar, dialog, download, chip } from '../ui.js';
 import { getMeta, all } from '../store.js';
-import { ASR_MODELS } from '../ai-local.js';
+import { ASR_MODELS, asrModel } from '../ai-local.js';
 import { makeFullBackup, restoreFullBackup, readBackupHeader, backupSummary, lastBackupAt, markBackedUp, backupDue, BACKUP_EXT } from '../backup.js';
 import { protectStorage, storageStatus, offlineReady, prepareOffline } from '../safety.js';
 import { runJob } from '../jobs.js';
@@ -66,7 +66,7 @@ export async function safetyPanel(rerender = () => {}) {
     offline: () => h('button', { class: 'btn btn-small', id: 'safe-offline', onclick: async () => {
       busy(true);
       try {
-        const model = await getMeta('asrModel', ASR_MODELS[0].id);
+        const model = await asrModel();
         await runJob({ station: 'script', type: 'offline', label: 'Get ready for offline' }, (u) => prepareOffline({ model, appVersion: APP_VERSION, onProgress: (f, m) => {
           progress(f, m);
           u(f * 100, m);

@@ -1,4 +1,4 @@
-# Creator OS 5.3.1
+# Creator OS 5.4.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,63 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.4: transcription you can trust in English, Tagalog and Taglish
+
+Measured on Google's FLEURS Filipino recordings, English said with a Filipino accent, and clips
+that switch between the two, in the browser, still free and on the device:
+
+| | Words wrong before | Now |
+| --- | --- | --- |
+| Tagalog | about 1 in 3 | about 1 in 8 (most of the rest are spelling variants: *kanya / kaniya*) |
+| English with a Filipino accent | 11% (“wala you win”, “I hear this code”) | 4% (“so whether you win”, “I hear this quote”) |
+| English and Tagalog mixed | n/a | about 1 in 8 |
+
+- **A bigger, better speech model is the default**: Whisper large turbo (about 760 MB, downloaded
+  once, then offline). If you had the old default (small), you're moved up once; you can still
+  choose small in Settings → On-device AI. A phone that runs out of memory uses small instead and
+  says so.
+- **Taglish comes out as you say it.** Whisper writes one language per window: told "English" it
+  translates your Tagalog into English, told "Tagalog" it keeps your English words in English. So
+  whenever Tagalog is heard at all (checked at the start, middle and end of a long video), it
+  writes in Tagalog mode, and only clearly all-English speech in English mode. Choosing "Tagalog /
+  Taglish" in Settings no longer turns plain English into Tagalog spelling.
+- **No more lost sentences.** Whisper hears 30 s at a time; each window now starts where the last
+  whole word ended, so nothing falls between two windows (a whole sentence could go missing before).
+- **Videos transcribed before are heard again** the next time you make them (unless the word
+  checker already fixed them).
+
+It isn't perfect, and no transcription is: names, numbers and mumbled words still come out wrong
+sometimes. Check the captions before you post (tap a caption on the timeline to fix it).
+
+### Long videos import
+
+A 5 to 20 minute phone video (HEVC, the kind that plays sound over a black picture) used to
+convert slowly, then stop and vanish: the converter held the whole converted video in the
+browser's memory, then copied it, and a long one ran out. Now:
+
+- **Over two minutes, it converts a minute at a time** and puts the pieces back together as it
+  goes, so the converter never holds more than a minute. Every frame keeps its exact time and the
+  sound is the original's (tested: a 3-minute HEVC video, 5,400 of 5,400 frames, each within
+  0.00 ms of its time, all 8,439 sound packets; a 10-minute one imports start to finish).
+- **The converted file is smaller**: capped at 12 Mbps (plenty for 1080p), so a 20-minute video
+  stays under about 2 GB to store.
+- **It never just disappears.** If the converter goes silent for two minutes it is stopped, and
+  the Make screen says what went wrong and what to do (close other tabs, or export as H.264). Not
+  enough room says so too, including the case of a private or incognito window, where the browser
+  keeps very little.
+- The percentage counts the whole video, not each piece.
+
+It takes time: here a minute of 1080×1920 HEVC took about 95 s to convert (faster with more cores,
+in Chrome or Edge). Keep the tab open while it works.
+
+### A preview for every editing style
+
+Each card in the **Editing style library** (Reference Lab) now plays a short sample in that
+style: its captions and key words, its title, its full-screen pages, its frame and colour, and its
+pace (the picture cuts and punches in as often as the style does). Styles that keep text to a
+minimum show only the line that matters. **Play the previews on** one of your own videos to see
+the style on you. Only the previews on screen play; tap one to pause it.
 
 ## New in 5.3.1: copying a designer reference copies its look
 
@@ -394,8 +451,8 @@ Measured on a so-so phone connection (150 ms a request, 200 KB/s) and a 4-core c
 - **Claude needs your Anthropic API key and an internet connection, and is billed to your Anthropic account.** A reference explanation sends the measurements, up to 12 small JPEG frames and the transcript. Directing sends the transcript with measured facts and up to 16 frames (384 px JPEG) from your recording. The key is stored in this browser and goes only to `api.anthropic.com`. Without a key, everything else works and Claude features stay hidden behind a Settings link.
 - **Cuts are measured, not guessed, but retakes are found from words.** Retake detection compares sentences in the transcript, so a reworded retake it can't match is kept (Claude, when on, catches more). Cut points are only as good as Whisper's word timings, which are snapped to measured pauses and quiet moments.
 - **Claude sees samples, not the whole video.** Claims are tied to the frames and numbers it was given. Check them against the video.
-- **On-device models download once:** Whisper base is about 80 MB, Whisper tiny about 45 MB, CLIP about 90 MB, and there is a 26 MB WASM runtime. They come from Hugging Face and are then cached. First transcription of a 17 s clip took about 35 s in a headless desktop browser; expect slower on older phones (use Whisper tiny there).
-- **Transcription quality is Whisper's.** Robotic or noisy speech gets misheard. Set the spoken language in Settings and fix captions on the timeline.
+- **On-device models download once:** Whisper large turbo is about 760 MB (small about 250 MB, base 80 MB, tiny 45 MB), CLIP about 90 MB, and there is a 26 MB WASM runtime. They come from Hugging Face and are then cached. Large turbo needs a few GB of memory; a phone that runs out uses small instead.
+- **Transcription quality is Whisper's.** About 1 word in 8 of Tagalog and 1 in 25 of English is still wrong (names, numbers, mumbled words), and noisy speech gets misheard more. Fix captions on the timeline before posting.
 - **Sync is to your own Supabase project.** You create it and run `supabase/schema.sql` once. Large files are limited by your Supabase plan's upload size and storage. Concurrent edits to the same item on two devices are not merged: the one synced last wins. Search indexes (CLIP) and thumbnails are rebuilt per device rather than synced.
 - **Renders get AAC sound everywhere.** Desktop Chrome has no AAC encoder, so its renders are encoded with Opus and then the sound alone is re-encoded to AAC with ffmpeg.wasm (the picture is copied untouched). If that step fails, the Opus file is kept and the render report says so.
 - **Ready posts and ideas stay on this device.** They're in backups but not in cloud sync (your Supabase schema only accepts the earlier record types). Sharing straight to an app needs a phone (or a browser with a share sheet); on a computer, Share downloads the MP4 and copies the caption.

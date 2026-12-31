@@ -323,8 +323,10 @@ export async function renderMake(view) {
     importing.textContent = how === 'record' ? 'Saving your take…' : 'Adding your video…';
     drop.disabled = recBtn.disabled = true;
     try {
-      const [a] = await importFiles([f], 'source', null, (file, pct, m) => (importing.textContent = `${m || 'Adding'} (${Math.round(pct)}%)`));
-      if (!a) throw new Error('That video could not be added. Try another file, or record one here.');
+      let why = null;
+      const [a] = await importFiles([f], 'source', (x, err) => { if (err) why = err; }, (file, pct, m) => (importing.textContent = `${m || 'Adding'} (${Math.round(pct)}%)`));
+      // Say why, so a video never just disappears.
+      if (!a) throw new Error(`That video could not be added${why?.message ? `: ${why.message}` : '.'} Try another file, or record one here.`);
       chosen = a;
       recordings.unshift(a);
       importing.textContent = '';

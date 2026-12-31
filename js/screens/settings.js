@@ -5,13 +5,13 @@ import { h, field, select, toast, fmtAgo, progressBar, dialog } from '../ui.js';
 import { getMeta, setMeta, all } from '../store.js';
 import { CLAUDE_MODELS, hasClaudeKey, claudeKeyState, setClaudeKey, testClaudeKey } from '../ai-claude.js';
 import { TEAM, DEFAULT_ABOUT } from '../team.js';
-import { ASR_MODELS } from '../ai-local.js';
+import { ASR_MODELS, asrModel } from '../ai-local.js';
 import { motionChoice, setMotion, deviceReducesMotion } from '../motion.js';
 import { safetyPanel } from './safe.js';
 import { cloudConfig, setCloudConfig, cloudUser, sendSignInCode, verifySignInCode, signOut, runSync, describeCounts, syncStatus } from '../cloud.js';
 
 const LANGUAGES = [
-  ['', 'Detect automatically'], ['tagalog', 'Tagalog / Taglish'], ['english', 'English'], ['spanish', 'Spanish'], ['portuguese', 'Portuguese'], ['french', 'French'],
+  ['', 'Detect automatically (English, Tagalog, Taglish…)'], ['tagalog', 'Tagalog / Taglish'], ['english', 'English only'], ['spanish', 'Spanish'], ['portuguese', 'Portuguese'], ['french', 'French'],
   ['german', 'German'], ['italian', 'Italian'], ['dutch', 'Dutch'], ['japanese', 'Japanese'], ['korean', 'Korean'], ['chinese', 'Chinese'],
   ['hindi', 'Hindi'], ['arabic', 'Arabic'], ['russian', 'Russian'], ['turkish', 'Turkish'], ['polish', 'Polish'],
 ];
@@ -116,7 +116,7 @@ async function teamPanel(keyState) {
 }
 
 async function localAiPanel() {
-  const asr = select(ASR_MODELS.map((m) => [m.id, m.label]), await getMeta('asrModel', ASR_MODELS[0].id), { id: 'asr-model' });
+  const asr = select(ASR_MODELS.map((m) => [m.id, m.label]), await asrModel(), { id: 'asr-model' });
   const lang = select(LANGUAGES, (await getMeta('asrLanguage', null)) || '', { id: 'asr-language' });
   asr.onchange = async () => {
     await setMeta('asrModel', asr.value);
@@ -136,9 +136,9 @@ async function localAiPanel() {
   showCache().catch(() => {});
   return h('section', { class: 'panel', id: 'settings-local-ai' },
     h('h2', { class: 'panel-title' }, 'On-device AI'),
-    h('p', { class: 'muted small' }, 'Transcription (Whisper) and visual footage search (CLIP) run inside this browser. Your video never leaves the device. Each model downloads once (about 45 to 150 MB) and then works offline.'),
+    h('p', { class: 'muted small' }, 'Transcription (Whisper) and visual footage search (CLIP) run inside this browser. Your video never leaves the device. Each model downloads once and then works offline: the speech model is about 760 MB (the most accurate for English, Tagalog and Taglish; on a phone that runs out of memory the lighter one is used instead), footage search about 150 MB.'),
     h('div', { class: 'form' },
-      h('div', { class: 'row-2' }, field('Transcription model', asr), field('Spoken language', lang, 'Setting it avoids wrong guesses on short clips.')),
+      h('div', { class: 'row-2' }, field('Transcription model', asr), field('Spoken language', lang, 'Automatic and Tagalog / Taglish keep English words in English when you mix them. “English only” writes everything in English, so pick it only if you never speak Tagalog.')),
       cacheInfo,
       autoConvertField(),
       h('div', { class: 'actions' },

@@ -3,11 +3,17 @@
 // closest to) and in the editor (pick the video's style; the editor's notes follow it).
 
 import { h, toast, select } from '../ui.js';
-import { activeDna, saveDnaVersion, listProjects, saveProject } from '../store.js';
+import { activeDna, saveDnaVersion, listProjects, saveProject, listAssets } from '../store.js';
 import { state } from '../state.js';
 import { EDIT_STYLES, STYLE_GROUPS, MINE, styleById, styleOf, styleDoes, styleLook, matchStyles, styleFromReference, colourFromPixels, designerFor, onDesigner } from '../edit-styles.js';
 import { CAPTION_STYLES } from '../look.js';
-import { frameUrl } from '../db.js';
+import { frameUrl, blobUrl } from '../db.js';
+import { TemplatePreview } from '../template-preview.js';
+import { stylePreviewSpec } from '../style-preview.js';
+
+// The previews playing in the library on screen (one library at a time).
+let livePreviews = new Map();
+let liveSeen = null;
 import { styleFromSpec } from '../team.js';
 
 // Your own styles (copied from references), kept in your Editing DNA.
@@ -42,6 +48,32 @@ export async function styleLibraryPanel() {
   if (own.length) group = MINE[0];
   const projects = (await listProjects({ includeArchived: false })).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const head = h('p', { class: 'small', id: 'style-mine', 'aria-live': 'polite' });
+  // Each style plays a short sample in its look and pace: over a stand-in, or one of your videos.
+  for (const pv of livePreviews.values()) pv.destroy();
+  liveSeen?.disconnect();
+  livePreviews = new Map();
+  const previews = livePreviews;
+  const brandLook = (await activeDna())?.prefs?.look || {};
+  const videos = (await listAssets()).filter((a) => a.kind === 'video' && a.blobId && a.role === 'source').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 8);
+  let bgUrl = null;
+  const bgSel = h('select', { id: 'style-bg', 'aria-label': 'Play the style previews on' },
+    h('option', { value: '' }, 'A stand-in (you talking)'),
+    ...videos.map((v) => h('option', { value: v.id }, `My video: ${v.title}`)));
+  bgSel.disabled = !videos.length;
+  bgSel.addEventListener('change', async () => {
+    const v = videos.find((x) => x.id === bgSel.value);
+    bgUrl = v ? await blobUrl(v.blobId) : null;
+    for (const pv of previews.values()) pv.useVideo(bgUrl);
+  });
+  // Only the previews you can see play.
+  const seen = (liveSeen = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const pv = previews.get(e.target.dataset.style);
+      if (!pv || pv.held) continue;
+      if (e.isIntersecting && e.intersectionRatio > 0.5) pv.play();
+      else pv.pause();
+    }
+  }, { threshold: [0, 0.5, 0.9] }));
   const tabs = h('div', { class: 'style-tabs', role: 'tablist' });
   const grid = h('div', { class: 'style-grid', id: 'style-grid' });
 
@@ -62,6 +94,8 @@ export async function styleLibraryPanel() {
     }, label)));
   }
   function paintGrid() {
+    for (const pv of previews.values()) pv.destroy();
+    previews.clear();
     grid.replaceChildren(...(group === MINE[0] ? own : EDIT_STYLES.filter((s) => s.group === group)).map(card));
   }
   function card(s) {
@@ -78,7 +112,29 @@ export async function styleLibraryPanel() {
       await saveProject(p);
       toast(`“${p.title}” is now in the ${s.name} style. Open it: the editor’s notes show what to change, and “Apply the style” does it.`, 'ok', 8000, { label: 'Open the timeline', run: () => state.openProject(p.id, 'timeline') });
     });
-    return h('article', { class: `style-card${on ? ' on' : ''}`, dataset: { style: s.id } },
+    const canvas = h('canvas', { class: 'tpl-canvas', width: 270, height: 480 });
+    let pv = null;
+    try {
+      pv = new TemplatePreview(canvas, null, { spec: stylePreviewSpec(s, { brandLook }) });
+      if (bgUrl) pv.useVideo(bgUrl);
+      previews.set(s.id, pv);
+    } catch (e) {
+      console.warn('style preview', s.id, e);
+    }
+    // Tap to pause or play it.
+    const screen = h('button', { type: 'button', class: 'tpl-screen style-screen', 'aria-label': `Preview of ${s.name}: tap to pause or play`, onclick: () => {
+      if (!pv) return;
+      if (pv.playing) {
+        pv.pause();
+        pv.held = true;
+      } else {
+        pv.held = false;
+        pv.play();
+      }
+      screen.classList.toggle('paused', !pv.playing);
+    } }, canvas, h('span', { class: 'tpl-play', 'aria-hidden': 'true' }, '⏯'));
+    const el = h('article', { class: `style-card${on ? ' on' : ''}`, dataset: { style: s.id } },
+      screen,
       h('h3', null, s.name),
       h('p', { class: 'small' }, s.what),
       h('p', { class: 'small style-sub' }, 'The app does'),
@@ -89,6 +145,8 @@ export async function styleLibraryPanel() {
         h('button', { type: 'button', class: `btn btn-small${on ? ' btn-primary' : ''}`, 'aria-pressed': String(on), dataset: { pick: s.id }, onclick: () => pick(on ? null : s) }, on ? 'My style ✓' : 'Make it my style'),
         use,
         s.mine ? h('button', { type: 'button', class: 'btn btn-small btn-ghost', dataset: { remove: s.id }, onclick: () => removeOwn(s) }, 'Delete') : null));
+    seen.observe(el);
+    return el;
   }
   async function removeOwn(s) {
     own = own.filter((x) => x.id !== s.id);
@@ -112,7 +170,7 @@ export async function styleLibraryPanel() {
   return h('section', { class: 'panel', id: 'style-library' },
     h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, 'Editing style library')),
     h('p', { class: 'muted small' }, 'Your own styles (copied from a reference above) and 21 styles short videos are edited in. Each one says what the app does for it (the pace, the pause cuts, the punch-ins, the captions, the colour, the music) and, plainly, what it can’t do, so you know what to film or add yourself. Measure a reference above and the app tells you which styles it is closest to.'),
-    head, tabs, grid);
+    head, h('label', { class: 'small tpl-bg-label' }, 'Play the previews on ', bgSel), tabs, grid);
 }
 
 /** For a measured reference: the three closest styles, with a button to make one yours. */

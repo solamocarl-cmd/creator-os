@@ -100,17 +100,30 @@ export class TemplatePreview {
    * canvas: where it plays. template: from templates.js. brandAccent: your colour (else the
    * template's own). onTime(sec, total): called each frame it draws.
    */
-  constructor(canvas, template, { brandAccent = null, onTime = null } = {}) {
+  constructor(canvas, template, { brandAccent = null, onTime = null, spec = null } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.t = template;
-    this.look = { ...DEFAULT_LOOK, emojis: false, ...templateLook(template, { brandAccent }) };
-    if (brandAccent) this.look.accent = brandAccent;
-    const p = previewTimeline(template, RATE);
-    this.timeline = p.timeline;
-    this.total = p.totalSec;
-    this.shots = p.shots;
-    this.sec = posterSec(template, RATE);
+    if (spec) {
+      // Anything else that plays like a template: an editing style (style-preview.js).
+      this.look = { ...DEFAULT_LOOK, ...spec.look };
+      this.timeline = spec.timeline;
+      this.total = spec.total;
+      this.shots = spec.shots;
+      this.zoomTo = spec.zoom;
+      this.push = spec.push;
+      this.niche = spec.niche;
+      this.sec = spec.poster;
+    } else {
+      this.look = { ...DEFAULT_LOOK, emojis: false, ...templateLook(template, { brandAccent }) };
+      if (brandAccent) this.look.accent = brandAccent;
+      const p = previewTimeline(template, RATE);
+      this.timeline = p.timeline;
+      this.total = p.totalSec;
+      this.shots = p.shots;
+      this.niche = template.niche;
+      this.sec = posterSec(template, RATE);
+    }
     this.playing = false;
     this.video = null;
     this.onTime = onTime;
@@ -159,12 +172,12 @@ export class TemplatePreview {
     // Wide and close in turn on each point, with a slow push in.
     let k = 0;
     while (k + 1 < this.shots.length && this.shots[k + 1] <= sec) k++;
-    const zoom = (k % 2 ? 1.16 : 1) + Math.min(0.05, (sec - this.shots[k]) * 0.012);
+    const zoom = (k % 2 ? (this.zoomTo || 1.16) : 1) + Math.min(0.05, (sec - this.shots[k]) * (this.push ?? 0.012));
     ctx.translate(W / 2, H * 0.42);
     ctx.scale(zoom, zoom);
     ctx.translate(-W / 2, -H * 0.42);
     ctx.filter = pictureFilter(this.look.picture);
-    if (!(this.video && cover(ctx, W, H, this.video))) standIn(ctx, W, H, this.t.niche, sec);
+    if (!(this.video && cover(ctx, W, H, this.video))) standIn(ctx, W, H, this.niche, sec);
     ctx.filter = 'none';
     const warm = this.look.picture?.warmth || 0;
     if (warm) {

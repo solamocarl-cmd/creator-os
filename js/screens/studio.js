@@ -5,7 +5,7 @@ import { claudeKeyState } from '../ai-claude.js';
 import { createStudio } from '../studio.js';
 import { listProjects, listBlueprints, blueprintSuggestions, importRenderReport, getMeta, all } from '../store.js';
 import { analyzeAsset } from '../media.js';
-import { transcribeAsset, ASR_MODELS } from '../ai-local.js';
+import { transcribeAsset, ASR_MODELS, asrModel } from '../ai-local.js';
 import { importFiles } from './footage.js';
 import { addLinkReference } from '../links.js';
 import { openTapper } from './tapper.js';
@@ -190,7 +190,7 @@ export async function renderStudio(view) {
     if (st.id === 'script') {
       scene.react(st.id, 'I WILL LISTEN!', 'yes');
       const assets = await importFiles(media, 'source', (_a, err) => err && failed(st)(err));
-      const model = await getMeta('asrModel', ASR_MODELS[0].id);
+      const model = await asrModel();
       const language = await getMeta('asrLanguage', null);
       for (const a of assets) {
         if (a.kind === 'video' && a.hasAudio === false) {

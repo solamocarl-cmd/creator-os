@@ -2,15 +2,40 @@
 // Nothing leaves the device; the models download once from Hugging Face.
 
 import { get, put, byIndex, delMany, uid, now } from './db.js';
+import { getMeta, setMeta } from './store.js';
 import { cleanWords } from './words.js';
 
-// Small is the default: on Tagalog and Taglish it gets most words right where base garbles
-// them (captions, cuts and retakes all follow the words). About 3–4× slower than base.
+// Large turbo is the default. Measured on Filipino speech (Google's FLEURS) and Filipino-accented
+// English: about 12% of words wrong, against 30% for small (which wrote "wala you win" for
+// "so whether you win"). Captions, cuts and retakes all follow the words.
+export const ASR_BEST = 'onnx-community/whisper-large-v3-turbo_timestamped';
+export const ASR_LIGHT = 'onnx-community/whisper-small_timestamped';
 export const ASR_MODELS = [
-  { id: 'onnx-community/whisper-small_timestamped', label: 'Whisper small · about 250 MB · most accurate (best for Tagalog and Taglish)' },
+  { id: ASR_BEST, label: 'Whisper large turbo · about 760 MB, once · most accurate (English, Tagalog, Taglish)' },
+  { id: ASR_LIGHT, label: 'Whisper small · about 250 MB · lighter, gets more Tagalog words wrong' },
   { id: 'onnx-community/whisper-base_timestamped', label: 'Whisper base · about 80 MB · faster, less accurate' },
   { id: 'onnx-community/whisper-tiny_timestamped', label: 'Whisper tiny · about 45 MB · faster on phones' },
 ];
+
+// The transcription version: transcripts from before it (the small model, windows that could
+// drop a sentence at a seam) are heard again the next time a video is made.
+export const ASR_V = 2;
+
+/** The speech model to use: the one chosen in Settings, with the old default moved up once. */
+export async function asrModel() {
+  const saved = await getMeta('asrModel', null);
+  if (saved === ASR_LIGHT && !(await getMeta('asrModelMoved', false))) {
+    await setMeta('asrModelMoved', true);
+    await setMeta('asrModel', ASR_BEST);
+    return ASR_BEST;
+  }
+  return ASR_MODELS.some((m) => m.id === saved) ? saved : ASR_BEST;
+}
+
+/** Whether a saved transcript is from the older, less accurate transcription (and nobody fixed it since). */
+export function staleTranscript(t) {
+  return !!t?.words?.length && !(t.asrV >= ASR_V) && !t.checked && !t.fixed;
+}
 
 let worker = null;
 let seq = 0;
@@ -118,21 +143,35 @@ export async function transcriptsFor(assetIds) {
   return m;
 }
 
-export async function transcribeBlob(blob, { model = ASR_MODELS[0].id, language = null } = {}, onProgress = () => {}) {
+export async function transcribeBlob(blob, { model = ASR_BEST, language = null, q = null } = {}, onProgress = () => {}) {
   onProgress(0.02, 'Reading the sound');
   const audio = await decodeSpeech(blob, (f) => onProgress(0.02 + f * 0.13, 'Reading the sound'));
-  const res = await call('transcribe', { audio, model, language }, (p) => {
+  const run = (m, a) => call('transcribe', { audio: a, model: m, language, q }, (p) => {
     onProgress(p.stage === 'download' ? 0.15 + p.fraction * 0.25 : 0.4 + p.fraction * 0.6, p.message);
-  }, [audio.buffer]);
+  }, [a.buffer]);
+  let res;
+  let used = model;
+  let note = null;
+  try {
+    res = await run(model, model === ASR_LIGHT ? audio : audio.slice());
+  } catch (e) {
+    // A phone without the memory for the large model: the lighter one instead, said so.
+    if (model === ASR_LIGHT || !/memory|alloc|abort|stopped|worker|wasm/i.test(e.message || '')) throw e;
+    if (worker) worker.terminate();
+    worker = null;
+    used = ASR_LIGHT;
+    note = 'This device ran out of memory for the large speech model, so the lighter one was used (more Tagalog words may be wrong). Check the captions.';
+    res = await run(ASR_LIGHT, audio);
+  }
   const words = cleanWords(res.words);
-  return { words, text: words.map((w) => w.w).join(' '), language: res.language || language || null, detected: res.detected || null };
+  return { words, text: words.map((w) => w.w).join(' '), language: res.language || language || null, detected: res.detected || null, model: used, note };
 }
 
-export async function transcribeAsset(asset, { model = ASR_MODELS[0].id, language = null } = {}, onProgress = () => {}) {
+export async function transcribeAsset(asset, { model = ASR_BEST, language = null } = {}, onProgress = () => {}) {
   const rec = asset.blobId ? await get('blobs', asset.blobId) : null;
   if (!rec) throw new Error(`The file for “${asset.title}” isn't stored in this browser.`);
-  const { words, text, language: heard, detected } = await transcribeBlob(rec.blob, { model, language }, onProgress);
-  const t = { assetId: asset.id, model, language: heard, chosen: language || null, detected, text, words, wordCount: words.length, createdAt: now() };
+  const { words, text, language: heard, detected, model: used, note } = await transcribeBlob(rec.blob, { model, language }, onProgress);
+  const t = { assetId: asset.id, model: used, asrV: ASR_V, language: heard, chosen: language || null, detected, text, words, wordCount: words.length, createdAt: now(), ...(note ? { note } : {}) };
   await put('transcripts', t);
   return t;
 }
@@ -140,7 +179,7 @@ export async function transcribeAsset(asset, { model = ASR_MODELS[0].id, languag
 // ---- CLIP footage search --------------------------------------------------------------
 
 // Downloads the speech model and the footage-search model now, for offline use.
-export async function prepareModels(model = ASR_MODELS[0].id, onProgress = () => {}) {
+export async function prepareModels(model = ASR_BEST, onProgress = () => {}) {
   return call('prepare', { model }, onProgress);
 }
 

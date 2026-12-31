@@ -1,6 +1,6 @@
 import { h, chip, emptyState, field, select, dialog, confirmDialog, fmtBytes, toast, download, progressBar } from '../ui.js';
 import { listAssets, assetUsage, put, getMeta } from '../store.js';
-import { transcribeAsset, getTranscript, indexAssetFrames, embedTexts, assetEmbeddings, ASR_MODELS } from '../ai-local.js';
+import { transcribeAsset, getTranscript, indexAssetFrames, embedTexts, assetEmbeddings, ASR_MODELS, asrModel } from '../ai-local.js';
 import { rankByVector, confidentMatches } from '../semantic.js';
 import { sentences } from '../words.js';
 import { importFile, deleteAsset, analyzeAsset } from '../media.js';
@@ -249,7 +249,7 @@ export async function renderFootage(view) {
       }
     };
     const transcribe = runAi('Transcribe', 'script', async (u) => {
-      const model = await getMeta('asrModel', ASR_MODELS[0].id);
+      const model = await asrModel();
       const language = await getMeta('asrLanguage', null);
       const t = await transcribeAsset(a, { model, language }, u);
       return { summary: `Transcribed ${t.wordCount} words` };
