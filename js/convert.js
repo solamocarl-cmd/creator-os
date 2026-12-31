@@ -115,6 +115,161 @@ async function ffmpeg() {
 
 let queue = Promise.resolve();
 
+const PIECE_FROM = 120; // seconds: longer videos are converted in pieces
+const PIECE = 60; // seconds per piece
+const STALL_MS = 120000; // a converter silent this long is stuck
+
+const pictureArgs = () => [
+  '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+  '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '21', '-pix_fmt', 'yuv420p',
+  // Capped at 12 Mbps (plenty for 1080p): a 20-minute video stays under 2 GB to store.
+  '-maxrate', '12M', '-bufsize', '24M',
+  ...(multi ? ['-threads', threads()] : []),
+  '-fps_mode', 'passthrough',
+];
+
+/**
+ * Converts a long video a minute at a time, so the converter never holds more than one minute
+ * of it. Each piece's picture is converted by ffmpeg (from its exact start: every frame whose time
+ * falls in the piece, so none is lost or doubled at a seam), read out and deleted; its frames are
+ * then written into one MP4 at their original times. The sound is copied from the original
+ * untouched when it is AAC (phones), else converted to AAC once (sound alone is small). The MP4
+ * is written as it goes (fragmented MP4, which every browser plays), into a file the browser keeps
+ * on disk rather than in memory. Returns a Blob (video/mp4).
+ */
+async function inPieces(ff, file, input, { durationSec, name, onProgress, log, clock }) {
+  const { Input, BlobSource, ALL_FORMATS, EncodedPacketSink, Output, Mp4OutputFormat, AppendOnlyStreamTarget, EncodedVideoPacketSource, EncodedAudioPacketSource } = await lib();
+  const src = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const parts = [];
+  let pending = [];
+  let pendingBytes = 0;
+  const flush = () => {
+    if (!pending.length) return;
+    parts.push(new Blob(pending));
+    pending = [];
+    pendingBytes = 0;
+  };
+  const target = new AppendOnlyStreamTarget(new WritableStream({
+    write(chunk) {
+      pending.push(chunk.slice());
+      pendingBytes += chunk.byteLength;
+      if (pendingBytes > 16e6) flush();
+    },
+  }));
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 2 }), target });
+  const fail = (why) => new Error(`Couldn't convert “${name}”${why ? `: ${why}` : ''}.`);
+  let audioFile = null;
+  try {
+    const vTrack = await src.getPrimaryVideoTrack();
+    const aTrack = await src.getPrimaryAudioTrack();
+    // Times are kept relative to the start of the file, as ffmpeg's piece starts are.
+    const zero = await src.getFirstTimestamp().catch(() => 0);
+    // The picture's start against the file's (AAC sound starts a few ms early, its padding):
+    // kept, so the sound stays in sync to the sample.
+    const videoAt = Math.max(0, ((await vTrack?.getFirstTimestamp().catch(() => zero)) ?? zero) - zero);
+    const video = new EncodedVideoPacketSource('avc');
+    output.addVideoTrack(video);
+    let audio = null;
+    let audioPackets = null;
+    let audioConfig = null;
+    let audioZero = zero;
+    if (aTrack) {
+      const codec = await aTrack.getCodec();
+      if (codec === 'aac') {
+        audioConfig = await aTrack.getDecoderConfig();
+        audioPackets = new EncodedPacketSink(aTrack).packets();
+      } else {
+        // Not AAC: the sound alone is converted once (a few MB a minute) and copied from that.
+        onProgress(0.02, `Converting the sound of ${name}`);
+        clock.quiet = true;
+        const code = await ff.exec(['-hide_banner', '-nostdin', '-y', '-i', input, '-map', '0:a:0', '-vn', '-c:a', 'aac', '-b:a', '192k', 'sound.m4a']);
+        clock.quiet = false;
+        if (code !== 0) throw fail(log.filter((l) => /error|invalid/i.test(l)).slice(-1)[0]);
+        audioFile = new Input({ source: new BlobSource(new Blob([await ff.readFile('sound.m4a')])), formats: ALL_FORMATS });
+        await ff.deleteFile('sound.m4a').catch(() => {});
+        const t = await audioFile.getPrimaryAudioTrack();
+        audioConfig = await t.getDecoderConfig();
+        audioPackets = new EncodedPacketSink(t).packets();
+        audioZero = 0;
+      }
+      if (audioConfig) {
+        audio = new EncodedAudioPacketSource('aac');
+        output.addAudioTrack(audio);
+      }
+    }
+    await output.start();
+    let videoConfig = null;
+    let audioFirst = true;
+    let nextAudio = null;
+    // The sound up to `until` (seconds), in step with the picture.
+    const soundUntil = async (until) => {
+      if (!audio) return;
+      for (;;) {
+        if (!nextAudio) {
+          const r = await audioPackets.next();
+          if (r.done) return;
+          nextAudio = r.value;
+        }
+        const t = nextAudio.timestamp - audioZero;
+        if (t >= until) return;
+        if (t >= 0) {
+          await audio.add(nextAudio.clone({ timestamp: t }), audioFirst ? { decoderConfig: audioConfig } : undefined);
+          audioFirst = false;
+        }
+        nextAudio = null;
+      }
+    };
+    const pieces = Math.max(1, Math.ceil(durationSec / PIECE));
+    let frames = 0;
+    for (let k = 0; k < pieces; k++) {
+      const start = k * PIECE;
+      const last = k === pieces - 1;
+      const pieceName = `piece${k}.mp4`;
+      clock.from = start;
+      onProgress(0.03 + (0.96 * start) / durationSec, `Converting ${name} so the picture plays: ${Math.round((100 * start) / durationSec)}%`);
+      const code = await ff.exec([
+        '-hide_banner', '-nostdin', '-y',
+        '-ss', String(start), ...(last ? [] : ['-t', String(PIECE)]),
+        '-i', input, '-map', '0:v:0', '-an',
+        ...pictureArgs(),
+        pieceName,
+      ]);
+      if (code !== 0) throw fail(log.filter((l) => /error|invalid|not supported|unknown/i.test(l)).slice(-2).join(' '));
+      const data = await ff.readFile(pieceName);
+      await ff.deleteFile(pieceName).catch(() => {});
+      const piece = new Input({ source: new BlobSource(new Blob([data])), formats: ALL_FORMATS });
+      try {
+        const t = await piece.getPrimaryVideoTrack();
+        if (!t) throw fail(`no picture in part ${k + 1}`);
+        const cfg = await t.getDecoderConfig();
+        // Every piece comes from the same encoder settings, so one decoder setup fits all.
+        if (videoConfig && cfg?.codec !== videoConfig.codec) throw fail('the parts came out different');
+        for await (const p of new EncodedPacketSink(t).packets()) {
+          const at = start + p.timestamp + videoAt;
+          await soundUntil(at + 0.5);
+          await video.add(p.clone({ timestamp: at }), videoConfig ? undefined : { decoderConfig: cfg });
+          videoConfig ||= cfg;
+          frames++;
+        }
+      } finally {
+        piece.dispose?.();
+      }
+    }
+    await soundUntil(Infinity);
+    if (!frames) throw fail('no picture came out');
+    await output.finalize();
+    flush();
+    onProgress(1, 'Converted');
+    return new Blob(parts, { type: 'video/mp4' });
+  } catch (e) {
+    await output.cancel?.().catch(() => {});
+    throw e;
+  } finally {
+    src.dispose?.();
+    audioFile?.dispose?.();
+  }
+}
+
 /**
  * Converts a video file to H.264/AAC MP4 that every browser plays.
  * - Same frames at the same times (no frames dropped or added), so cuts, transcripts and
@@ -134,12 +289,26 @@ async function convert(blob, { durationSec, name, onProgress }) {
   onProgress(0.01, 'Loading the converter (first time only)');
   const ff = await ffmpeg();
   const log = [];
+  // Where ffmpeg's clock starts (a piece of a long video starts part-way), or quiet.
+  const clock = { from: 0, quiet: false };
+  // A converter that has gone silent (out of memory inside, or stuck) is stopped, with a clear
+  // message, rather than leaving the import hanging and the video lost.
+  let heard = Date.now();
+  let stalled = false;
+  const dog = setInterval(() => {
+    if (Date.now() - heard < STALL_MS) return;
+    stalled = true;
+    clearInterval(dog);
+    ffPromise = null;
+    try { ff.terminate(); } catch { /* already gone */ }
+  }, 5000);
   const onLog = ({ message }) => {
+    heard = Date.now();
     log.push(message);
     if (log.length > 60) log.shift();
     const m = /time=(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(message);
-    if (m && durationSec > 0) {
-      const t = +m[1] * 3600 + +m[2] * 60 + +m[3];
+    if (m && durationSec > 0 && !clock.quiet) {
+      const t = clock.from + +m[1] * 3600 + +m[2] * 60 + +m[3];
       onProgress(Math.min(0.99, 0.03 + (0.96 * t) / durationSec), `Converting ${name} so the picture plays: ${Math.round(Math.min(100, (100 * t) / durationSec))}%`);
     }
   };
@@ -157,15 +326,16 @@ async function convert(blob, { durationSec, name, onProgress }) {
       await ff.writeFile(`${dir}/${file.name}`, new Uint8Array(await file.arrayBuffer()));
     }
     const input = `${dir}/${file.name}`;
+    // A long video in one go would be held whole in the converter's memory, then copied out of
+    // it: a 10–20 minute phone video runs the tab out of memory part-way and is lost. Over two
+    // minutes, it is converted a minute at a time and put back together (see inPieces).
+    if (durationSec > PIECE_FROM) return await inPieces(ff, file, input, { durationSec, name, onProgress, log, clock });
     onProgress(0.03, `Converting ${name} so the picture plays`);
     const args = (audio) => [
       '-hide_banner', '-nostdin', '-y',
       '-i', input,
       '-map', '0:v:0', '-map', '0:a:0?',
-      '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '21', '-pix_fmt', 'yuv420p',
-      ...(multi ? ['-threads', threads()] : []),
-      '-fps_mode', 'passthrough',
+      ...pictureArgs(),
       ...audio,
       '-movflags', '+faststart',
       'out.mp4',
@@ -185,6 +355,7 @@ async function convert(blob, { durationSec, name, onProgress }) {
     onProgress(1, 'Converted');
     return new Blob([data], { type: 'video/mp4' });
   } catch (e) {
+    if (stalled) throw new Error(`Converting “${name}” stopped responding (the browser may have run short of memory). Close other tabs and try again, or export it from your phone or editor as H.264 (on iPhone: Settings › Camera › Formats › Most Compatible) and import that.`);
     if (/memory|OOM|abort/i.test(e.message || '')) {
       ffPromise = null; // the engine may be broken now; load a fresh one next time
       try { ff.terminate(); } catch { /* already gone */ }
@@ -197,6 +368,7 @@ async function convert(blob, { durationSec, name, onProgress }) {
     }
     throw e;
   } finally {
+    clearInterval(dog);
     ff.off('log', onLog);
     if (mounted) await ff.unmount(dir).catch(() => {});
     else await ff.deleteFile(`${dir}/${file.name}`).catch(() => {});

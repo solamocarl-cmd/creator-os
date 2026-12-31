@@ -67,6 +67,31 @@ const settle = (page, ms = 500) => page.waitForTimeout(ms);
   }
   check(names.length === 22 && new Set(names).size === 22, `22 styles (${names.join(', ')})`);
   const card = (id) => page.locator(`.style-card[data-style="${id}"]`);
+  // Each style plays a preview: drawn, moving, and different from style to style.
+  await page.click('#style-library [data-group="studio"]');
+  await card('studio-glow').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1500);
+  const shot = () => page.$$eval('#style-grid .style-card canvas', (cs) => cs.map((c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let lit = 0; let sum = 0;
+    for (let i = 0; i < d.length; i += 16) { const v = d[i] + d[i + 1] + d[i + 2]; sum += v * (i + 7); if (v > 60) lit++; }
+    return { lit: lit / (d.length / 16), sum };
+  }));
+  const a1 = await shot();
+  await page.waitForTimeout(1200);
+  const a2 = await shot();
+  check(a1.length === 5 && a1.every((x) => x.lit > 0.02), `a preview on every Designer edits card (${a1.length}, lit ${a1.map((x) => x.lit.toFixed(2)).join(' ')})`);
+  check(a1[0].sum !== a2[0].sum, 'the preview on screen plays (the picture changes)');
+  check(new Set(a1.map((x) => x.sum)).size === a1.length, 'each style’s preview looks different');
+  await card('studio-glow').screenshot({ path: path.join(S, 'style-preview.png') });
+  await card('studio-glow').locator('.style-screen').click();
+  await page.waitForTimeout(300);
+  const p1 = await shot();
+  await page.waitForTimeout(700);
+  const p2 = await shot();
+  const gi = (await page.$$eval('#style-grid .style-card', (c) => c.map((x) => x.dataset.style))).indexOf('studio-glow');
+  check(p2[gi].sum === p1[gi].sum && p2[0].sum !== p1[0].sum && await card('studio-glow').locator('.style-screen.paused').count() === 1, 'tapping a preview pauses it (the others keep playing)');
+  await card('studio-glow').locator('.style-screen').click();
   await page.click('#style-library [data-group="graphics"]');
   const depth = await card('depth-sandwich').textContent();
   check(/can’t cut you out of the picture/.test(depth), 'each style says plainly what the app can’t do (text behind the subject)');

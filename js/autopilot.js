@@ -19,7 +19,7 @@ import { buildSoundtrack } from './soundtrack-build.js';
 import { MOODS } from './soundtrack.js';
 import { checkTimeline } from './timeline.js';
 import { analyzeAsset, grabFramesAt } from './media.js';
-import { transcribeAsset, ASR_MODELS } from './ai-local.js';
+import { transcribeAsset, asrModel, staleTranscript } from './ai-local.js';
 import { hasClaudeKey, directEdit, directorFrameTimes, writePostCaption, writeHeadlines } from './ai-claude.js';
 import { renderInBrowser, saveBrowserRender } from './render-browser.js';
 import { findRetakes, joinWords, cleanWords } from './words.js';
@@ -55,19 +55,22 @@ async function prepare(asset, step) {
   const listenNotes = [];
   const lookNotes = [];
   const listen = (async () => {
-    const words = await alignedTranscript(asset.id);
+    // A transcript from the older, less accurate transcription is heard again.
+    const stale = staleTranscript(await get('transcripts', asset.id));
+    const words = stale ? null : await alignedTranscript(asset.id);
     let heard = null;
     let failed = null;
     if (!words && asset.hasAudio !== false) {
       step('transcribe', 'running', 'Listening (the speech model downloads once)');
       try {
-        const model = await getMeta('asrModel', ASR_MODELS[0].id);
+        const model = await asrModel();
         const language = await getMeta('asrLanguage', null);
         await runJob({ station: 'script', type: 'transcribe', label: `Transcribe ${asset.title}` }, (u) => transcribeAsset(asset, { model, language }, (f, m) => {
           u(f * 100, m);
           step('transcribe', 'running', m, f);
         }).then((t) => {
           heard = t.language;
+          if (t.note) listenNotes.push(t.note);
           return { summary: `Transcribed ${t.wordCount} words` };
         }));
       } catch (e) {
