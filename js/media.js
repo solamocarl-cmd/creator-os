@@ -93,15 +93,17 @@ export async function seek(v, t) {
   await p;
 }
 
-export async function grabFrame(v, width) {
+export async function grabFrame(v, width, { type = 'image/jpeg' } = {}) {
   const ratio = v.videoHeight / v.videoWidth || 9 / 16;
   const w = Math.max(16, Math.round(width));
   const hgt = Math.max(16, Math.round(w * ratio));
   const c = document.createElement('canvas');
   c.width = w;
   c.height = hgt;
-  c.getContext('2d').drawImage(v, 0, 0, w, hgt);
-  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.78));
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high'; // a sharp scale-down keeps small letters readable
+  g.drawImage(v, 0, 0, w, hgt);
+  const blob = await new Promise((r) => c.toBlob(r, type, 0.78));
   return { blob, width: w, height: hgt };
 }
 
@@ -604,7 +606,7 @@ async function measureAudio(blob) {
 }
 
 // JPEG frames straight from the file (for when a <video> element can't play it).
-async function frameGrabber(blob, width) {
+async function frameGrabber(blob, width, type = 'image/jpeg') {
   const M = await import('./vendor/mediabunny.js');
   const input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS });
   const track = await input.getPrimaryVideoTrack();
@@ -618,7 +620,7 @@ async function frameGrabber(blob, width) {
     const r = await sink.getCanvas(base + sec);
     const c = new OffscreenCanvas(w, h);
     if (r) c.getContext('2d').drawImage(r.canvas, 0, 0, w, h);
-    return { blob: await c.convertToBlob({ type: 'image/jpeg', quality: 0.78 }), width: w, height: h };
+    return { blob: await c.convertToBlob({ type, quality: 0.78 }), width: w, height: h };
   };
   grab.close = () => input.dispose();
   return grab;
@@ -626,7 +628,8 @@ async function frameGrabber(blob, width) {
 
 // JPEG frames of a video at the given times (seconds), for Claude to look at.
 // Uses a <video> element when the browser can play the file, otherwise decodes directly.
-export async function grabFramesAt(asset, secs, width = 384) {
+// { type: 'image/png' } keeps every edge exact (for reading small, thin text).
+export async function grabFramesAt(asset, secs, width = 384, { type = 'image/jpeg' } = {}) {
   const rec = asset?.blobId ? await get('blobs', asset.blobId) : null;
   if (!rec?.blob || asset.kind !== 'video') return [];
   let v = null;
@@ -635,8 +638,8 @@ export async function grabFramesAt(asset, secs, width = 384) {
   } catch {}
   const grab = v ? async (sec) => {
     await seek(v, sec);
-    return grabFrame(v, width);
-  } : await frameGrabber(rec.blob, width);
+    return grabFrame(v, width, { type });
+  } : await frameGrabber(rec.blob, width, type);
   try {
     const out = [];
     for (const sec of secs) out.push({ sec, ...(await grab(Math.max(0, Math.min(sec, (asset.durationSec || sec) - 0.05)))) });

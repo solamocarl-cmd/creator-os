@@ -53,7 +53,7 @@ const EDGE = 64; // a luma jump this big, between neighbours, is a letter's edge
  * outline around them), much more than the picture's own rows. Returns
  * [{ y0, y1, x0, x1, h, cy, w }] in pixels, top to bottom.
  */
-export function textBands(frame, L = lumaPlane(frame)) {
+export function textBands(frame, L = lumaPlane(frame), { rowShare = 0.05 } = {}) {
   const { width: W, height: H } = frame;
   const rows = new Float32Array(H);
   for (let y = 0; y < H; y++) {
@@ -63,7 +63,8 @@ export function textBands(frame, L = lumaPlane(frame)) {
     rows[y] = n;
   }
   const base = median([...rows]) || 0;
-  const thr = Math.max(W * 0.05, base * 2.2 + 3);
+  // (rowShare: lower finds a single small word, e.g. captions burned in by an earlier edit.)
+  const thr = Math.max(W * rowShare, base * 2.2 + 3);
   const gap = Math.max(1, Math.round(H * 0.004));
   const runs = [];
   let a = -1;
@@ -299,6 +300,122 @@ export function proofOf(items, n) {
   return pick.map(({ f, b }) => ({ sec: f.sec, x0: r2(b.x0 / f.width), y0: r2(b.y0 / f.height), x1: r2((b.x1 + 1) / f.width), y1: r2((b.y1 + 1) / f.height) }));
 }
 
+/**
+ * The letters' shape, from a sharp frame of captions (box: { x0, y0, x1, y1 }, shares of the
+ * frame): how much thinner the across strokes are than the up strokes (serif faces like Georgia
+ * or Playfair: a quarter to a half; sans faces like Inter, Poppins or Anton: about 0.7 or more), and how far
+ * they lean (italic). Returns { contrast, slant, serif, italic, n } or null when too few letters.
+ */
+export function fontFeatures(frame, box, ink = null) {
+  const { width: W, height: H } = frame;
+  // A little room around the text (the reader's boxes hug it), so letters don't touch the edge.
+  const padY = (box.y1 - box.y0) * 0.45;
+  box = { x0: box.x0 - 0.03, x1: box.x1 + 0.03, y0: box.y0 - padY, y1: box.y1 + padY };
+  const x0 = clamp(Math.floor(box.x0 * W), 0, W - 1);
+  const x1 = clamp(Math.ceil(box.x1 * W), x0 + 1, W);
+  const y0 = clamp(Math.floor(box.y0 * H), 0, H - 1);
+  const y1 = clamp(Math.ceil(box.y1 * H), y0 + 1, H);
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < 20 || h < 12) return null;
+  // The letters: pixels of the captions' colour (ink, as [r, g, b]; white when not known), in
+  // shapes that don't touch the edge of the box (the picture behind runs off it; letters don't).
+  const [ir, ig, ib] = ink || [255, 255, 255];
+  const { data } = frame;
+  const m = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = ((y0 + y) * W + x0 + x) * 4;
+    const d = Math.abs(data[o] - ir) + Math.abs(data[o + 1] - ig) + Math.abs(data[o + 2] - ib);
+    m[y * w + x] = d < 110 ? 1 : 0;
+  }
+  const seenPx = new Uint8Array(w * h);
+  const stack = [];
+  for (let start = 0; start < w * h; start++) {
+    if (!m[start] || seenPx[start]) continue;
+    const comp = [];
+    let edge = false;
+    stack.push(start);
+    seenPx[start] = 1;
+    while (stack.length) {
+      const p0 = stack.pop();
+      comp.push(p0);
+      const x = p0 % w;
+      const y = (p0 / w) | 0;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) edge = true;
+      const next = [x > 0 ? p0 - 1 : -1, x < w - 1 ? p0 + 1 : -1, p0 - w, p0 + w];
+      for (const q0 of next) {
+        if (q0 < 0 || q0 >= w * h || seenPx[q0] || !m[q0]) continue;
+        seenPx[q0] = 1;
+        stack.push(q0);
+      }
+    }
+    if (edge || comp.length < 6) for (const p0 of comp) m[p0] = 0;
+  }
+  // Up strokes: how wide the letters' runs are across a row. Across strokes: how tall they are
+  // down a column (the long runs down a stem are left out).
+  const across = [];
+  const down = [];
+  for (let y = 0; y < h; y++) {
+    let r = 0;
+    for (let x = 0; x <= w; x++) {
+      if (x < w && m[y * w + x]) r++;
+      else { if (r >= 1 && r < h * 0.5) across.push(r); r = 0; }
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let r = 0;
+    for (let y = 0; y <= h; y++) {
+      if (y < h && m[y * w + x]) r++;
+      else { if (r >= 1 && r < h * 0.3) down.push(r); r = 0; }
+    }
+  }
+  if (across.length < 30 || down.length < 30) return null;
+  const q = (xs, p) => { const v = [...xs].sort((a, b) => a - b); return v[Math.min(v.length - 1, Math.floor(p * v.length))]; };
+  const stem = q(across, 0.6);
+  const bar = q(down, 0.3);
+  const contrast = r2(bar / Math.max(1, stem));
+  // The lean: the shear that lines the letters' strokes up best in columns.
+  let bestS = 0;
+  let bestScore = -1;
+  for (let k = -6; k <= 6; k++) {
+    const sh = k * 0.05;
+    const col = new Float64Array(w + h);
+    for (let y = 0; y < h; y++) {
+      const dx = Math.round(sh * (h / 2 - y));
+      for (let x = 0; x < w; x++) if (m[y * w + x]) col[x + dx + Math.floor(h / 2)]++;
+    }
+    let score = 0;
+    for (const c of col) score += c * c;
+    if (score > bestScore) { bestScore = score; bestS = sh; }
+  }
+  const italic = Math.abs(bestS) >= 0.15;
+  // (A light italic serif has thinner stems, so less contrast shows: its lean says it too.)
+  return { contrast, slant: r2(bestS), serif: stem >= 3 && (contrast <= 0.5 || (italic && contrast <= 0.62)), italic, n: across.length };
+}
+
+/** The area text takes over the video, from its boxes: the middle 90% of each edge. */
+export function textArea(items) {
+  if (!items.length) return null;
+  const q = (xs, p) => { const v = [...xs].sort((x, y) => x - y); return v[Math.min(v.length - 1, Math.max(0, Math.round(p * (v.length - 1))))]; };
+  const sh = items.map(({ f, b }) => ({ x0: b.x0 / f.width, y0: b.y0 / f.height, x1: (b.x1 + 1) / f.width, y1: (b.y1 + 1) / f.height }));
+  return { x0: r2(q(sh.map((s) => s.x0), 0.05)), y0: r2(q(sh.map((s) => s.y0), 0.05)), x1: r2(q(sh.map((s) => s.x1), 0.95)), y1: r2(q(sh.map((s) => s.y1), 0.95)) };
+}
+
+/** The share of looks (frame to next frame) where the text's width or lines changed. */
+export function textChanges(items) {
+  const byFrame = new Map();
+  for (const it of items) {
+    const k = it.f.sec;
+    const w = (it.b.x1 - it.b.x0) / it.f.width;
+    byFrame.set(k, Math.max(byFrame.get(k) || 0, w + (it.b.lines || 1) * 10));
+  }
+  const ws = [...byFrame.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+  if (ws.length < 2) return 0;
+  let n = 0;
+  for (let i = 1; i < ws.length; i++) if (Math.abs(ws[i] - ws[i - 1]) > 0.04) n++;
+  return r2(n / (ws.length - 1));
+}
+
 const CAPTION_CENTRE = 0.66; // look.js: captions sit at 66% of the height, moved by captionY
 
 /**
@@ -306,10 +423,10 @@ const CAPTION_CENTRE = 0.66; // look.js: captions sit at 66% of the height, move
  * appLineH(style, font): the height the app's own caption line has at size 1, as a share of
  * the frame (measured by drawing it, ref-reader.js); without it, a typical value.
  */
-export function readText(frames, { appLineH = null } = {}) {
+export function readText(frames, { appLineH = null, minShare = 0.25, rowShare = 0.05 } = {}) {
   const read = frames.map((f) => {
     const L = lumaPlane(f);
-    const blocks = textBlocks(textBands(f, L));
+    const blocks = textBlocks(textBands(f, L, { rowShare }));
     return { ...f, L, blocks };
   });
   const n = read.length || 1;
@@ -317,7 +434,7 @@ export function readText(frames, { appLineH = null } = {}) {
   // The headline: text high up over the opening seconds.
   const early = read.filter((f) => f.sec < 3.2);
   const head = all.find((z) => z.cy < 0.42 && early.length && z.items.filter((it) => it.f.sec < 3.2).length >= Math.max(1, early.length * 0.5));
-  const capZone = all.find((z) => z !== head && z.cy > 0.2 && z.frames >= Math.max(2, n * 0.25)) || null;
+  const capZone = all.find((z) => z !== head && z.cy > 0.2 && z.frames >= Math.max(2, n * minShare)) || null;
   const out = { captions: { onScreen: false }, headline: { onScreen: !!head, evidence: head ? `text near the top (${Math.round(head.cy * 100)}% down) over the first seconds` : 'no text at the top at the start', proof: head ? proofOf(head.items, 1) : [] }, bigWords: 0, notes: [] };
   if (capZone) {
     const items = capZone.items;
@@ -381,6 +498,11 @@ export function readText(frames, { appLineH = null } = {}) {
       outline, keyWords: !!highlight, box: box ? hex(box) : null, words, lines,
       evidence: `text ${Math.round(capZone.cy * 100)}% down in ${capZone.frames} of ${n} frames, about ${words} words at a time${box ? ', on a box' : ''}${stacked ? `, small words over a big one in ${stackH.length} of them` : ''}${highlight ? `, some words in ${highlight}` : ''}`,
       proof: proofOf(items, 3),
+      // Where the caption text sits over the whole video (shares of the picture; the middle 90%
+      // of its boxes), and how often it changes from one look to the next (captions do, a sign
+      // on a wall doesn't).
+      area: textArea(items),
+      changes: textChanges(items),
     };
     // Big words: much taller text than the captions, away from the headline. (In stacked
     // captions the big words are the captions themselves.)
@@ -643,33 +765,57 @@ export function soundOf(samples, rate, cuts = []) {
   const hasMusic = p10 > -52 && p90 - p10 < 22;
   const loud = [...hf].filter((_, k) => db[k] > p90 - 20);
   const bright = median(loud) || 0;
-  // Tempo: how the level's rises repeat (60 to 180 beats a minute).
+  // Tempo: how the level's rises repeat (60 to 180 beats a minute). The level is measured over
+  // 40 ms every 10 ms, its rises smoothed, and read at four sub-steps and added together: the
+  // same song then reads the same tempo wherever the recording happens to start (a file and a
+  // recording of it can start a few ms apart, and 10 ms blocks alone read 80 or 140 from that).
   let bpm = null;
   let beat = 0;
   if (hasMusic) {
-    const on = new Float32Array(n);
-    for (let k = 1; k < n; k++) on[k] = Math.max(0, db[k] - db[k - 1]);
-    const mean = on.reduce((s, v) => s + v, 0) / n;
-    let best = 0;
-    let bestLag = 0;
-    const score = [];
-    for (let lag = Math.round(6000 / 180); lag <= Math.round(6000 / 60); lag++) {
-      let s = 0;
-      for (let k = lag; k < n; k++) s += (on[k] - mean) * (on[k - lag] - mean);
-      score.push(s);
-      if (s > best) {
-        best = s;
-        bestLag = lag;
+    const sq = new Float64Array(samples.length + 1);
+    for (let i = 0; i < samples.length; i++) sq[i + 1] = sq[i] + samples[i] * samples[i];
+    const w = Math.round(rate * 0.04);
+    const step = rate * 0.01;
+    const lag0 = Math.round(6000 / 180);
+    const lag1 = Math.round(6000 / 60);
+    const score = new Array(lag1 - lag0 + 1).fill(0);
+    for (const ph of [0, 0.25, 0.5, 0.75]) {
+      const m = Math.floor((samples.length - w - ph * step) / step);
+      if (m < lag1 + 3) continue;
+      const lv = new Float32Array(m);
+      for (let k = 0; k < m; k++) {
+        const i0 = Math.round(ph * step + k * step);
+        const e = (sq[i0 + w] - sq[i0]) / w;
+        lv[k] = e > 0 ? 10 * Math.log10(e) : -120;
+      }
+      const rise = new Float32Array(m);
+      for (let k = 1; k < m; k++) rise[k] = Math.max(0, lv[k] - lv[k - 1]);
+      const on = new Float32Array(m);
+      for (let k = 1; k < m - 1; k++) on[k] = (rise[k - 1] + 2 * rise[k] + rise[k + 1]) / 4;
+      const mean = on.reduce((t, v) => t + v, 0) / m;
+      for (let lag = lag0; lag <= lag1; lag++) {
+        let x = 0;
+        for (let k = lag; k < m; k++) x += (on[k] - mean) * (on[k - lag] - mean);
+        score[lag - lag0] += x;
       }
     }
+    let best = 0;
+    let bestLag = 0;
+    score.forEach((v, i) => {
+      if (v > best) {
+        best = v;
+        bestLag = lag0 + i;
+      }
+    });
     const avg = score.reduce((s, v) => s + Math.max(0, v), 0) / score.length;
     beat = avg > 0 ? best / avg : 0;
     // The beat, not a slower multiple of it (half time): while half the period still repeats
     // strongly, take it.
-    const lag0 = Math.round(6000 / 180);
     const at = (lag) => score[lag - lag0] ?? -Infinity;
-    const peakNear = (lag) => [lag - 1, lag, lag + 1].reduce((a, b) => (at(b) > at(a) ? b : a));
-    for (let half = peakNear(Math.round(bestLag / 2)); half >= lag0 && at(half) >= best * 0.5; half = peakNear(Math.round(half / 2))) {
+    // It must be the beat doubled (its period half of this one's, within a step), not another
+    // rhythm that happens to be near: that one decides nothing.
+    const halfOf = (lag) => [Math.floor(lag / 2), Math.ceil(lag / 2)].reduce((a, b) => (at(b) > at(a) ? b : a));
+    for (let half = halfOf(bestLag); half >= lag0 && Math.abs(half * 2 - bestLag) <= 1 && at(half) >= best * 0.5; half = halfOf(half)) {
       bestLag = half;
       if (half / 2 < lag0) break;
     }
@@ -714,7 +860,7 @@ export function soundOf(samples, rate, cuts = []) {
 export function emotionOf({ cutsPerMin = 0, sound = {} }) {
   if (cutsPerMin >= 30 || (sound.bpm && sound.bpm >= 125 && sound.hasMusic)) return 'hype';
   if (sound.music === 'tension' || (sound.dynamics > 9 && cutsPerMin >= 18)) return 'intense';
-  if (cutsPerMin < 10 && (!sound.hasMusic || ['gentle', 'chill', 'cinematic'].includes(sound.music))) return 'calm';
+  if (cutsPerMin < 10 && ((!sound.hasMusic && sound.hasMusic !== null) || ['gentle', 'chill', 'cinematic'].includes(sound.music))) return 'calm';
   return 'warm';
 }
 
@@ -912,7 +1058,9 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   const picture = pictureOf(frames);
   const cutaways = cutawaysOf(frames, analysis.shots || []);
   const design = designOf(frames);
-  const sound = audio ? soundOf(audio.samples, audio.rate, analysis.cuts || []) : { music: 'none', hasMusic: false, soundEffects: false, evidence: 'no sound read' };
+  // No sound to read (a recording made without its sound): its music is unknown, not “none”,
+  // so a copy keeps your own music choice instead of turning music off.
+  const sound = audio ? soundOf(audio.samples, audio.rate, analysis.cuts || []) : { music: 'unknown', hasMusic: null, soundEffects: false, evidence: 'no sound read' };
   const emotion = emotionOf({ cutsPerMin: analysis.cutsPerMin || 0, sound });
   const tpl = transcript ? templateFromWords(transcript) : null;
   const events = text.bigWords + popups + cards;
@@ -937,7 +1085,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
     design.accent ? `${design.accent} words and shapes` : '',
     design.pages >= 0.12 ? 'full-screen pages' : '',
     design.card >= 0.25 ? 'the video in a rounded card' : '',
-    sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : 'no music',
+    sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : sound.hasMusic === null ? '' : 'no music',
     sound.soundEffects ? 'sound effects on the cuts' : '',
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   return {

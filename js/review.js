@@ -9,7 +9,7 @@ import { framesToSeconds, secondsToFrames, formatSeconds } from './time.js';
 import { getTrack, clipEnd, sortTrack, sourceDuration, checkTimeline, editDuration, rippleMain } from './timeline.js';
 import { applyAutoCaptions } from './words.js';
 import { pictureOf, isNeutral, PICTURE_PRESETS, describePicture } from './picture.js';
-import { captionPlace } from './look.js';
+import { captionPlace, captionMid } from './look.js';
 import { styleOf, styleLook, punchTimes } from './edit-styles.js';
 
 export const AREAS = [
@@ -335,6 +335,13 @@ export function reviewEdit({ timeline, project, assets, transcripts = new Map(),
     });
     if (dense.length) add('captions', 'tip', 'dense', `${dense.length} caption${dense.length === 1 ? ' is' : 's are'} hard to read in time`, `More than 9 words, or faster than 4.5 words a second, e.g. “${shorten(dense[0].text)}”. Split it, or shorten the words.`, { frame: dense[0].start, clipId: dense[0].id });
     if (look && look.keyWords === false && look.punchText === false) add('captions', 'tip', 'flat', 'No word stands out in the captions', 'Highlighting the key words shows what matters at a glance.', { fix: { kind: 'look', label: 'Highlight key words', patch: { keyWords: true } } });
+  }
+  // Words already burned into the recording (an earlier edit's captions): new ones show over them.
+  const burned = burnedIn(timeline, assets);
+  if (burned && spoken.length) {
+    const where = `${Math.round(((burned.area.y0 + burned.area.y1) / 2) * 100)}% down`;
+    if (look?.cover) add('captions', 'good', 'burned-text', 'The words already in your video are covered', `A band covers them (${where}) and your new captions sit on it. Have the recording without them? Use it instead for a clean picture.`, { fix: { kind: 'look', label: 'Show the old words again', patch: { cover: null, coverTitle: null } } });
+    else add('captions', 'fix', 'burned-text', 'Your video already has words on it', `Captions from an earlier edit are in the picture (${where}), so the new captions show over them. Use the recording without them if you have it, or cover them.`, { fix: { kind: 'look', label: 'Cover the old words, new captions on top', patch: coverLook(burned.area, burned.titleArea, look?.captionStyle) } });
   }
   const place = captionPlace(look);
   if (spoken.length && place.y > 0.08 && project.aspect === '9:16') add('captions', 'tip', 'low-captions', 'Captions sit low, where the app buttons go', 'TikTok and Reels put their caption and buttons over the bottom of the video.', { fix: { kind: 'look', label: 'Move them up a little', patch: { captionY: 0 } } });
@@ -775,4 +782,37 @@ export function editSheet({ timeline, project, assets, transcripts = new Map(), 
     for (const n of report.notes) lines.push(`- ${n.level} · ${n.area}: ${n.title}${n.why ? `. ${n.why}` : ''}`);
   }
   return lines.join('\n');
+}
+
+/**
+ * The burned-in captions of the recording the edit is cut from (asset.burnedText, read by
+ * ref-reader.js readBurnedText), or null. Only a recording that fills most of the edit counts.
+ */
+export function burnedIn(timeline, assets) {
+  const main = getTrack(timeline, 'main')?.clips || [];
+  const total = main.reduce((s, c) => s + c.duration, 0) || 1;
+  const by = new Map();
+  for (const c of main) if (c.assetId) by.set(c.assetId, (by.get(c.assetId) || 0) + c.duration);
+  for (const [id, n] of [...by.entries()].sort((a, b) => b[1] - a[1])) {
+    const b = assets.get(id)?.burnedText;
+    if (b?.captions && b.area && n / total >= 0.5) return b;
+  }
+  return null;
+}
+
+/**
+ * The look that covers burned-in words: a band over their area, and the new captions on it.
+ * area: { x0, y0, x1, y1 } as shares of the picture.
+ */
+export function coverLook(area, titleArea = null, style = '') {
+  const padY = Math.max(0.012, (area.y1 - area.y0) * 0.25);
+  const cover = { x0: 0, x1: 1, y0: Math.max(0, +(area.y0 - padY).toFixed(3)), y1: Math.min(1, +(area.y1 + padY).toFixed(3)) };
+  // Narrow text gets a box of its own, not a band across the picture.
+  if (area.x1 - area.x0 < 0.4) Object.assign(cover, { x0: Math.max(0, +(area.x0 - 0.04).toFixed(3)), x1: Math.min(1, +(area.x1 + 0.04).toFixed(3)) });
+  const mid = (cover.y0 + cover.y1) / 2;
+  // A title burned in at the top is covered while the new title card is up.
+  // (Up to the top edge: a punch-in moves the old title up.)
+  const coverTitle = titleArea ? { x0: Math.max(0, +(titleArea.x0 - 0.03).toFixed(3)), x1: Math.min(1, +(titleArea.x1 + 0.03).toFixed(3)), y0: 0, y1: Math.min(1, +(titleArea.y1 + 0.015).toFixed(3)) } : null;
+  // The new captions move onto the band, from where their style puts them.
+  return { cover, coverTitle, captionY: Math.round(Math.max(-0.3, Math.min(0.15, mid - captionMid(style))) * 100) / 100 };
 }

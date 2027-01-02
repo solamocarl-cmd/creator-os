@@ -54,7 +54,9 @@ test('clips on other tracks trim and move freely', () => {
   assert.equal(getTrack(tl, 'captions').clips[0].duration, 45);
   tl = moveClip(tl, 'k1', -20);
   assert.equal(getTrack(tl, 'captions').clips[0].start, 0);
-  assert.deepEqual(moveClip(base(), 'a', 50), base(), 'the main track is not moved freely');
+  // (One timeline, compared with itself: two built apart can differ in updatedAt by a millisecond.)
+  const b0 = base();
+  assert.deepEqual(moveClip(b0, 'a', 50), b0, 'the main track is not moved freely');
 });
 
 test('reordering the main track takes the captions with each shot', () => {

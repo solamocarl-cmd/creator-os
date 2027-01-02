@@ -12,6 +12,13 @@ const URL = process.env.APP_URL || 'http://localhost:8000/';
 const errors = [];
 const log = (...a) => console.log('•', ...a);
 const check = (ok, msg) => { if (!ok) errors.push(msg); log(`${ok ? 'ok' : 'FAIL'} ${msg}`); };
+// A pasted link opens the recorder first (to copy the whole video); tapping the cuts is its
+// other choice.
+async function tapInstead(p) {
+  await p.waitForSelector('dialog[open] #rec-tap', { timeout: 20000 });
+  await p.click('#rec-tap');
+  await p.waitForSelector('dialog.tapper[open] #tap-status', { timeout: 20000 });
+}
 
 // Plays a 6 s "video" in real time, reporting like TikTok's embedded player.
 const TIKTOK_PLAYER = `<!doctype html><body style="margin:0;background:#111;color:#fff;font:14px sans-serif">
@@ -57,7 +64,7 @@ setTimeout(() => {
   // TikTok short link, resolved by oEmbed, timed by the player's own clock.
   await page.fill('#ref-link', 'Look at this edit https://vm.tiktok.com/ZMabc123/ 🔥');
   await page.click('#ref-link-add');
-  await page.waitForSelector('dialog.tapper[open]');
+  await tapInstead(page);
   const src = await page.getAttribute('.tapper-frame', 'src');
   check(src.startsWith('https://www.tiktok.com/player/v1/7312345678901234567?'), `TikTok embed uses the resolved id (${src.slice(0, 60)}…)`);
   await page.waitForFunction(() => /Synced with TikTok/.test(document.querySelector('#tap-status').textContent), null, { timeout: 5000 });
@@ -111,7 +118,7 @@ setTimeout(() => {
   // Instagram reel, manual clock.
   await page.fill('#ref-link', 'https://www.instagram.com/reel/C1a2B3c4D5e/?igsh=xyz');
   await page.press('#ref-link', 'Enter');
-  await page.waitForSelector('dialog.tapper[open]');
+  await tapInstead(page);
   check((await page.getAttribute('.tapper-frame', 'src')) === 'https://www.instagram.com/reel/C1a2B3c4D5e/embed/', 'Instagram embed URL');
   check(await page.isVisible('#tap-start'), 'manual clock controls shown');
   await page.click('#tap-start');
@@ -181,7 +188,10 @@ setTimeout(() => {
   await mp.waitForSelector('#ref-link');
   await mp.fill('#ref-link', 'https://www.facebook.com/somepage/videos/1234567890123456/');
   await mp.click('#ref-link-add');
-  await mp.waitForSelector('dialog.tapper[open]');
+  await mp.waitForSelector('dialog[open] #rec-tap', { timeout: 20000 });
+  check(await mp.isVisible('#rec-cannot'), 'on a phone the recorder says it can’t record here, and offers the other ways');
+  await mp.click('#rec-tap');
+  await mp.waitForSelector('dialog.tapper[open] #tap-status', { timeout: 20000 });
   const fit = await mp.evaluate(() => {
     const d = document.querySelector('dialog.tapper');
     const cut = document.querySelector('#tap-cut').getBoundingClientRect();

@@ -4,7 +4,7 @@ import { get, all, put, putMany, byIndex, del, delMany, atomically, uid, now, ME
 import { makeRate, aspectSize, framesToSeconds, formatTimecode } from './time.js';
 import { newTimeline, withAllTracks, renderableSnapshot, stableStringify, timelineDuration, clipEnd, trackInfo } from './timeline.js';
 import { DEFAULT_DNA, generateSuggestions } from './blueprint.js';
-import { embedTexts, assetEmbeddings } from './ai-local.js';
+import { embedTexts, assetEmbeddings, indexAssetFrames } from './ai-local.js';
 import { alignToSilences, sentences } from './words.js';
 import { brollPlan } from './semantic.js';
 
@@ -260,11 +260,25 @@ export async function alignedTranscripts(assetIds) {
 
 // Speech-to-footage matches for B-roll, or [] when there is no transcript or index.
 async function planBroll(transcript, broll, dna) {
-  if (!transcript?.length || !broll.length) return { plan: [], note: null };
-  const emb = await assetEmbeddings();
+  if (!transcript?.length || !broll.length || dna.brollEverySec === 0) return { plan: [], note: null };
+  let emb = await assetEmbeddings();
+  // B-roll nobody indexed yet is indexed now (once per clip; the footage-search model downloads
+  // once, about 150 MB), so every cutaway can be the clip that best shows what you say.
+  const missing = broll.filter((a) => !emb.get(a.id)?.length);
+  let indexed = 0;
+  let indexError = null;
+  for (const a of missing) {
+    try {
+      indexed += (await indexAssetFrames(a)) ? 1 : 0;
+    } catch (e) {
+      indexError = e.message;
+      if (!/saved frames/.test(e.message || '')) break; // the model itself didn't load: stop trying
+    }
+  }
+  if (indexed) emb = await assetEmbeddings();
   const ids = new Set(broll.map((a) => a.id));
   for (const id of [...emb.keys()]) if (!ids.has(id)) emb.delete(id);
-  if (!emb.size) return { plan: [], note: 'Index your B-roll for search to place cutaways where your words match what clips show.' };
+  if (!emb.size) return { plan: [], note: indexError ? `Your B-roll couldn't be looked at (${indexError}), so cutaways follow the clip names instead.` : 'Index your B-roll for search to place cutaways where your words match what clips show.' };
   const sents = sentences(transcript).filter((x) => x.text.split(' ').length >= 3);
   try {
     const vectors = await embedTexts(sents.map((x) => x.text));

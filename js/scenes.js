@@ -106,12 +106,28 @@ export function scenesByRules(heard, { total = null, max = null } = {}) {
   const cap = max ?? Math.max(1, Math.floor(end / 5));
   const picked = [];
   let used = 0;
+  // Every word, in order: a page hides the captions while it is up, so it must show every word
+  // said under it.
+  const stream = lines.flatMap((l) => l.words);
+  const pageLen = (ph) => Math.max(1.2, Math.min(3.5, ph[ph.length - 1].end - ph[0].at + 0.45));
   for (const c of cand) {
     if (picked.length >= cap) break;
-    const phrase = pagePhrase(c.line.words, c.scene);
+    let phrase = pagePhrase(c.line.words, c.scene);
     if (!phrase.length) continue;
     const at = phrase[0].at - 0.05;
-    const dur = Math.max(1.2, Math.min(3.5, phrase[phrase.length - 1].end - phrase[0].at + 0.45));
+    let dur = pageLen(phrase);
+    // The words said right after the phrase, while the page would still be up, join it (up to
+    // 8 words, if they follow on); otherwise the page ends before them.
+    const first = stream.indexOf(phrase[phrase.length - 1]) + 1;
+    let j = first;
+    let grown = phrase;
+    while (j > 0 && j < stream.length && stream[j].at < at + pageLen(grown) - 0.05 && grown.length < 8 && stream[j].at - grown[grown.length - 1].end < 0.6) grown = [...grown, stream[j++]];
+    // They join only as a whole clause ("…consistent? You just show up."), never cut mid-way.
+    if (j > first && /[,;:.!?…—]["”']?$/.test(grown[grown.length - 1].w)) phrase = grown;
+    else j = first;
+    dur = pageLen(phrase);
+    if (j > 0 && j < stream.length && stream[j].at < at + dur - 0.05) dur = stream[j].at - 0.05 - at;
+    if (dur < 0.9) continue;
     if (at < 1 || at + dur > end - 1.5) continue;
     if (picked.some((p) => at < p.at + p.dur + 2.5 && p.at < at + dur + 2.5)) continue;
     if (used + dur > end / 3) continue;

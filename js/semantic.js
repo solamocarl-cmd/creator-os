@@ -41,7 +41,7 @@ export function brollPlan(sentences, emb, { minGapSec = 4, maxCount = 12 } = {})
   for (const s of sentences) {
     const ranked = rankByVector(s.vector, emb);
     const ok = confidentMatches(ranked);
-    if (ok.length) cands.push({ ...s, pick: ok[0], runnerUp: ok[1] || null, vector: undefined });
+    if (ok.length) cands.push({ ...s, pick: ok[0], runnerUp: ok[1] || null, ranked: ranked.slice(0, 5), vector: undefined });
   }
   cands.sort((a, b) => b.pick.score - a.pick.score);
   const chosen = [];
@@ -51,8 +51,17 @@ export function brollPlan(sentences, emb, { minGapSec = 4, maxCount = 12 } = {})
     chosen.push(c);
   }
   chosen.sort((a, b) => a.start - b.start);
+  // The same clip twice in a row looks like a mistake, so the second one takes the next best
+  // clip, but only when that one fits nearly as well (within 8%). Otherwise the best stays.
   for (let i = 1; i < chosen.length; i++) {
-    if (chosen[i].pick.assetId === chosen[i - 1].pick.assetId && chosen[i].runnerUp) chosen[i] = { ...chosen[i], pick: chosen[i].runnerUp, runnerUp: null };
+    const c = chosen[i];
+    if (c.pick.assetId === chosen[i - 1].pick.assetId && c.runnerUp && c.runnerUp.score >= c.pick.score * 0.92) chosen[i] = { ...c, pick: c.runnerUp, runnerUp: null, varied: c.pick.assetId };
   }
-  return chosen.map((c) => ({ start: c.start, end: c.end, text: c.text, assetId: c.pick.assetId, score: c.pick.score, sec: c.pick.sec }));
+  // alts: the clips that fit this sentence, best first, for choosing another. varied: the best
+  // clip, when this one was used instead so the same clip doesn't show twice in a row.
+  return chosen.map((c) => {
+    const alts = c.ranked.slice(0, 5).map((r) => ({ assetId: r.assetId, score: +r.score.toFixed(4), sec: r.sec }));
+    if (!alts.some((x) => x.assetId === c.pick.assetId)) alts.push({ assetId: c.pick.assetId, score: +c.pick.score.toFixed(4), sec: c.pick.sec });
+    return { start: c.start, end: c.end, text: c.text, assetId: c.pick.assetId, score: c.pick.score, sec: c.pick.sec, alts, ...(c.varied ? { varied: c.varied } : {}) };
+  });
 }

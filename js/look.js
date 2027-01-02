@@ -91,6 +91,12 @@ export const CAPTION_SIZE_RANGE = [0.7, 1.4];
 export const CAPTION_Y_RANGE = [-0.3, 0.15];
 export const CAPTION_X_RANGE = [-0.3, 0.3];
 const within = (v, [a, b], d) => (Number.isFinite(Number(v)) ? Math.max(a, Math.min(b, Number(v))) : d);
+// Where each caption style puts its captions (the middle, a share of the height) before they're
+// moved: so a look can put them on a given line whatever the style (e.g. on a cover band).
+const CAPTION_MIDS = { bold: 0.7, fitness: 0.7, advice: 0.71, motivation: 0.62, word: 0.62, stack: 0.66, kinetic: 0.6, glow: 0.57, serif: 0.6, editorial: 0.715, cosmic: 0.715 };
+export function captionMid(style) {
+  return CAPTION_MIDS[style] ?? 0.7;
+}
 export function captionPlace(look) {
   const size = within(look?.captionSize, CAPTION_SIZE_RANGE, 1);
   const y = within(look?.captionY, CAPTION_Y_RANGE, 0);
@@ -435,7 +441,7 @@ export function emojiPop(it, t) {
 
 // One word at a time means one line at a time: when the next line starts while the last is
 // still fading out, only the new one shows (never a second word stacked above).
-function shownItems(items, L) {
+export function shownItems(items, L) {
   let all = items || [];
   // While a page is up, it says the words: the captions (and the app's other graphics) wait.
   if (all.some((it) => it.role === 'scene' && sceneAlpha(it) > 0.05)) {
@@ -528,6 +534,8 @@ export function frameKey(items, look = DEFAULT_LOOK) {
   if (handle) parts.push(`@${handle}`);
   const fr = frameOf(L);
   if (fr !== 'none') parts.push(`F${fr}`);
+  if (L.cover) parts.push(`C${coverKey(L.cover)}`);
+  if (L.coverTitle && shownItems(items, L).some((it) => it.role === 'title')) parts.push(`T${coverKey(L.coverTitle)}`);
   const place = captionPlace(L);
   const at = place.moved ? `~${place.size}/${place.y}/${place.x}` : '';
   const tl = L.titleLook === 'headline' ? 'H' : '';
@@ -619,6 +627,39 @@ export function inkOn(hex) {
  * Draws captions and graphics. items: from overlaysAt (or plain { text } for a still frame).
  * look: { captionStyle, accent, emojis, progressBar, progress (0..1) }.
  */
+const coverKey = (c) => [c.x0, c.y0, c.x1, c.y1].map((x) => Math.round((x || 0) * 1000)).join(',');
+
+/**
+ * Covers words burned into the recording: an opaque band (or box) over cover { x0, y0, x1, y1 },
+ * shares of the picture, with soft ends. The same in the preview, the renders and the worker.
+ */
+export function drawCover(ctx, W, H, cover) {
+  const x0 = Math.max(0, cover.x0) * W;
+  const x1 = Math.min(1, cover.x1) * W;
+  const y0 = Math.max(0, cover.y0) * H;
+  const y1 = Math.min(1, cover.y1) * H;
+  if (!(x1 > x0 && y1 > y0)) return;
+  const full = x1 - x0 > W * 0.98;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = 'rgb(14, 14, 18)';
+  ctx.beginPath();
+  if (full) ctx.rect(0, y0, W, y1 - y0);
+  else if (ctx.roundRect) ctx.roundRect(x0, y0, x1 - x0, y1 - y0, Math.min(W, H) * 0.025);
+  else ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.fill();
+  // A soft edge above and below, so the band reads as part of the design.
+  const f = Math.min(H * 0.02, (y1 - y0) * 0.3);
+  for (const [a, b] of [[y0 - f, y0], [y1 + f, y1]]) {
+    const g = ctx.createLinearGradient(0, a, 0, b);
+    g.addColorStop(0, 'rgba(14, 14, 18, 0)');
+    g.addColorStop(1, 'rgba(14, 14, 18, 0.9)');
+    ctx.fillStyle = g;
+    ctx.fillRect(full ? 0 : x0, Math.min(a, b), full ? W : x1 - x0, f);
+  }
+  ctx.restore();
+}
+
 export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   const L = resolveLook(look);
   const base = Math.min(W, H);
@@ -627,8 +668,12 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   const shown = shownItems(items, L);
   const ordered = [...shown.filter((it) => it.role === 'transition'), ...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter' && it.role !== 'transition')];
   const cardUp = shown.some((it) => it.role === 'chapter' && chapterAlpha(it) > 0.05);
+  const capsUp = shown.some((it) => (it.role || 'caption') === 'caption' && String(it.text || '').trim());
   // The designer styles' frame on the picture (a vignette, a rounded card on black, a halo).
   drawFrame(ctx, W, H, L);
+  // Words burned into the recording, covered (the new captions go on top).
+  if (L.cover) drawCover(ctx, W, H, L.cover);
+  if (L.coverTitle && shown.some((it) => it.role === 'title')) drawCover(ctx, W, H, L.coverTitle);
   // Cinematic stack: the bottom of the picture fades to black under the words, like a film.
   if (L.captionStyle === 'stack') {
     const a = Math.max(0, ...shown.filter((it) => (it.role || 'caption') === 'caption' && !it.over).map((it) => motion('caption', 'stack', it.t ?? 10, it.dur ?? 20).alpha));
@@ -677,7 +722,8 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
       const mc = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, dur);
       if (mc.alpha <= 0.001) continue;
       ctx.globalAlpha = mc.alpha;
-      drawCard(ctx, W, H, it.text, role, mc, L, base);
+      // The end card goes to the top while a caption is up, so the words said under it show.
+      drawCard(ctx, W, H, it.text, role, role === 'cta' && capsUp ? { ...mc, top: true } : mc, L, base);
       continue;
     }
     // While a chapter card darkens the top half, captions sit below it, not on it.
@@ -1665,7 +1711,7 @@ function drawCard(ctx, W, H, text, role, m, L, base) {
   const boxW = width + padX * 2;
   const boxH = lines.length * lineH + padY * 2 - (lineH - size);
   // The title sits a little lower when your @handle tag is above it.
-  const cy = (title ? H * (String(L.handle || '').trim() ? 0.24 : 0.2) : H * 0.84) + m.dy * H;
+  const cy = (title || m.top ? H * (String(L.handle || '').trim() ? 0.24 : 0.2) : H * 0.84) + m.dy * H;
   ctx.save();
   ctx.translate(W / 2, cy);
   ctx.scale(m.scale, m.scale);

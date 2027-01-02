@@ -27,6 +27,8 @@ export async function importFiles(files, role, onEach, onProgress) {
         return a;
       }));
       out.push(asset);
+      // Your own recordings: whether they already have words burned in (in the background).
+      if (role === 'source' && asset.kind === 'video') import('../autopilot.js').then((m) => m.checkBurnedText(asset.id)).catch(() => {});
       onEach?.(asset, null, file);
     } catch (e) {
       onEach?.(null, e, file);
@@ -45,6 +47,7 @@ export function assetMetaLine(a) {
   if (blackPicture(a)) bits.push(`${codecName(a.codec)}: black picture in this browser`);
   else if (a.convertedFrom) bits.push(`converted from ${codecName(a.convertedFrom.codec)}`);
   bits.push(fmtBytes(a.size));
+  if (a.recordedFromPlayer) bits.push(`recorded from the ${PLATFORMS[a.platform]?.name || 'web'} player${a.recordedSound ? '' : ', no sound'}`);
   return bits.join(' · ');
 }
 

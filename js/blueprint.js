@@ -567,8 +567,14 @@ export function generateSuggestions(input) {
       track: 'broll',
       title: `B-roll: ${a.title}`,
       instruction: 'Cover the speaker with footage that shows what they are describing.',
-      rationale: `While you say “${item.text}”, show “${a.title}”. It is the closest visual match for that sentence among your indexed B-roll (similarity ${(item.score * 100).toFixed(0)}, best frame at ${formatSeconds(item.sec)}).`,
+      rationale: item.varied && brollAssets.has(item.varied)
+        ? `While you say “${item.text}”, show “${a.title}” (similarity ${(item.score * 100).toFixed(0)}, best frame at ${formatSeconds(item.sec)}). “${brollAssets.get(item.varied).title}” fits a little better but is the cutaway just before, and the same clip twice in a row looks like a mistake.`
+        : `While you say “${item.text}”, show “${a.title}”. It is the closest visual match for that sentence among your indexed B-roll (similarity ${(item.score * 100).toFixed(0)}, best frame at ${formatSeconds(item.sec)}).`,
       evidence: [{ label: 'Said at', sec: item.start }, { label: 'Clip frame', sec: item.sec }],
+      // What is said under it, and the other clips that fit it (best first), to choose another.
+      said: item.text,
+      alts: (item.alts || [{ assetId: a.id, score: item.score, sec: item.sec }]).filter((x) => brollAssets.has(x.assetId)),
+      ...(item.varied && brollAssets.has(item.varied) ? { varied: item.varied } : {}),
       assetId: a.id,
       srcIn,
       srcOut,
