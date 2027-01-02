@@ -1,4 +1,4 @@
-# Creator OS 5.6.0
+# Creator OS 5.7.0
 
 A local-first video production studio for creators, and a companion for busy weeks:
 - **Post even on a day with no time.** Record (with a teleprompter) or pick a video, press one button, and get a finished, captioned vertical video plus a written post caption, ready to share. Make several posts from one long recording on a good day; they wait on a shelf for the busy days.
@@ -15,6 +15,29 @@ A local-first video production studio for creators, and a companion for busy wee
 - Render a full-quality MP4 **in the browser**, including on a phone, or with the **FFmpeg render worker**.
 
 Your library lives in your browser. Video only leaves the device when you turn on sync to **your own** Supabase project. Text measurements and sample frames only go to Anthropic when you add **your own** API key and ask Claude.
+
+## New in 5.7: the limits, fixed
+
+- **Sharper copies of a link.** The recorder shows the player as tall as your window allows, with
+  **⛶ Full screen** for the sharpest copy, and says how many pixels it gets (the copy is read at
+  that size: it was 340×604, now about 460×820 in a normal window).
+- **Instagram and Facebook recordings stop by themselves.** Press play in the player; when the
+  video ends (the picture stands still with no sound) the recording stops and is copied. A player
+  that starts the video again at once still needs Stop.
+- **Phones copy a link whole too.** Recording a player needs Chrome or Edge on a computer; on a
+  phone the same box says how to save the video from TikTok, Instagram or Facebook, and
+  **Choose the saved video** copies it whole, the same as a recording.
+- **Words already in your video are covered.** A recording that already has captions burned in
+  (from an earlier edit) is noticed when you add it, and the edit puts a dark band over the old
+  words with the new captions on it, so the two never show over each other. The review says so,
+  with **Show the old words again** to take the band off. A title burned in at the top is
+  covered while the new title card is up. The clean recording is still best.
+- **Serif caption letters are copied.** The reader looks at the captions in sharp frames and
+  tells serif letters (thin across strokes, like Georgia or Playfair) from sans ones; a reference
+  with serif captions gets the serif caption font.
+- **Small, thin captions are read more reliably.** The reader's frames are taken at twice the
+  size and shrunk exactly, so thin words on a light background aren't blurred away (a designer
+  reference with small captions was being read as having none).
 
 ## New in 5.6: the best clip, previews, links copied whole, and Designer looks checked
 
@@ -36,7 +59,7 @@ Your library lives in your browser. Video only leaves the device when you turn o
   recording stays on this device and is read like a video you drop in: its format, cuts, zooms,
   transitions, captions and subtitles, graphics and pages, colour, music and sound effects. With
   TikTok it starts and stops by itself. Needs Chrome or Edge on a computer; on a phone, save the
-  video and drop the file, or tap the cuts for the pace only. Checked end to end: the style
+  video and drop the file, or tap the cuts for the pace only (5.7 makes both easier). Checked end to end: the style
   copied from a link is the style copied from the same video as a file (the same look,
   captions, colour, cuts, pace, music and sound effects). If only the sound reaches the
   recording, or no sound does (a muted tab), it says so instead of copying half a video.
@@ -550,10 +573,12 @@ Measured on a so-so phone connection (150 ms a request, 200 KB/s) and a 4-core c
 - **Ready posts and ideas stay on this device.** They're in backups but not in cloud sync (your Supabase schema only accepts the earlier record types). Sharing straight to an app needs a phone (or a browser with a share sheet); on a computer, Share downloads the MP4 and copies the caption.
 - **Quick Post trusts the rules on hard days.** It approves every edit suggestion except B-roll that wasn't matched to what you say. Watch the result before posting, or press Fine-tune. Whisper can hear words in silence or music ("Thank you"), which then appear as captions: delete them in the timeline.
 - **Reminders are calendar events, not push notifications.** The app has no server to wake your phone; your calendar does it.
-- **A pasted link is copied whole only when it is recorded from its player** (Chrome or Edge on a computer; you choose "this tab" and keep "share tab audio" on). Private posts and accounts that block embedding can't be recorded: save the video and drop the file. Tapping the cuts instead gives the pace only (about ±0.3 s a cut).
+- **A pasted link is copied whole only when it is recorded from its player** (Chrome or Edge on a computer; you choose "this tab" and keep "share tab audio" on) **or when you choose the saved video.** The copy is only as sharp as the player on your screen (a small window gives a soft copy). An Instagram or Facebook recording ends about half a second after the video does, and a video that starts again by itself needs Stop. Private posts and accounts that block embedding can't be recorded: save the video and drop the file. Tapping the cuts instead gives the pace only (about ±0.3 s a cut).
 - **Embeds are up to the platforms.** Private posts and accounts that turn off embedding won't play in the app: open the video on the platform (or your phone) and tap along with the clock. TikTok's player sync couldn't be tested against the live player from the build environment, so if it doesn't report its time, the manual clock is used automatically. Short `vm.tiktok.com` links are resolved through TikTok's public oEmbed; if that fails, paste the full link with `/video/` in it.
 - **Converting phone videos takes time and memory.** In Chrome, Edge and other Chromium browsers (version 110 or later), the service worker makes the page cross-origin isolated, so the multi-threaded engine uses every core: a 15 s 1080×1920 HEVC clip converted in about 8 s on 4 cores, against about 20 s with one thread. This starts from the second time you open the app after updating (the service worker has to be running first). Other browsers use one thread, about real time. In isolated pages the TikTok embed loads as a “credentialless” frame (no TikTok sign-in inside it). Each engine is a one-time 31 MB download, then cached. Pictures over 1920 px on the long side (4K) are scaled down to 1920, the largest size the app renders. Very long or 4K clips may run out of browser memory: export them as H.264 (iPhone: Settings → Camera → Formats → Most Compatible) instead. HDR colour tags are carried over, but the picture is 8-bit.
 - **The music is composed by the app, not a licensed library.** It's made on your device for each edit, so it's yours to post anywhere. It's arranged and mastered like a produced track, but it's instrumental electronic/keys music in seven moods, not a band or a singer. For a specific song, import it and pick it under Look & sound (it's turned down under your voice the same way).
+- **Fonts are copied by kind, not by name.** The reader tells serif from sans, condensed and clean letters and picks the app's font of that kind; it can't name the exact font, and italic, rounded and script letters get the style's own font.
+- **Burned-in words are covered, not removed.** The band hides them; the picture under it is gone in the edit. Very small or faint captions can be missed (the review then says nothing), and text that doesn't change (a sign, a logo) is left alone on purpose.
 - **The free reference reader measures, it doesn't understand.** It finds text by its sharp edges and colours, so busy backgrounds (fences, signs, patterned shirts) can look like text, and very thin or soft captions can be missed. It hears a music bed only when the sound never drops away between words. Check what it says it copied, and use the wish box to fix what it got wrong.
 - **No CapCut, Premiere or Resolve project export yet.** The CSV shot list and project.json are the handoff.
 

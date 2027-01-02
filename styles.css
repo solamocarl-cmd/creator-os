@@ -1330,4 +1330,15 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 @media (max-width: 600px) { .look-row { grid-template-columns: 1.4rem 1fr; } .look-row > .small { grid-column: 2; } .look-proof-frame { height: 180px; } }
 .make-copy-link { margin-top: 6px; }
 .rec-steps { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
-.rec .tapper-frame { max-height: 78vh; isolation: isolate; } /* its own stacking context: needed to record just the player */
+/* Recording the player: as tall as the screen allows, since the copy is read at the size it
+   shows. Its own stacking context (isolation) is needed to record just the player. */
+.tapper.rec { width: min(98vw, 1180px); height: 97dvh; max-height: 97dvh; }
+.rec .tapper-body { grid-template-columns: auto minmax(260px, 1fr); }
+.rec .tapper-frame { height: calc(97dvh - 150px); width: auto; max-width: 58vw; max-height: none; aspect-ratio: 9 / 16; isolation: isolate; }
+.tapper.rec:fullscreen { width: 100vw; height: 100vh; max-width: none; max-height: none; border: 0; border-radius: 0; }
+.rec:fullscreen .tapper-frame { height: calc(100vh - 110px); max-width: 64vw; }
+@media (max-width: 700px) {
+  .tapper.rec { width: 100vw; height: 100dvh; max-height: 100dvh; }
+  .rec .tapper-body { grid-template-columns: 1fr; }
+  .rec .tapper-frame { height: 36vh; width: 100%; max-width: none; aspect-ratio: auto; }
+}

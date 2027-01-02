@@ -60,6 +60,10 @@ export function recordFromPlayer(asset) {
     // The loudest the shared sound got (none: the tab is muted, or its sound wasn't shared).
     let level = 0;
     let levelTimer = 0;
+    // What the watcher sees now: { moved, still, loud } (set once the picture is shared).
+    let probe = null;
+    // Instagram and Facebook don't say when they end: the picture freezing in silence does.
+    let pausedAt = 0;
 
     const iframe = h('iframe', {
       src: recordEmbedUrl(asset),
@@ -74,14 +78,29 @@ export function recordFromPlayer(asset) {
     const recBtn = h('button', { class: 'btn btn-primary', id: 'rec-start', type: 'button', disabled: !can }, '● Record it');
     const stopBtn = h('button', { class: 'btn', id: 'rec-stop', type: 'button', disabled: true }, '■ Stop and copy');
     const tapBtn = h('button', { class: 'btn btn-small', id: 'rec-tap', type: 'button' }, 'Tap the cuts instead');
+    // Saved the video already (or on a phone)? Choose it here: it is copied whole, like a recording.
+    const pickInput = h('input', { type: 'file', accept: 'video/*,.mp4,.mov,.webm,.m4v', id: 'rec-pick-file', hidden: true });
+    const pickBtn = h('button', { class: can ? 'btn btn-small' : 'btn btn-primary', id: 'rec-pick', type: 'button', onclick: () => pickInput.click() }, 'Choose the saved video');
+    pickInput.addEventListener('change', () => {
+      const file = pickInput.files?.[0];
+      if (file) finish({ file, sound: true, picked: true });
+    });
+    const bigBtn = can && document.fullscreenEnabled ? h('button', { class: 'btn btn-small', id: 'rec-big', type: 'button' }, '⛶ Full screen') : null;
     const cancelBtn = h('button', { class: 'btn', id: 'rec-cancel', type: 'button' }, 'Cancel');
     const steps = h('ol', { class: 'small rec-steps' },
       h('li', null, 'Press ', h('strong', null, 'Record it'), '. Your browser asks what to share: choose ', h('strong', null, 'this tab'), ' and keep ', h('strong', null, 'Also share tab audio'), ' on, so the music and sound effects are copied too.'),
       h('li', null, tiktok ? 'The video plays from the start by itself.' : 'Press play on the video, with the sound on.'),
-      h('li', null, tiktok ? 'It stops by itself at the end.' : 'Press Stop and copy as soon as it ends (before it plays again).'));
+      h('li', null, tiktok ? 'It stops by itself at the end.' : 'It stops by itself when the video ends. If it starts again instead, press Stop and copy.'));
     const why = h('p', { class: 'muted small' }, `Only the player is recorded, and the recording stays on this device. It is read like a video you drop in: its format, cuts, zooms, transitions, captions, graphics, colour, music and sound effects.`);
-    const cannot = can ? null : h('p', { class: 'callout-soft small', id: 'rec-cannot' },
-      'Recording the player needs Chrome or Edge on a computer. On this device: save the video (in TikTok: Share → Save video) and drop the file into “Copy a video you like”, or tap the cuts for its pace only.');
+    const save = {
+      tiktok: 'In TikTok: Share → Save video.',
+      instagram: 'In Instagram: ⋯ → Download, if the creator allows it (else your phone’s screen recording, played full screen).',
+      facebook: 'In Facebook: ⋯ → Download video, if offered (else your phone’s screen recording, played full screen).',
+    }[asset.platform] || 'Save it from the app.';
+    const cannot = can ? null : h('div', { class: 'callout-soft small', id: 'rec-cannot' },
+      h('p', null, 'Recording the player needs Chrome or Edge on a computer. On this device, save the video and choose it here: it is copied whole, the same way.'),
+      h('p', null, h('strong', null, 'How to save it: '), save));
+    const sizeNote = h('p', { class: 'muted small', id: 'rec-size', hidden: true });
 
     const dlg = h('dialog', { class: 'dlg tapper rec', 'aria-labelledby': 'rec-title' },
       h('div', { class: 'dlg-head' },
@@ -92,8 +111,9 @@ export function recordFromPlayer(asset) {
           h('p', { class: 'muted small' }, 'Not showing? Private posts and some accounts block embedding: save the video and drop the file instead.')),
         h('div', { class: 'tapper-side' },
           h('p', { class: 'muted small' }, h('strong', null, asset.title), asset.author ? ` · ${asset.author}` : ''),
-          cannot, steps, status, h('div', { class: 'tapper-clockrow' }, clock),
-          h('div', { class: 'tapper-manual' }, recBtn, stopBtn), why, tapBtn)),
+          cannot, can ? steps : null, status, can ? h('div', { class: 'tapper-clockrow' }, clock) : null,
+          can ? h('div', { class: 'tapper-manual' }, recBtn, stopBtn, bigBtn) : null, sizeNote, can ? why : null,
+          h('div', { class: 'tapper-manual' }, pickBtn, tapBtn), pickInput)),
       h('div', { class: 'dlg-foot' }, cancelBtn));
 
     const setStatus = (t) => (status.textContent = t);
@@ -111,8 +131,41 @@ export function recordFromPlayer(asset) {
       if (rec.state === 'paused') rec.resume();
       startedAt = performance.now();
       clockTimer = setInterval(tickClock, 250);
-      setStatus(tiktok ? 'Recording. It stops by itself at the end.' : 'Recording. Press Stop and copy as soon as it ends.');
+      setStatus(tiktok ? 'Recording. It stops by itself at the end.' : 'Recording. It stops by itself when the video ends.');
       stopBtn.disabled = false;
+      if (!tiktok) watchForEnd();
+    }
+
+    // The end, where the player doesn't say: the picture frozen and no sound. The recorder
+    // pauses after 0.8 s of that (so the copy doesn't end on a long still), and stops after 2 s
+    // more; sound, or the picture moving again, picks it back up.
+    function watchForEnd() {
+      // The last moment it was really playing: sound, or the picture moving for 2 looks in a
+      // row (one change alone can be the player's own "watch again" card appearing).
+      let lastActive = performance.now();
+      let moving = 0;
+      const tick = () => {
+        if (done || stopping || !rec || !playing || !probe) return;
+        const t = performance.now();
+        const { still, moved, loud } = probe();
+        moving = moved ? moving + 1 : 0;
+        const active = loud || moving >= 2;
+        if (active) {
+          lastActive = t;
+          if (pausedAt) {
+            if (rec.state === 'paused') rec.resume();
+            pausedAt = 0;
+            setStatus('Recording. It stops by itself when the video ends.');
+          }
+        } else if (!pausedAt && still && t - lastActive > 800 && t - startedAt > 3000) {
+          if (rec.state === 'recording') rec.pause();
+          pausedAt = t;
+          setStatus('The video seems to have ended…');
+        }
+        if (pausedAt && t - pausedAt > 2000) return stop();
+        setTimeout(tick, 100);
+      };
+      tick();
     }
 
     // Instagram and Facebook don't say when they play: the picture changing, or sound, says so.
@@ -147,18 +200,29 @@ export function recordFromPlayer(asset) {
           dlg.addEventListener('close', () => ac.close().catch(() => {}), { once: true });
         } catch { /* no meter: the picture alone says */ }
       }
+      // How much the picture changed since the last look (average per colour, 0-255).
+      const change = () => {
+        if (!v.videoWidth) return null;
+        g.drawImage(v, 0, 0, 32, 32);
+        const d = g.getImageData(0, 0, 32, 32).data;
+        let diff = null;
+        if (last) {
+          diff = 0;
+          for (let i = 0; i < d.length; i += 4) diff += Math.abs(d[i] - last[i]) + Math.abs(d[i + 1] - last[i + 1]) + Math.abs(d[i + 2] - last[i + 2]);
+          diff /= 32 * 32 * 3;
+        }
+        last = d;
+        return diff;
+      };
+      // A frozen picture changes by almost nothing (a still person or a slow shot still does).
+      probe = () => {
+        const diff = change();
+        return { still: diff !== null && diff < 0.35, moved: diff === null || diff > 1.5, loud: meter ? meter() > 0.003 : false };
+      };
       const look = () => {
         if (done || playing) return;
-        if (v.videoWidth) {
-          g.drawImage(v, 0, 0, 32, 32);
-          const d = g.getImageData(0, 0, 32, 32).data;
-          if (last) {
-            let diff = 0;
-            for (let i = 0; i < d.length; i += 4) diff += Math.abs(d[i] - last[i]) + Math.abs(d[i + 1] - last[i + 1]) + Math.abs(d[i + 2] - last[i + 2]);
-            if (diff / (32 * 32 * 3) > 6) return began();
-          }
-          last = d;
-        }
+        const diff = change();
+        if (diff !== null && diff > 6) return began();
         if (meter && meter() > 0.01) return began();
         waitTimer = setTimeout(look, 120);
       };
@@ -187,6 +251,7 @@ export function recordFromPlayer(asset) {
         }
         if (!restricted) await track.cropTo(await window.CropTarget.fromElement(iframe));
         track.addEventListener('ended', () => stop());
+        showSize();
         sound = stream.getAudioTracks().length > 0;
         const type = recordingType();
         rec = new MediaRecorder(stream, { mimeType: type || undefined, videoBitsPerSecond: 10_000_000, audioBitsPerSecond: 192_000 });
@@ -218,6 +283,15 @@ export function recordFromPlayer(asset) {
       }
     }
 
+    // The copy is read from the picture at the size the player shows on this screen.
+    function showSize() {
+      const r = iframe.getBoundingClientRect();
+      const px = (n) => Math.round(n * (devicePixelRatio || 1));
+      const small = px(r.height) < 960;
+      sizeNote.hidden = false;
+      sizeNote.textContent = `The player shows ${px(r.width)}×${px(r.height)} pixels here${small ? ': a bigger window (or Full screen) copies it sharper.' : ', sharp enough to read its text and colours.'}`;
+    }
+
     function cleanup() {
       clearTimeout(waitTimer);
       clearInterval(levelTimer);
@@ -230,7 +304,8 @@ export function recordFromPlayer(asset) {
       if (stopping || !rec) return;
       stopping = true;
       stopBtn.disabled = true;
-      const secs = startedAt ? (performance.now() - startedAt) / 1000 : 0;
+      // (Paused at the end: the recording ends there.)
+      const secs = startedAt ? ((pausedAt || performance.now()) - startedAt) / 1000 : 0;
       const type = rec.mimeType || 'video/webm';
       const ended = new Promise((r) => rec.addEventListener('stop', r, { once: true }));
       if (rec.state !== 'inactive') rec.stop();
@@ -268,6 +343,7 @@ export function recordFromPlayer(asset) {
       if (rec && rec.state !== 'inactive') rec.stop();
       cleanup();
       removeEventListener('message', onMessage);
+      if (document.fullscreenElement === dlg) document.exitFullscreen().catch(() => {});
       iframe.src = 'about:blank';
       dlg.close();
       dlg.remove();
@@ -275,6 +351,11 @@ export function recordFromPlayer(asset) {
     }
 
     recBtn.onclick = start;
+    if (bigBtn) bigBtn.onclick = () => (document.fullscreenElement === dlg ? document.exitFullscreen() : dlg.requestFullscreen()).catch(() => {});
+    dlg.addEventListener('fullscreenchange', () => {
+      if (bigBtn) bigBtn.textContent = document.fullscreenElement === dlg ? '⛶ Smaller' : '⛶ Full screen';
+      if (stream) setTimeout(showSize, 300);
+    });
     stopBtn.onclick = stop;
     tapBtn.onclick = () => finish({ tap: true });
     cancelBtn.onclick = () => finish(null);
@@ -285,8 +366,8 @@ export function recordFromPlayer(asset) {
     addEventListener('message', onMessage);
     document.body.append(dlg);
     dlg.showModal();
-    setStatus(can ? `Record the ${platform} video as it plays here, and the app copies its whole style.` : 'Tap the cuts to copy its pace, or drop the saved file to copy everything.');
-    (can ? recBtn : tapBtn).focus();
+    setStatus(can ? `Record the ${platform} video as it plays here, and the app copies its whole style.` : 'Choose the saved video to copy everything, or tap the cuts to copy its pace only.');
+    (can ? recBtn : pickBtn).focus();
   });
 }
 
@@ -294,10 +375,10 @@ export function recordFromPlayer(asset) {
  * Keeps a recording as a reference video, tied to its link (title, platform, author, link), so
  * it is read like a video you dropped in. Returns the new asset; throws when it can't be read.
  */
-export async function saveRecording(link, { file, sound }, onProgress) {
+export async function saveRecording(link, { file, sound, picked = false }, onProgress) {
   let why = null;
   const [v] = await importFiles([file], 'reference', (_a, err) => { if (err) why = err; }, onProgress);
-  if (!v) throw new Error(`the recording couldn’t be read (${why?.message || 'unknown reason'}). Record it again, or save the video and drop the file.`);
+  if (!v) throw new Error(`the ${picked ? 'video' : 'recording'} couldn’t be read (${why?.message || 'unknown reason'}). Record it again, or save the video and drop the file.`);
   const linked = {
     ...v,
     title: link.title,
@@ -305,8 +386,7 @@ export async function saveRecording(link, { file, sound }, onProgress) {
     platform: link.platform,
     author: link.author || null,
     fromLinkId: link.id,
-    recordedFromPlayer: true,
-    recordedSound: !!sound,
+    ...(picked ? {} : { recordedFromPlayer: true, recordedSound: !!sound }),
     updatedAt: now(),
   };
   await put('assets', linked);

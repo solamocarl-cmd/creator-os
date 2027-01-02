@@ -235,7 +235,7 @@ function setupDropAnywhere() {
       if (r?.file) {
         const v = await saveRecording(asset, r).catch((e) => { throw new Error(`Couldn’t add the recording: ${e.message}`); });
         state.refId = v.id;
-        toast(`Recorded “${asset.title}” as a reference. Open the Reference Lab to read its style.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
+        toast(`${r.picked ? 'Added' : 'Recorded'} “${asset.title}” as a reference. Open the Reference Lab to read its style.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
         return;
       }
       const a = r?.tap ? await openTapper(asset) : null;

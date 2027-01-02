@@ -27,6 +27,8 @@ export async function importFiles(files, role, onEach, onProgress) {
         return a;
       }));
       out.push(asset);
+      // Your own recordings: whether they already have words burned in (in the background).
+      if (role === 'source' && asset.kind === 'video') import('../autopilot.js').then((m) => m.checkBurnedText(asset.id)).catch(() => {});
       onEach?.(asset, null, file);
     } catch (e) {
       onEach?.(null, e, file);

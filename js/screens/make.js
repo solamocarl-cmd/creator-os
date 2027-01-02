@@ -555,7 +555,7 @@ export async function renderMake(view) {
       linkInput.value = '';
       const r = await recordFromPlayer(link);
       if (r?.file) {
-        copyStatus.textContent = 'Adding the recording…';
+        copyStatus.textContent = r.picked ? 'Adding the video…' : 'Adding the recording…';
         const v = await saveRecording(link, r, (_f, pct, m) => (copyStatus.textContent = `${m || 'Adding the recording'} (${Math.round(pct)}%)`));
         if (v) await copyVideo(null, v);
         if (v && !r.sound) copyStatus.textContent += r.silent ? ' (No sound reached the recording: is this tab muted? Its music and sound effects weren’t copied; unmute the tab and record it again to copy them.)' : ' (Recorded without sound, so its music and sound effects weren’t copied.)';

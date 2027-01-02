@@ -21,6 +21,18 @@ const check = (ok, msg) => { console.log(`• ${ok ? 'ok' : 'FAIL'} ${msg}`); if
 const REF_H264 = path.join(FX, 'ref-serif-h264.mp4');
 if (!fs.existsSync(REF_H264)) require('child_process').execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', path.join(FX, 'ref-serif.mp4'), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', REF_H264]);
 const LINK = 'https://www.tiktok.com/@yourname/video/7312345678901234567';
+const IG_LINK = 'https://www.instagram.com/reel/C1a2B3c4D5e/';
+
+// Instagram's player says nothing: you press play, it plays once, stops on its last frame and
+// then shows a "watch again" card, like the real one.
+const IG_PLAYER = `<!doctype html><body style="margin:0;background:#000;overflow:hidden;font:16px sans-serif">
+<video id="v" src="/__fx/ref.mp4" playsinline style="width:100vw;height:100vh;object-fit:contain;display:block"></video>
+<div id="again" style="display:none;position:absolute;inset:auto 0 40% 0;text-align:center;color:#fff;background:rgba(0,0,0,.55);padding:12px">Watch again on Instagram</div>
+<script>
+const v = document.getElementById('v');
+document.body.addEventListener('click', () => v.play());
+v.addEventListener('ended', () => setTimeout(() => { document.getElementById('again').style.display = 'block'; }, 300));
+</script></body>`;
 
 const PLAYER = `<!doctype html><body style="margin:0;background:#000;overflow:hidden">
 <video id="v" src="/__fx/ref.mp4" playsinline style="width:100vw;height:100vh;object-fit:contain;display:block"></video>
@@ -67,6 +79,12 @@ const styleOf = (page) => page.evaluate(async () => {
     if (u.includes('/player/v1/')) return r.fulfill({ contentType: 'text/html', body: PLAYER });
     return r.abort();
   });
+  await ctx.route('https://www.instagram.com/**', (r) => {
+    const u = r.request().url();
+    if (u.includes('/__fx/ref.mp4')) return r.fulfill({ path: REF_H264 });
+    if (u.includes('/embed')) return r.fulfill({ contentType: 'text/html', body: IG_PLAYER });
+    return r.abort();
+  });
   const page = await ctx.newPage();
   if (process.env.DEBUG) await page.addInitScript(() => {
     const start = MediaRecorder.prototype.start;
@@ -85,6 +103,9 @@ const styleOf = (page) => page.evaluate(async () => {
   await page.waitForSelector('#rec-start:not([disabled])', { timeout: 20000 });
   check(/Record the TikTok video/.test(await page.textContent('#rec-status')), 'the recorder opens on the link, ready to record');
   await page.click('#rec-start');
+  await page.waitForSelector('#rec-size:not([hidden])', { timeout: 30000 });
+  const sizeNote = await page.textContent('#rec-size');
+  console.log('  ' + sizeNote);
   await page.waitForFunction(() => /^Recording/.test(document.querySelector('#rec-status')?.textContent || ''), null, { timeout: 30000 });
   await page.waitForTimeout(6000);
   await page.screenshot({ path: path.join(OUT, 'recording.png') });
@@ -114,6 +135,8 @@ const styleOf = (page) => page.evaluate(async () => {
   check(rec && Math.abs(rec.dur - 25.33) < 1, `it is the whole video, from its first frame to its end (${rec?.dur?.toFixed(2)} s of 25.33 s)`);
   check(rec && Math.abs(rec.w / rec.h - 720 / 1280) < 0.03, `only the player is recorded, in the video's shape (${rec?.w}×${rec?.h})`);
   check(rec?.sound === true, 'with its sound');
+  check(rec && rec.h >= 780, `the player is shown as tall as the window allows, so the copy is sharp (${rec?.w}×${rec?.h}; before: 340×604)`);
+  check(/pixels here/.test(sizeNote), 'the recorder says how sharp the copy will be');
   const viaLink = await styleOf(page);
 
   // 2. The same video as a file.
@@ -143,8 +166,51 @@ const styleOf = (page) => page.evaluate(async () => {
   console.log(`  differences: ${[...differ.map((k) => `${k}: ${JSON.stringify(r1[k])} vs ${JSON.stringify(r2[k])}`), ...lookDiffer.map((k) => `look.${k}: ${JSON.stringify(L1[k])} vs ${JSON.stringify(L2[k])}`)].join('; ') || 'none'}`);
   check(differ.length + lookDiffer.length <= 3, `the rest of the style matches too (${differ.length + lookDiffer.length} small differences)`);
 
-  // 4. The Reference Lab offers the same for a link.
+  // 4. Instagram: press play, and the recording stops by itself when the video ends.
+  await page.goto(URL + '#make');
+  await page.reload();
+  await page.waitForSelector('#make-copy-link');
+  await page.fill('#make-copy-link', IG_LINK);
+  await page.click('#make-copy-link-go');
+  await page.waitForSelector('#rec-start:not([disabled])', { timeout: 20000 });
+  await page.click('#rec-start');
+  await page.waitForFunction(() => /Waiting for the video to play/.test(document.querySelector('#rec-status')?.textContent || ''), null, { timeout: 30000 });
+  await page.frameLocator('#rec-frame').locator('body').click();
+  const igText = await copied(page);
+  check(/^Copied/.test(igText), `an Instagram link is copied without pressing Stop (${igText.slice(0, 80)})`);
+  const ig = await page.evaluate(async () => {
+    const { all } = await import('./js/db.js');
+    const a = (await all('assets')).find((x) => x.recordedFromPlayer && x.platform === 'instagram');
+    const an = a ? (await all('analyses')).find((x) => x.assetId === a.id) : null;
+    return a && { dur: a.durationSec, shots: an?.shotCount, avg: an?.avgShotSec };
+  });
+  const igStyle = await styleOf(page);
+  console.log('  instagram:', JSON.stringify(ig), igStyle?.designer);
+  check(ig && ig.dur > 25.33 - 0.5 && ig.dur < 25.33 + 1.3, `it stops at the end: the whole video and not much more (${ig?.dur?.toFixed(2)} s of 25.33 s)`);
+  check(ig && Math.abs(ig.shots - fileAn.shots) <= 2, `with the same cuts (${ig?.shots} shots / ${fileAn.shots})`);
+  check(igStyle?.designer === 'studio-serif' && igStyle.recipe?.look?.captionStyle === L2.captionStyle, `and the same look (${igStyle?.designer}, ${igStyle?.recipe?.look?.captionStyle})`);
+
+  // 5. On a phone (no tab recording), the saved video is chosen in the same box.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' });
+  await phone.route('https://api.anthropic.com/**', (r) => r.abort());
+  await phone.route('https://www.tiktok.com/**', (r) => (r.request().url().includes('/oembed') ? r.fulfill({ contentType: 'application/json', body: JSON.stringify({ title: 'paano ka magiging consistent', author_unique_id: 'yourname', embed_product_id: '7312345678901234567' }) }) : r.fulfill({ contentType: 'text/html', body: PLAYER })));
+  const mp = await phone.newPage();
+  mp.on('pageerror', (e) => errors.push(`phone: ${e.message}`));
+  await mp.goto(URL + '#make');
+  await mp.waitForSelector('#make-copy-link');
+  await mp.fill('#make-copy-link', LINK);
+  await mp.click('#make-copy-link-go');
+  await mp.waitForSelector('#rec-pick', { timeout: 20000 });
+  check(await mp.isVisible('#rec-cannot') && /Share → Save video/.test(await mp.textContent('#rec-cannot')), 'on a phone it says how to save the video, and offers to choose it');
+  await mp.setInputFiles('#rec-pick-file', REF_H264);
+  const phoneText = await copied(mp);
+  const phoneStyle = await styleOf(mp);
+  check(/^Copied/.test(phoneText) && phoneStyle?.designer === 'studio-serif', `the chosen video is copied whole (${phoneStyle?.designer}: ${phoneText.slice(0, 60)})`);
+  await phone.close();
+
+  // 6. The Reference Lab offers the same for a link.
   await page.goto(URL + '#reference');
+  await page.reload();
   await page.waitForSelector('#ref-link');
   await page.fill('#ref-link', LINK);
   await page.click('#ref-link-add');

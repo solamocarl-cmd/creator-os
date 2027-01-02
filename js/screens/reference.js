@@ -189,9 +189,9 @@ export async function renderReference(view) {
       }
       if (!v) return;
       state.refId = v.id;
-      refSel.append(h('option', { value: v.id }, `${v.title} (recorded)`));
+      refSel.append(h('option', { value: v.id }, r.picked ? v.title : `${v.title} (recorded)`));
       refSel.value = v.id;
-      toast(`Recorded “${v.title}”${r.sound ? '' : r.silent ? ' (no sound reached it: is this tab muted?)' : ' (without sound)'}. Reading it…`);
+      toast(`${r.picked ? 'Added' : 'Recorded'} “${v.title}”${r.picked || r.sound ? '' : r.silent ? ' (no sound reached it: is this tab muted?)' : ' (without sound)'}. Reading it…`);
       if (srcSel.value) await measure(false);
       else {
         const refA = await ensureAnalysis(v, false, 'Measure reference').catch((e) => (toast(e.message, 'error', 6000), null));

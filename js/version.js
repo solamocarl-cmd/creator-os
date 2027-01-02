@@ -1,2 +1,2 @@
 // The app's version, shown in backups and kept in step with package.json and sw.js.
-export const APP_VERSION = '5.6.0';
+export const APP_VERSION = '5.7.0';

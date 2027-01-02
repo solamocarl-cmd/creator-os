@@ -27,7 +27,7 @@ import { formatById, formatDna, localCaption, pickSegments, shortTitle } from '.
 import { slugify } from './ui.js';
 import { editStats } from './edit-stats.js';
 import { findFocus, focusTimes } from './face.js';
-import { reviewEdit, applyFix, spokenWords } from './review.js';
+import { reviewEdit, applyFix, spokenWords, burnedIn, coverLook } from './review.js';
 import { headlineOptions } from './headlines.js';
 import { sentences } from './words.js';
 import { styleOf, styleById, styleLook, withDesigner, DEFAULT_STYLE } from './edit-styles.js';
@@ -145,6 +145,22 @@ function startPrepare(asset) {
 }
 
 /** What the early start is doing for a recording now, in a few words (or ''). */
+/**
+ * Reads whether a video already has words burned into it (once; kept on the asset as
+ * burnedText). Never fails: a video it can't read counts as clean.
+ */
+export async function checkBurnedText(assetId) {
+  const a = await get('assets', assetId);
+  if (!a || a.kind !== 'video' || a.burnedText !== undefined) return a?.burnedText || null;
+  let b = null;
+  try {
+    b = await (await import('./ref-reader.js')).readBurnedText(a);
+  } catch { /* can't read its frames: clean */ }
+  const now2 = await get('assets', assetId);
+  if (now2) await put('assets', { ...now2, burnedText: b });
+  return b;
+}
+
 export function preparingState(assetId) {
   const e = preparing.get(assetId);
   if (!e) return '';
@@ -276,7 +292,11 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
   // A designer style's full-screen pages (a list, a question, a chart…), from what you say.
   // (From the words as they are now: the style's fixes above can tighten the cut.)
   if (style.recipe.scenes && heard.length >= 6) out = addScenes(out, spokenWords(out, proj.rate, assets, transcripts), proj.rate).timeline;
-  await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) }, headlines });
+  // Words already burned into the recording (an earlier edit's captions): covered with a band,
+  // the new captions on it, so the two never show over each other.
+  const burned = burnedIn(out, assets);
+  const cover = burned && !look.cover && look.cover !== null ? coverLook(burned.area, burned.titleArea, patch?.captionStyle || look.captionStyle) : null;
+  await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}), ...(cover || {}) }, headlines });
   return { timeline: out, style, headlines };
 }
 
@@ -383,6 +403,8 @@ export async function makePost(asset, { formatId = 'tip', lengthSec = null, rang
   let headlines = [];
   const { version, timeline } = await runJob({ station: 'editor', type: 'assemble', label: `Assemble ${project.title}`, projectId: project.id }, async () => {
     const ids = suggestions.filter((x) => x.track === 'main' && x.assetId).map((x) => x.assetId);
+    // Words already burned into the recording (read once, kept on it): covered in the style step.
+    for (const id of new Set(ids)) await checkBurnedText(id);
     const captions = { projectRate: proj.rate, assets: await assetsMap(), transcripts: await alignedTranscripts(ids), brief: [brief, title].filter(Boolean).join(' '), action };
     let tl = suggestionsToTimeline(proj.id, suggestions, null, { captions });
     // Finished in your editing style: the one in your Editing DNA, or else the talking-head
