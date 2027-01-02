@@ -123,9 +123,10 @@ export function captionsFromTranscripts(timeline, projectRate, assets, transcrip
   // A title card sits at the top (a fifth of the way down) and captions two thirds down, so the
   // words said under the headline keep their captions (the hook most of all). Other hand-made
   // text (an end card, your own captions) still has the place to itself.
-  // Icons and big words hide the captions while they are up, but the captions stay under them,
-  // so deleting one brings its words back.
-  const busy = existing.filter((c) => c.role !== 'title' && c.role !== 'icon' && c.role !== 'big').map((c) => [c.start, c.start + c.duration]);
+  // Icons, big words and pages hide the captions while they are up (they show the words), but
+  // the captions stay under them, so deleting one brings its words back. The end card moves to
+  // the top while words are still said under it, so those words keep their captions too.
+  const busy = existing.filter((c) => !['title', 'icon', 'big', 'scene', 'cta'].includes(c.role)).map((c) => [c.start, c.start + c.duration]);
   const free = (a, b) => busy.every(([x, y]) => b <= x || a >= y);
   const out = [];
   for (const c of [...main].sort((a, b) => a.start - b.start)) {

@@ -182,6 +182,49 @@ function run(ctx, parts, x, y, align = 'center', gap = null) {
   return { width: total, left: align === 'center' ? x - total / 2 : align === 'right' ? x - total : x };
 }
 
+// Words in rows no wider than maxW (the words not said yet count too, so nothing moves as
+// they come in): [[part, ...], ...].
+function wrapParts(ctx, parts, maxW) {
+  const lines = [[]];
+  let w = 0;
+  for (const p of parts) {
+    ctx.font = p.font;
+    spaced(ctx, p.track || 0);
+    const pw = ctx.measureText(p.w).width;
+    const sp = ctx.measureText(' ').width;
+    const cur = lines[lines.length - 1];
+    if (cur.length && w + sp + pw > maxW) {
+      lines.push([p]);
+      w = pw;
+    } else {
+      w += (cur.length ? sp : 0) + pw;
+      cur.push(p);
+    }
+  }
+  return lines;
+}
+
+/**
+ * A list page's rows, each wrapped to maxW, at the largest size (of `size`, down to 60%) whose
+ * rows all fit between y0 and y1. rowsOf(size) gives each row's parts; returns
+ * [{ lines, y, size }] to draw.
+ */
+function fitRows(ctx, rowsOf, size, maxW, y0, y1, gap = 0.95) {
+  let out = null;
+  for (const k of [1, 0.88, 0.76, 0.66, 0.6]) {
+    const sz = Math.round(size * k);
+    let y = y0;
+    out = rowsOf(sz).map((parts) => {
+      const lines = wrapParts(ctx, parts, maxW);
+      const at = y;
+      y += sz * (lines.length * 1.18 + gap);
+      return { lines, y: at, size: sz };
+    });
+    if (y - sz * gap <= y1) break;
+  }
+  return out;
+}
+
 function fitSize(ctx, font, text, size, maxW, min) {
   ctx.font = font(size);
   const w = ctx.measureText(text).width;
@@ -657,14 +700,16 @@ const SCENES = {
     listPage(ctx, W, H, { it, t, base, words }) {
       SCENES.kinetic.statement(ctx, W, H, { it, t, base, words: [] });
       const items = [...(it.items || []), it.text];
-      const size = Math.round(base * 0.058);
-      items.forEach((s, k) => {
+      // Each line wraps inside the page's lines (it never runs past them).
+      const rows = fitRows(ctx, (size) => items.map((s, k) => {
         const cur = k === items.length - 1;
-        const r = cur ? clamp01(t / 0.3) : 1;
-        const y = H * 0.4 + k * size * 2.1;
-        run(ctx, [{ w: String(k + 1).padStart(2, '0'), font: `500 ${Math.round(size * 0.5)}px ${GEO}`, fill: '#8A8A8A', r, shadow: false }], W * 0.14, y, 'left');
         const ws = cur ? words : String(s).split(/\s+/).map((w) => ({ w, r: 1, small: isSmall(w) }));
-        run(ctx, ws.map((w) => ({ w: spokenCase(w.w), font: `${w.small ? 500 : 600} ${w.small ? Math.round(size * 0.6) : size}px ${GEO}`, fill: cur ? '#FFFFFF' : '#9A9A9A', r: w.r, rise: size * 0.3, shadow: false })), W * 0.24, y, 'left');
+        return ws.map((w) => ({ w: spokenCase(w.w), font: `${w.small ? 500 : 600} ${w.small ? Math.round(size * 0.6) : size}px ${GEO}`, fill: cur ? '#FFFFFF' : '#9A9A9A', r: w.r, rise: size * 0.3, shadow: false }));
+      }), Math.round(base * 0.058), W * 0.62, H * 0.4, H * 0.69, 0.92);
+      rows.forEach(({ lines, y, size }, k) => {
+        const r = k === items.length - 1 ? clamp01(t / 0.3) : 1;
+        run(ctx, [{ w: String(k + 1).padStart(2, '0'), font: `500 ${Math.round(size * 0.5)}px ${GEO}`, fill: '#8A8A8A', r, shadow: false }], W * 0.14, y, 'left');
+        lines.forEach((l, j) => run(ctx, l, W * 0.24, y + j * size * 1.18, 'left'));
       });
     },
   },
@@ -796,13 +841,15 @@ const SCENES = {
       paper(ctx, W, H, '#F6F6F6', '#E9E9E9');
       grid(ctx, W, H, W / 7, 'rgba(0,0,0,0.07)');
       const items = [...(it.items || []), it.text];
-      const size = Math.round(base * 0.06);
-      items.forEach((s, k) => {
+      const rows = fitRows(ctx, (size) => items.map((s, k) => {
         const cur = k === items.length - 1;
-        const y = H * 0.3 + k * size * 2.3;
-        run(ctx, [{ w: `${k + 1}`, font: `italic 700 ${Math.round(size * 1.6)}px ${DIDONE}`, fill: accent, r: cur ? clamp01(t / 0.25) : 1, shadow: false }], W * 0.12, y + size * 0.2, 'left');
         const ws = cur ? words : String(s).split(/\s+/).map((w) => ({ w, r: 1, small: isSmall(w) }));
-        run(ctx, ws.map((w) => ({ w: spokenCase(w.w), font: `${w.key ? 'italic 700' : '700'} ${size}px ${w.key ? DIDONE : GEO}`, fill: w.key ? accent : cur ? '#1C1C1C' : '#8A8A8A', r: w.r, rise: size * 0.25, shadow: false })), W * 0.24, y, 'left');
+        return ws.map((w) => ({ w: spokenCase(w.w), font: `${w.key ? 'italic 700' : '700'} ${size}px ${w.key ? DIDONE : GEO}`, fill: w.key ? accent : cur ? '#1C1C1C' : '#8A8A8A', r: w.r, rise: size * 0.25, shadow: false }));
+      }), Math.round(base * 0.06), W * 0.66, H * 0.3, H * 0.9, 1.12);
+      rows.forEach(({ lines, y, size }, k) => {
+        const cur = k === items.length - 1;
+        run(ctx, [{ w: `${k + 1}`, font: `italic 700 ${Math.round(size * 1.6)}px ${DIDONE}`, fill: accent, r: cur ? clamp01(t / 0.25) : 1, shadow: false }], W * 0.12, y + size * 0.2, 'left');
+        lines.forEach((l, j) => run(ctx, l, W * 0.24, y + j * size * 1.18, 'left'));
       });
     },
   },
@@ -827,7 +874,15 @@ const SCENES = {
         const cy = y0 + hEach * 0.48;
         run(ctx, [{ w: `${n - Math.min(3, n) + k + 1}.`, font: `800 ${num}px ${SANS}`, fill: ink, r: 1, shadow: false }], W / 2, cy, 'center');
         const ws = cur ? words : String(s).split(/\s+/).map((w) => ({ w, r: 1 }));
-        run(ctx, ws.map((w, j) => ({ w: w.w, font: `${j === 0 ? 700 : 400} ${small}px ${SANS}`, fill: ink, r: w.r, shadow: false })), W / 2, cy + small * 1.5, 'center');
+        // Wrapped to the page, smaller when it would not fit its block.
+        let sz = small;
+        let lines;
+        for (const k2 of [1, 0.85, 0.72, 0.6]) {
+          sz = Math.round(small * k2);
+          lines = wrapParts(ctx, ws.map((w, j) => ({ w: w.w, font: `${j === 0 ? 700 : 400} ${sz}px ${SANS}`, fill: ink, r: w.r, shadow: false })), W * 0.84);
+          if (sz * (1.5 + lines.length * 1.2) <= hEach * 0.5) break;
+        }
+        lines.forEach((l, j) => run(ctx, l, W / 2, cy + sz * 1.5 + j * sz * 1.2, 'center'));
       });
     },
     // Black: the line in the editorial type, middle of the page.
@@ -899,8 +954,9 @@ const SCENES = {
       ctx.beginPath();
       ctx.arc(x + base * 0.07, y + base * 0.08, base * 0.032, 0, Math.PI * 2);
       ctx.fill();
-      run(ctx, [{ w: it.head || 'Daily habits', font: `600 ${head}px ${SANS}`, fill: '#FFFFFF', r: 1, shadow: false }], x + base * 0.125, y + base * 0.07, 'left');
-      run(ctx, [{ w: `${items.length} today`, font: `500 ${Math.round(head * 0.6)}px ${SANS}`, fill: '#AFC0FF', r: 1, shadow: false }], x + base * 0.125, y + base * 0.11, 'left');
+      // A heading that fits any topic (not “Daily habits” over a fact about cardio).
+      run(ctx, [{ w: it.head || (it.scene === 'list' ? 'Checklist' : 'Key point'), font: `600 ${head}px ${SANS}`, fill: '#FFFFFF', r: 1, shadow: false }], x + base * 0.125, y + base * 0.07, 'left');
+      run(ctx, [{ w: `${items.length} ${items.length === 1 ? 'point' : 'points'}`, font: `500 ${Math.round(head * 0.6)}px ${SANS}`, fill: '#AFC0FF', r: 1, shadow: false }], x + base * 0.125, y + base * 0.11, 'left');
       const done = items.length - 1 + clamp01((t - 0.6) / 0.4);
       const pct = Math.round((done / items.length) * 100);
       ctx.strokeStyle = 'rgba(255,255,255,0.18)';
@@ -914,7 +970,15 @@ const SCENES = {
         const cy = y + base * 0.16 + row * (k + 0.5);
         const cur = k === items.length - 1;
         const label = cur ? words.map((q) => q.w).join(' ') : String(s);
-        run(ctx, [{ w: label.length > 30 ? `${label.slice(0, 29)}…` : label, font: `500 ${Math.round(base * 0.036)}px ${SANS}`, fill: '#E6EBFF', r: cur ? clamp01(t / 0.3) : 1, shadow: false }], x + base * 0.07, cy + base * 0.012, 'left');
+        // The whole line, wrapped to two rows (three, smaller, when it is long), never cut.
+        let sz = Math.round(base * 0.036);
+        let lines;
+        for (const k2 of [1, 0.85, 0.72, 0.6]) {
+          sz = Math.round(base * 0.036 * k2);
+          lines = wrapParts(ctx, label.split(/\s+/).filter(Boolean).map((q) => ({ w: q, font: `500 ${sz}px ${SANS}`, fill: '#E6EBFF', r: cur ? clamp01(t / 0.3) : 1, shadow: false })), w - base * 0.18);
+          if (lines.length <= (k2 < 0.7 ? 3 : 2)) break;
+        }
+        lines.forEach((l, j) => run(ctx, l, x + base * 0.07, cy + base * 0.012 + (j - (lines.length - 1) / 2) * sz * 1.18, 'left'));
         const tick = cur ? clamp01((t - 0.6) / 0.3) : 1;
         ctx.strokeStyle = 'rgba(255,255,255,0.4)';
         ctx.lineWidth = Math.max(1, base * 0.003);

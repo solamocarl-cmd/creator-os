@@ -13,6 +13,7 @@ import { hasClaudeKey, directEdit, directorFrameTimes } from '../ai-claude.js';
 import { findRetakes } from '../words.js';
 import { addLinkReference, PLATFORMS } from '../links.js';
 import { openTapper } from './tapper.js';
+import { recordFromPlayer, saveRecording } from './link-record.js';
 import { styleLibraryPanel, styleMatchBlock, copyStyleBlock } from './styles-ui.js';
 import { lookBlock, LOOK_V } from './ref-look-ui.js';
 
@@ -111,14 +112,14 @@ export async function renderReference(view) {
   view.append(
     h('header', { class: 'page-head' },
       h('div', null, h('p', { class: 'eyebrow' }, 'Reference Lab'), h('h1', null, 'Learn from a reference')),
-      h('p', { class: 'muted page-sub' }, 'Measures pacing and audio in your browser: shot lengths from frame differences, pauses and loud moments from the soundtrack. Measuring uses no AI and nothing is uploaded. Or paste a TikTok, Instagram or Facebook link and tap the cuts while it plays, with nothing to download. With your Anthropic key, Claude can also explain the edit from these measurements.')),
+      h('p', { class: 'muted page-sub' }, 'Measures pacing and audio in your browser: shot lengths from frame differences, pauses and loud moments from the soundtrack. Measuring uses no AI and nothing is uploaded. Or paste a TikTok, Instagram or Facebook link: record it from its player as it plays and the app copies its whole style, or tap the cuts for its pace. With your Anthropic key, Claude can also explain the edit from these measurements.')),
     h('section', { class: 'panel' },
       h('div', { class: 'row-2' },
         h('div', { class: 'stack-sm' },
           field('Reference video', refSel, 'A video whose pacing you want to learn from. It is only measured, never used in your edit.'),
           h('label', { class: 'btn btn-small', for: 'ref-upload' }, 'Upload a reference'), refUpload,
           h('div', { class: 'link-row' }, linkInput, linkBtn),
-          h('p', { class: 'muted small' }, 'No download needed: the video plays here in its own player and you tap each cut.')),
+          h('p', { class: 'muted small' }, 'No download needed: the video plays here in its own player. Record it as it plays to copy its whole style (Chrome or Edge on a computer), or tap each cut for its pace.')),
         h('div', { class: 'stack-sm' },
           field('Your original recording', srcSel, 'The footage you want to edit.'),
           h('label', { class: 'btn btn-small', for: 'src-upload' }, 'Upload a recording'), srcUpload)),
@@ -162,16 +163,47 @@ export async function renderReference(view) {
       state.refId = a.id;
       refSel.append(h('option', { value: a.id }, linkLabel(a)));
       refSel.value = a.id;
-      toast(`Added “${a.title}”. Play it and tap each cut.`);
-      const tapped = await openTapper(a);
-      if (tapped) a.durationSec = tapped.durationSec;
-      if (tapped && srcSel.value) await measure(false);
-      else if (tapped) await showRefOnly(a, tapped);
+      await copyLink(a);
     } catch (e) {
       toast(e.message, 'error', 7000);
     } finally {
       linkBtn.disabled = false;
     }
+  }
+  // A link: record it from its player, so everything is copied (its look, captions, graphics,
+  // sound), or tap its cuts for its pace only.
+  async function copyLink(a) {
+    const r = await recordFromPlayer(a);
+    if (r?.file) {
+      const bar = progressBar(0);
+      const msg = h('span', { class: 'muted small' }, 'Adding the recording…');
+      const row = h('div', { class: 'panel progress-panel' }, msg, bar);
+      results.prepend(row);
+      let v = null;
+      try {
+        v = await saveRecording(a, r, (_f, pct, m) => { bar.set(pct); msg.textContent = m || 'Adding the recording…'; });
+      } catch (e) {
+        toast(`Couldn’t add the recording: ${e.message}`, 'error', 8000);
+      } finally {
+        row.remove();
+      }
+      if (!v) return;
+      state.refId = v.id;
+      refSel.append(h('option', { value: v.id }, `${v.title} (recorded)`));
+      refSel.value = v.id;
+      toast(`Recorded “${v.title}”${r.sound ? '' : r.silent ? ' (no sound reached it: is this tab muted?)' : ' (without sound)'}. Reading it…`);
+      if (srcSel.value) await measure(false);
+      else {
+        const refA = await ensureAnalysis(v, false, 'Measure reference').catch((e) => (toast(e.message, 'error', 6000), null));
+        if (refA) await showRefOnly(v, refA);
+      }
+      return;
+    }
+    if (!r?.tap) return;
+    const tapped = await openTapper(a);
+    if (tapped) a.durationSec = tapped.durationSec;
+    if (tapped && srcSel.value) await measure(false);
+    else if (tapped) await showRefOnly(a, tapped);
   }
   linkBtn.addEventListener('click', addLink);
   linkInput.addEventListener('keydown', (e) => {
@@ -264,6 +296,7 @@ export async function renderReference(view) {
         h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title' }, `Reference profile · ${ref.title}`),
           isLink
             ? h('div', { class: 'actions-inline' },
+              h('button', { class: 'btn btn-small btn-primary', id: 'ref-record', onclick: () => copyLink(ref) }, 'Copy everything: record it'),
               h('button', { class: 'btn btn-small', id: 'ref-retap', onclick: () => retap(ref) }, 'Tap again'),
               h('a', { class: 'btn btn-small', href: ref.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${PLATFORMS[ref.platform]?.name || 'site'}`))
             : h('button', { class: 'btn btn-small', onclick: () => previewDialog(ref) }, 'Watch')),
@@ -278,7 +311,7 @@ export async function renderReference(view) {
         // A link with no cuts tapped is one long shot to the app: say so, don't match styles to it.
         untapped ? h('div', { class: 'callout-soft ref-untapped', id: 'ref-untapped' },
           h('p', null, h('strong', null, 'No cuts tapped yet, so nothing is copied from this link.'), ' A link is never downloaded: the app only knows the cuts you tap while it plays. Press ', h('strong', null, 'Tap again'), ' and tap each cut.'),
-          h('p', null, 'A link can’t show the app its captions, graphics, zooms, transitions or music. To copy all of that, for free: save the video to your phone (TikTok: Share → Save video), then drop the file on ', h('a', { href: '#make' }, 'Make a video → Copy a video you like'), '.')) : null,
+          h('p', null, 'To copy its captions, graphics, zooms, transitions, colour and music too, press ', h('strong', null, 'Copy everything: record it'), ' (Chrome or Edge on a computer), or save the video (TikTok: Share → Save video) and drop the file on ', h('a', { href: '#make' }, 'Make a video → Copy a video you like'), '.')) : null,
         lookEl,
         matchWrap,
         copyEl,

@@ -233,6 +233,50 @@ export async function buildSoundtrack(project, { sound = null, keep = null, onPr
   return { asset, mood, musicTitle, why, sfx: plan.sfx, voiceDb, timeline: tl };
 }
 
+/**
+ * The mood the soundtrack will be made in for 'auto' music: your brand look's music when it has
+ * one (fitness upbeat, life advice gentle, motivation cinematic), else the mood the blueprint
+ * heard in what you say. said: the words of the edit. Returns { mood, why }.
+ */
+export function autoMood(project, { said = '', mood = null, why = '' } = {}) {
+  const look = lookFor(project, { tracks: [{ id: 'captions', clips: [{ text: said }] }] }, project?.look);
+  const kind = KIND_MOOD[look.captionStyle] ? look.captionStyle : null;
+  if (kind) {
+    const label = MOODS.find((m) => m.id === KIND_MOOD[kind]).label;
+    const name = Object.fromEntries(BRAND_KINDS)[kind].toLowerCase();
+    return { mood: KIND_MOOD[kind], why: `${label} music, to go with your ${name} look.` };
+  }
+  const t = mood ? null : themeFor({ goal: project?.goal?.id || null, text: said, brief: project?.notes || '' });
+  return { mood: mood || t.mood, why: why || t?.why || '' };
+}
+
+const previews = new Map();
+/**
+ * Music to listen to before it's on the timeline: the same piece the soundtrack is made from
+ * (same mood, same seed, the video's length), without your voice and sound effects. music:
+ * a mood id, or 'asset:<id>' for a track from your library. Returns an object URL.
+ */
+export async function previewMusic(project, music, totalSec) {
+  if (String(music).startsWith('asset:')) {
+    const a = await get('assets', music.slice(6));
+    const rec = a?.blobId ? await get('blobs', a.blobId) : null;
+    if (!rec?.blob) throw new Error('That music file is no longer in this browser.');
+    return URL.createObjectURL(rec.blob);
+  }
+  const mood = MOODS.some((m) => m.id === music) ? music : 'chill';
+  const sec = Math.max(6, Math.min(180, Math.round(totalSec || 30)));
+  const key = `${project.id}:${mood}:${sec}`;
+  if (!previews.has(key)) {
+    previews.set(key, runWorker({ totalSec: sec, mood, seed: hashSeed(`${project.id}:${mood}`), music: null, speech: [], sfx: [], drop: null, musicVolume: 0.9, voiceDb: -16 })
+      .then((out) => URL.createObjectURL(new Blob([out.wav], { type: 'audio/wav' })))
+      .catch((e) => {
+        previews.delete(key);
+        throw e;
+      }));
+  }
+  return previews.get(key);
+}
+
 // The project's soundtrack clip, if it has one.
 export function soundtrackClip(tl) {
   return getTrack(tl, 'audio').clips.find((c) => c.soundtrack) || null;

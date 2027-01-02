@@ -45,6 +45,7 @@ export function assetMetaLine(a) {
   if (blackPicture(a)) bits.push(`${codecName(a.codec)}: black picture in this browser`);
   else if (a.convertedFrom) bits.push(`converted from ${codecName(a.convertedFrom.codec)}`);
   bits.push(fmtBytes(a.size));
+  if (a.recordedFromPlayer) bits.push(`recorded from the ${PLATFORMS[a.platform]?.name || 'web'} player${a.recordedSound ? '' : ', no sound'}`);
   return bits.join(' · ');
 }
 

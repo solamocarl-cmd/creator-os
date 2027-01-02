@@ -229,8 +229,17 @@ function setupDropAnywhere() {
     try {
       const asset = await (await links()).addLinkReference(text);
       state.refId = asset.id;
-      const a = await openTapper(asset);
-      toast(a ? `Saved “${asset.title}” as a reference: ${a.shotCount} shots.` : `Added “${asset.title}”. Tap its cuts any time in the Reference Lab.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
+      // Recorded from its player, it is read like a dropped video; or its cuts are tapped.
+      const { recordFromPlayer, saveRecording } = await import('./screens/link-record.js');
+      const r = await recordFromPlayer(asset);
+      if (r?.file) {
+        const v = await saveRecording(asset, r).catch((e) => { throw new Error(`Couldn’t add the recording: ${e.message}`); });
+        state.refId = v.id;
+        toast(`Recorded “${asset.title}” as a reference. Open the Reference Lab to read its style.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
+        return;
+      }
+      const a = r?.tap ? await openTapper(asset) : null;
+      toast(a ? `Saved “${asset.title}” as a reference: ${a.shotCount} shots.` : `Added “${asset.title}”. Record it or tap its cuts any time in the Reference Lab.`, 'ok', 8000, { label: 'Open Reference Lab', run: () => state.go('reference') });
     } catch (err) {
       toast(err.message, 'error', 7000);
     }

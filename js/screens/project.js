@@ -17,7 +17,8 @@ import {
   TRACKS, trackInfo, withAllTracks, getTrack, findClip, clipEnd, sourceDuration, timelineDuration, rippleMain, convertTimelineRate, checkTimeline, sortTrack, removeMainClip,
 } from '../timeline.js';
 import { DIRECTIONS, suggestionsToTimeline } from '../blueprint.js';
-import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale } from '../soundtrack-build.js';
+import { buildSoundtrack, soundOf, freshSoundtrack, soundtrackStale, autoMood } from '../soundtrack-build.js';
+import { clipPreview, musicPreview } from './blueprint-preview.js';
 import { MOODS, themeFor } from '../soundtrack.js';
 import { CAPTION_STYLES, ACCENTS, lookOf, lookFor, captionKeys, KIND_MOOD, CAPTION_FONTS, CAPTION_INKS, cleanCaptionStyle, captionPlace, CAPTION_X_RANGE, CAPTION_Y_RANGE, CAPTION_SIZE_RANGE, TRANSITIONS } from '../look.js';
 import { TimelinePlayer } from '../preview.js';
@@ -63,6 +64,35 @@ function assetOptions(assets, track) {
   const order = track === 'main' ? ['source', 'broll', 'reference', 'music'] : track === 'broll' ? ['broll', 'source', 'reference', 'music'] : ['music', 'source', 'broll', 'reference'];
   list.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
   return [['', track === 'main' ? 'Choose footage' : 'No footage yet'], ...list.map((a) => [a.id, `${a.title}${a.role === 'reference' ? ' (reference, analysis only)' : ''}`])];
+}
+
+// Footage choices for a cutaway: the clips that fit what is said first (best first, with how
+// well they match), then the rest of the library.
+function matchOptions(assets, alts, track, picked = null) {
+  const ids = new Set(alts.map((x) => x.assetId));
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  const rest = assetOptions(assets, track).filter(([id]) => id && !ids.has(id));
+  return [
+    ['', 'No footage'],
+    ...alts.map((x, i) => [x.assetId, `${i === 0 ? '★ Best match' : 'Also fits'}: ${byId.get(x.assetId).title} (${Math.round(x.score * 100)})${i > 0 && x.assetId === picked ? ' · picked for variety' : ''}`]),
+    ...rest.map(([id, label]) => [id, `Other: ${label}`]),
+  ];
+}
+
+function matchLine(s, a, amap) {
+  const best = s.alts[0];
+  const others = s.alts.filter((x) => x.assetId !== a.id && amap.get(x.assetId)).slice(0, 2).map((x) => `“${amap.get(x.assetId).title}” ${Math.round(x.score * 100)}`);
+  const chosen = s.alts.find((x) => x.assetId === a.id);
+  const why = best.assetId === a.id ? 'Best match'
+    : s.varied === best.assetId && s.status === 'pending' ? `Picked so “${amap.get(best.assetId)?.title}” (the best match, ${Math.round(best.score * 100)}) isn't shown twice in a row`
+      : chosen ? 'Your pick' : 'Your pick (not matched)';
+  return `${why} for “${s.said || 'what you say here'}”${chosen ? ` (${Math.round(chosen.score * 100)})` : ''}.${others.length ? ` Also fits: ${others.join(', ')}.` : ''} Choose another under Edit.`;
+}
+
+// What is said in a blueprint (its opening line, message and topic), for the music mood.
+function saidText(bp) {
+  const sm = bp?.summary || {};
+  return [sm.hook?.text, sm.focus?.message?.text, ...(sm.focus?.about || [])].filter(Boolean).join(' ');
 }
 
 export async function renderProject(view, { rerender }) {
@@ -316,12 +346,18 @@ async function blueprintTab(body, project, { show }) {
       trackSel.addEventListener('change', () => edit(s, { track: trackSel.value }));
       rows.push(field('Track', trackSel));
       if (info.media) {
-        const assetSel = select(assetOptions(assets, s.track), s.assetId || '', { disabled: ro, 'aria-label': 'Footage' });
+        const alts = (s.alts || []).filter((x) => amap.get(x.assetId)?.blobId);
+        const assetSel = select(alts.length ? matchOptions(assets, alts, s.track, s.varied ? s.assetId : null) : assetOptions(assets, s.track), s.assetId || '', { disabled: ro, 'aria-label': 'Footage' });
         assetSel.addEventListener('change', () => {
           const na = amap.get(assetSel.value);
           if (!na) return edit(s, { assetId: null });
-          const len = Math.min(secondsToFrames(framesToSeconds(s.duration, project.rate), na.rate), secondsToFrames(na.durationSec, na.rate, 'floor'));
-          edit(s, { assetId: na.id, srcIn: 0, srcOut: Math.max(1, len), duration: sourceDuration(0, Math.max(1, len), na.rate, project.rate) });
+          const lenSec = Math.min(framesToSeconds(s.duration, project.rate), na.durationSec);
+          // A clip that fits what is said starts at its best moment, else at the start.
+          const alt = alts.find((x) => x.assetId === na.id);
+          const from = alt ? Math.max(0, Math.min(na.durationSec - lenSec, alt.sec - lenSec / 2)) : 0;
+          const srcIn = secondsToFrames(from, na.rate);
+          const srcOut = Math.max(srcIn + 1, Math.min(secondsToFrames(from + lenSec, na.rate), secondsToFrames(na.durationSec, na.rate, 'floor')));
+          edit(s, { assetId: na.id, srcIn, srcOut, duration: sourceDuration(srcIn, srcOut, na.rate, project.rate), ...(s.track === 'broll' ? { title: `B-roll: ${na.title}` } : {}) });
         });
         rows.push(field('Footage', assetSel));
         if (a) {
@@ -362,7 +398,17 @@ async function blueprintTab(body, project, { show }) {
         h('div', { class: 'sugg-text' },
           s.instruction ? h('p', null, s.instruction) : null,
           h('p', { class: 'muted small' }, h('strong', null, 'Why: '), s.rationale),
-          s.track ? h('p', { class: 'mono small muted' }, `${formatTimecode(s.start, project.rate)} → ${formatTimecode(s.start + s.duration, project.rate)} · ${s.duration} frames${a ? ` · ${a.title}` : ''}`) : null)),
+          s.track ? h('p', { class: 'mono small muted' }, `${formatTimecode(s.start, project.rate)} → ${formatTimecode(s.start + s.duration, project.rate)} · ${s.duration} frames${a ? ` · ${a.title}` : ''}`) : null,
+          s.track === 'broll' && s.alts?.length > 1 && a ? h('p', { class: 'small muted' }, matchLine(s, a, amap)) : null,
+          a?.blobId && s.srcIn != null ? clipPreview(a, s.srcIn, s.srcOut, { label: s.track === 'main' ? 'Preview this shot' : s.track === 'broll' ? 'Preview this clip' : 'Preview' }) : null,
+          s.action === 'soundtrack' ? musicPreview(s, {
+            project,
+            auto: autoMood(project, { said: saidText(current), mood: s.mood || null }),
+            library: assets.filter((x) => x.role === 'music' && x.blobId && !x.generated),
+            totalSec: current.summary?.totalSec || 30,
+            disabled: ro,
+            onChange: (music) => edit(s, { music }),
+          }) : null)),
       s.track ? h('details', { class: 'sugg-edit' }, h('summary', null, 'Edit'), h('div', { class: 'form' }, rows)) : null,
       decidable(s) && !ro ? h('div', { class: 'sugg-actions' },
         h('button', { class: `btn btn-small ${s.status === 'approved' || s.status === 'modified' ? 'btn-on' : ''}`, 'aria-pressed': String(s.status === 'approved' || s.status === 'modified'), onclick: () => decide(s, 'approved') }, 'Approve'),
@@ -436,7 +482,10 @@ async function blueprintTab(body, project, { show }) {
       let made = '';
       if (st) {
         try {
-          const r = await buildSoundtrack(await get('projects', project.id), { sound: { music: st.music || 'auto', sfx: st.sfx !== false } });
+          // 'auto': the mood you listened to in the blueprint, not a new guess.
+          const p = await get('projects', project.id);
+          const keep = (st.music || 'auto') === 'auto' ? autoMood(p, { said: saidText(current), mood: st.mood || null }) : null;
+          const r = await buildSoundtrack(p, { sound: { music: st.music || 'auto', sfx: st.sfx !== false }, keep });
           if (r.timeline) next = r.timeline;
           made = r.none ? '' : ', with its soundtrack';
         } catch (e) {

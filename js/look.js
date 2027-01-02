@@ -435,7 +435,7 @@ export function emojiPop(it, t) {
 
 // One word at a time means one line at a time: when the next line starts while the last is
 // still fading out, only the new one shows (never a second word stacked above).
-function shownItems(items, L) {
+export function shownItems(items, L) {
   let all = items || [];
   // While a page is up, it says the words: the captions (and the app's other graphics) wait.
   if (all.some((it) => it.role === 'scene' && sceneAlpha(it) > 0.05)) {
@@ -627,6 +627,7 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
   const shown = shownItems(items, L);
   const ordered = [...shown.filter((it) => it.role === 'transition'), ...shown.filter((it) => it.role === 'chapter'), ...shown.filter((it) => it.role !== 'chapter' && it.role !== 'transition')];
   const cardUp = shown.some((it) => it.role === 'chapter' && chapterAlpha(it) > 0.05);
+  const capsUp = shown.some((it) => (it.role || 'caption') === 'caption' && String(it.text || '').trim());
   // The designer styles' frame on the picture (a vignette, a rounded card on black, a halo).
   drawFrame(ctx, W, H, L);
   // Cinematic stack: the bottom of the picture fades to black under the words, like a film.
@@ -677,7 +678,8 @@ export function drawOverlays(ctx, W, H, items, look = DEFAULT_LOOK) {
       const mc = motion(role, role === 'title' && L.titleLook === 'headline' ? 'headline' : L.captionStyle, t, dur);
       if (mc.alpha <= 0.001) continue;
       ctx.globalAlpha = mc.alpha;
-      drawCard(ctx, W, H, it.text, role, mc, L, base);
+      // The end card goes to the top while a caption is up, so the words said under it show.
+      drawCard(ctx, W, H, it.text, role, role === 'cta' && capsUp ? { ...mc, top: true } : mc, L, base);
       continue;
     }
     // While a chapter card darkens the top half, captions sit below it, not on it.
@@ -1665,7 +1667,7 @@ function drawCard(ctx, W, H, text, role, m, L, base) {
   const boxW = width + padX * 2;
   const boxH = lines.length * lineH + padY * 2 - (lineH - size);
   // The title sits a little lower when your @handle tag is above it.
-  const cy = (title ? H * (String(L.handle || '').trim() ? 0.24 : 0.2) : H * 0.84) + m.dy * H;
+  const cy = (title || m.top ? H * (String(L.handle || '').trim() ? 0.24 : 0.2) : H * 0.84) + m.dy * H;
   ctx.save();
   ctx.translate(W / 2, cy);
   ctx.scale(m.scale, m.scale);

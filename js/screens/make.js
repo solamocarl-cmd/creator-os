@@ -136,7 +136,10 @@ export async function renderMake(view) {
   const copyStatus = h('p', { class: 'small muted', 'aria-live': 'polite', id: 'make-copy-status' });
   const copyBtn = h('button', { type: 'button', class: 'make-copy', id: 'make-copy' },
     h('strong', null, 'Copy a video you like'),
-    h('span', { class: 'small muted' }, 'Drop a TikTok or Reel you saved. The app copies its pace, captions, graphics, zooms, transitions, colour, music and feel. Free: it reads the video on this device.'));
+    h('span', { class: 'small muted' }, 'Drop a TikTok or Reel you saved, or paste its link below. The app copies its format, pace, captions, graphics, zooms, transitions, colour, music, sound effects and feel. Free: it reads the video on this device.'));
+  const linkInput = h('input', { type: 'url', id: 'make-copy-link', inputmode: 'url', autocomplete: 'off', placeholder: 'Or paste its TikTok, Instagram or Facebook link', 'aria-label': 'Link to the video you like' });
+  const linkAdd = h('button', { type: 'button', class: 'btn btn-small', id: 'make-copy-link-go' }, 'Copy from link');
+  const linkRow = h('div', { class: 'link-row make-copy-link' }, linkInput, linkAdd);
   // Make it yours: your brand on the copied look, and what you want different.
   const keepBrand = h('input', { type: 'checkbox', id: 'make-keep-brand' });
   const wishBox = h('input', { type: 'text', id: 'make-wish', maxlength: 200, placeholder: 'e.g. captions bigger, no music, warmer, more graphics', 'aria-label': 'What to change from the video you copy', autocomplete: 'off' });
@@ -153,7 +156,7 @@ export async function renderMake(view) {
   const step2 = h('section', { class: 'panel make-step', id: 'make-step-look' },
     h('h2', { class: 'make-step-title' }, h('span', { class: 'make-num' }, '2'), 'Pick a look'),
     tplBox, suggestNote, suggestRow,
-    tplLink, copyBtn, copyMine, refInput, copyStatus, mineRow,
+    tplLink, copyBtn, linkRow, copyMine, refInput, copyStatus, mineRow,
     h('div', { class: 'actions' }, allBtn), allRow);
 
   // 3. Length and go.
@@ -345,13 +348,14 @@ export async function renderMake(view) {
   }
 
   // Copy a video you like: measure it, read its colour, save it as a look of yours.
-  async function copyVideo(files) {
-    const f = [...(files || [])].find(isVideoFile) || files?.[0];
-    if (!f) return;
+  // files: the video dropped in; or added: a reference already added (recorded from a link).
+  async function copyVideo(files, added = null) {
+    const f = added ? null : [...(files || [])].find(isVideoFile) || files?.[0];
+    if (!f && !added) return;
     copyBtn.disabled = true;
     try {
       copyStatus.textContent = 'Adding the video you like…';
-      const [ref] = await importFiles([f], 'reference', null, (file, pct, m) => (copyStatus.textContent = `${m || 'Adding'} (${Math.round(pct)}%)`));
+      const [ref] = added ? [added] : await importFiles([f], 'reference', null, (file, pct, m) => (copyStatus.textContent = `${m || 'Adding'} (${Math.round(pct)}%)`));
       if (!ref) throw new Error('That video could not be added.');
       copyStatus.textContent = 'Measuring its cuts, pace and sound…';
       const analysis = (await get('analyses', ref.id)) || (await analyzeAsset(ref, (p, m) => (copyStatus.textContent = `${m} (${Math.round(p)}%)`)));
@@ -535,6 +539,55 @@ export async function renderMake(view) {
   // Wiring.
   drop.addEventListener('click', async () => addVideo(await pickFiles({ accept: 'video/*', multiple: false }), 'file'));
   copyBtn.addEventListener('click', async () => copyVideo(await pickFiles({ accept: 'video/*', multiple: false })));
+  // Or its link: recorded from the platform's player as it plays, then copied the same way.
+  async function copyLink() {
+    const raw = linkInput.value.trim();
+    if (!raw) {
+      linkInput.focus();
+      toast('Paste a link first. In the app, tap Share → Copy link.', 'error');
+      return;
+    }
+    linkAdd.disabled = true;
+    try {
+      const { addLinkReference } = await import('../links.js');
+      const { recordFromPlayer, saveRecording } = await import('./link-record.js');
+      const link = await addLinkReference(raw);
+      linkInput.value = '';
+      const r = await recordFromPlayer(link);
+      if (r?.file) {
+        copyStatus.textContent = 'Adding the recording…';
+        const v = await saveRecording(link, r, (_f, pct, m) => (copyStatus.textContent = `${m || 'Adding the recording'} (${Math.round(pct)}%)`));
+        if (v) await copyVideo(null, v);
+        if (v && !r.sound) copyStatus.textContent += r.silent ? ' (No sound reached the recording: is this tab muted? Its music and sound effects weren’t copied; unmute the tab and record it again to copy them.)' : ' (Recorded without sound, so its music and sound effects weren’t copied.)';
+      } else if (r?.tap) {
+        const { openTapper } = await import('./tapper.js');
+        const a = await openTapper(link);
+        if (a) {
+          const style = styleFromReference(a, { from: link.title });
+          const list = await myStyles();
+          await saveMyStyles([...list.filter((x) => x.name !== style.name), style], `My style: ${style.name}`);
+          mine = (await myStyles()).map(lookFromCopied);
+          lookId = `mine:${style.id}`;
+          await setMeta('makeLook', lookId);
+          copyStatus.textContent = `Copied its pace from your taps: ${style.what} Record it, or drop the saved video, to copy its captions, graphics and sound too.`;
+          paintLooks();
+          paintGo();
+        }
+      }
+    } catch (e) {
+      copyStatus.textContent = `Couldn’t copy that link: ${e.message}`;
+      toast(copyStatus.textContent, 'error', 7000);
+    } finally {
+      linkAdd.disabled = false;
+    }
+  }
+  linkAdd.addEventListener('click', copyLink);
+  linkInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      copyLink();
+    }
+  });
   recBtn.addEventListener('click', async () => addVideo([await openRecorder({ title: tplOf(lookId)?.name || 'My video', script: templateScript(tplOf(lookId)) })].filter(Boolean), 'record'));
   for (const [zone, fn] of [[step1, addVideo], [copyBtn, copyVideo]]) {
     zone.addEventListener('dragover', (e) => {

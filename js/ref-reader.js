@@ -58,6 +58,8 @@ async function appLineHeights(width, height) {
 }
 
 async function monoAudio(asset, maxSec = 90) {
+  // Recorded from a player without its sound: there is nothing to hear.
+  if (asset?.recordedFromPlayer && !asset.recordedSound) return null;
   const rec = asset?.blobId ? await get('blobs', asset.blobId) : null;
   if (!rec?.blob || rec.blob.size > 400e6) return null;
   try {

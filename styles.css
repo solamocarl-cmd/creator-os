@@ -453,6 +453,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .sugg-main > :only-child { grid-column: 1 / -1; }
 .sugg-thumb { width: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: #000; }
 .sugg-text { display: grid; gap: 4px; min-width: 0; }
+.sugg-preview, .sugg-music { display: grid; gap: 6px; margin-top: 4px; justify-items: start; }
+.sugg-video { width: 100%; max-width: 240px; max-height: 320px; border-radius: 6px; background: #000; }
+.sugg-audio { width: 100%; max-width: 360px; }
+.sugg-music .row-2 { width: 100%; align-items: center; }
+.sugg-music select { min-width: 0; }
 .sugg-edit summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 0.9rem; }
 .sugg-edit .form { margin-top: 10px; }
 .sugg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1323,3 +1328,6 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 6px; border
 .look-proof { margin: 0; flex: 0 0 auto; }
 .look-proof-frame { display: block; height: 220px; width: auto; border-radius: 8px; }
 @media (max-width: 600px) { .look-row { grid-template-columns: 1.4rem 1fr; } .look-row > .small { grid-column: 2; } .look-proof-frame { height: 180px; } }
+.make-copy-link { margin-top: 6px; }
+.rec-steps { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.rec .tapper-frame { max-height: 78vh; isolation: isolate; } /* its own stacking context: needed to record just the player */

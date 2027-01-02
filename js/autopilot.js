@@ -274,7 +274,8 @@ async function finishInStyle(proj, tl, assets, transcripts, { useClaude = false,
   // The reference's transitions on the cuts (a flash, a dip to black), as often as it has them.
   if (style.recipe.transitions?.kind) out = addTransitions(out, style.recipe.transitions, proj.rate);
   // A designer style's full-screen pages (a list, a question, a chart…), from what you say.
-  if (style.recipe.scenes && heard.length >= 6) out = addScenes(out, heard, proj.rate).timeline;
+  // (From the words as they are now: the style's fixes above can tighten the cut.)
+  if (style.recipe.scenes && heard.length >= 6) out = addScenes(out, spokenWords(out, proj.rate, assets, transcripts), proj.rate).timeline;
   await put('projects', { ...(await get('projects', proj.id)), look: { ...look, ...(patch || {}) }, headlines });
   return { timeline: out, style, headlines };
 }

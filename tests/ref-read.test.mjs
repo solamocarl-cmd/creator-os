@@ -196,6 +196,51 @@ test('reader: the whole reference becomes a copied style', () => {
   const st = styleFromSpec(base, spec);
   assert.equal(st.watchedBy, 'app');
   assert.ok(Math.abs(st.recipe.look.captionY - (0.78 - 0.66)) < 0.03, 'the exact place, not the nearest name');
-  assert.equal(st.recipe.music, false);
+  // No sound was read (a recording made without it): its music is unknown, so your own
+  // music choice stays rather than being turned off.
+  assert.equal(spec.sound.music, 'unknown');
+  assert.notEqual(st.recipe.music, false);
   assert.equal(st.template, 'fit-myth');
+  // Sound that is there but silent: no music.
+  const quiet = readReference({ frames, analysis: { durationSec: 5, cutsPerMin: 24, cuts: [] }, appLineH: 18 / H, audio: { samples: new Float32Array(22050 * 5), rate: 22050 } });
+  assert.equal(styleFromSpec(base, quiet).recipe.music, false);
+});
+
+test('reader: a weaker, unrelated rhythm near double time doesn’t change the tempo', () => {
+  // A beat at 80 a minute, and quieter hits at 154 (not the beat doubled): still 80.
+  const rate = 22050;
+  const sec = 20;
+  const s = new Float32Array(rate * sec);
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+  for (let i = 0; i < s.length; i++) s[i] = rnd() * 0.02;
+  const click = (t, a) => {
+    const i0 = Math.round(t * rate);
+    for (let i = 0; i < rate * 0.03; i++) if (i0 + i < s.length) s[i0 + i] += a * Math.exp(-i / (rate * 0.008)) * Math.sin(i * 0.3);
+  };
+  for (let t = 0; t < sec; t += 60 / 80) click(t, 0.5);
+  for (let t = 0.11; t < sec; t += 60 / 154) click(t, 0.5 * 0.25);
+  const r = soundOf(s, rate, []);
+  assert.equal(r.hasMusic, true);
+  assert.equal(r.bpm, 80);
+});
+
+test('reader: the tempo is the same wherever the recording starts', () => {
+  // A file and a recording of it start a few ms apart: the same song, the same tempo. (This
+  // song read 80 or 143 depending on the start before the tempo was read at sub-steps.)
+  const rate = 22050;
+  const sec = 16;
+  const s = new Float32Array(rate * sec + rate);
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+  for (let i = 0; i < s.length; i++) s[i] = rnd() * 0.03;
+  const hit = (t, a) => {
+    const i0 = Math.round(t * rate);
+    for (let i = 0; i < rate * 0.06; i++) if (i0 + i < s.length) s[i0 + i] += a * Math.exp(-i / (rate * 0.004)) * Math.sin(i * 0.2);
+  };
+  for (let t = 0.05; t < sec + 1; t += 60 / 80) hit(t, 0.5);
+  for (let t = 0.17; t < sec + 1; t += 60 / 144) hit(t, 0.25);
+  const got = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((ms) => soundOf(s.subarray(Math.round((rate * ms) / 1000)), rate, []).bpm));
+  assert.equal(got.size, 1, `one tempo, not ${[...got].join(', ')}`);
+  assert.equal([...got][0], 80);
 });

@@ -643,33 +643,57 @@ export function soundOf(samples, rate, cuts = []) {
   const hasMusic = p10 > -52 && p90 - p10 < 22;
   const loud = [...hf].filter((_, k) => db[k] > p90 - 20);
   const bright = median(loud) || 0;
-  // Tempo: how the level's rises repeat (60 to 180 beats a minute).
+  // Tempo: how the level's rises repeat (60 to 180 beats a minute). The level is measured over
+  // 40 ms every 10 ms, its rises smoothed, and read at four sub-steps and added together: the
+  // same song then reads the same tempo wherever the recording happens to start (a file and a
+  // recording of it can start a few ms apart, and 10 ms blocks alone read 80 or 140 from that).
   let bpm = null;
   let beat = 0;
   if (hasMusic) {
-    const on = new Float32Array(n);
-    for (let k = 1; k < n; k++) on[k] = Math.max(0, db[k] - db[k - 1]);
-    const mean = on.reduce((s, v) => s + v, 0) / n;
-    let best = 0;
-    let bestLag = 0;
-    const score = [];
-    for (let lag = Math.round(6000 / 180); lag <= Math.round(6000 / 60); lag++) {
-      let s = 0;
-      for (let k = lag; k < n; k++) s += (on[k] - mean) * (on[k - lag] - mean);
-      score.push(s);
-      if (s > best) {
-        best = s;
-        bestLag = lag;
+    const sq = new Float64Array(samples.length + 1);
+    for (let i = 0; i < samples.length; i++) sq[i + 1] = sq[i] + samples[i] * samples[i];
+    const w = Math.round(rate * 0.04);
+    const step = rate * 0.01;
+    const lag0 = Math.round(6000 / 180);
+    const lag1 = Math.round(6000 / 60);
+    const score = new Array(lag1 - lag0 + 1).fill(0);
+    for (const ph of [0, 0.25, 0.5, 0.75]) {
+      const m = Math.floor((samples.length - w - ph * step) / step);
+      if (m < lag1 + 3) continue;
+      const lv = new Float32Array(m);
+      for (let k = 0; k < m; k++) {
+        const i0 = Math.round(ph * step + k * step);
+        const e = (sq[i0 + w] - sq[i0]) / w;
+        lv[k] = e > 0 ? 10 * Math.log10(e) : -120;
+      }
+      const rise = new Float32Array(m);
+      for (let k = 1; k < m; k++) rise[k] = Math.max(0, lv[k] - lv[k - 1]);
+      const on = new Float32Array(m);
+      for (let k = 1; k < m - 1; k++) on[k] = (rise[k - 1] + 2 * rise[k] + rise[k + 1]) / 4;
+      const mean = on.reduce((t, v) => t + v, 0) / m;
+      for (let lag = lag0; lag <= lag1; lag++) {
+        let x = 0;
+        for (let k = lag; k < m; k++) x += (on[k] - mean) * (on[k - lag] - mean);
+        score[lag - lag0] += x;
       }
     }
+    let best = 0;
+    let bestLag = 0;
+    score.forEach((v, i) => {
+      if (v > best) {
+        best = v;
+        bestLag = lag0 + i;
+      }
+    });
     const avg = score.reduce((s, v) => s + Math.max(0, v), 0) / score.length;
     beat = avg > 0 ? best / avg : 0;
     // The beat, not a slower multiple of it (half time): while half the period still repeats
     // strongly, take it.
-    const lag0 = Math.round(6000 / 180);
     const at = (lag) => score[lag - lag0] ?? -Infinity;
-    const peakNear = (lag) => [lag - 1, lag, lag + 1].reduce((a, b) => (at(b) > at(a) ? b : a));
-    for (let half = peakNear(Math.round(bestLag / 2)); half >= lag0 && at(half) >= best * 0.5; half = peakNear(Math.round(half / 2))) {
+    // It must be the beat doubled (its period half of this one's, within a step), not another
+    // rhythm that happens to be near: that one decides nothing.
+    const halfOf = (lag) => [Math.floor(lag / 2), Math.ceil(lag / 2)].reduce((a, b) => (at(b) > at(a) ? b : a));
+    for (let half = halfOf(bestLag); half >= lag0 && Math.abs(half * 2 - bestLag) <= 1 && at(half) >= best * 0.5; half = halfOf(half)) {
       bestLag = half;
       if (half / 2 < lag0) break;
     }
@@ -714,7 +738,7 @@ export function soundOf(samples, rate, cuts = []) {
 export function emotionOf({ cutsPerMin = 0, sound = {} }) {
   if (cutsPerMin >= 30 || (sound.bpm && sound.bpm >= 125 && sound.hasMusic)) return 'hype';
   if (sound.music === 'tension' || (sound.dynamics > 9 && cutsPerMin >= 18)) return 'intense';
-  if (cutsPerMin < 10 && (!sound.hasMusic || ['gentle', 'chill', 'cinematic'].includes(sound.music))) return 'calm';
+  if (cutsPerMin < 10 && ((!sound.hasMusic && sound.hasMusic !== null) || ['gentle', 'chill', 'cinematic'].includes(sound.music))) return 'calm';
   return 'warm';
 }
 
@@ -912,7 +936,9 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
   const picture = pictureOf(frames);
   const cutaways = cutawaysOf(frames, analysis.shots || []);
   const design = designOf(frames);
-  const sound = audio ? soundOf(audio.samples, audio.rate, analysis.cuts || []) : { music: 'none', hasMusic: false, soundEffects: false, evidence: 'no sound read' };
+  // No sound to read (a recording made without its sound): its music is unknown, not “none”,
+  // so a copy keeps your own music choice instead of turning music off.
+  const sound = audio ? soundOf(audio.samples, audio.rate, analysis.cuts || []) : { music: 'unknown', hasMusic: null, soundEffects: false, evidence: 'no sound read' };
   const emotion = emotionOf({ cutsPerMin: analysis.cutsPerMin || 0, sound });
   const tpl = transcript ? templateFromWords(transcript) : null;
   const events = text.bigWords + popups + cards;
@@ -937,7 +963,7 @@ export function readReference({ frames, cutPairs = [], shotPairs = [], cutThumbs
     design.accent ? `${design.accent} words and shapes` : '',
     design.pages >= 0.12 ? 'full-screen pages' : '',
     design.card >= 0.25 ? 'the video in a rounded card' : '',
-    sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : 'no music',
+    sound.hasMusic ? `${sound.music} music${sound.bpm ? ` (${sound.bpm} bpm)` : ''}` : sound.hasMusic === null ? '' : 'no music',
     sound.soundEffects ? 'sound effects on the cuts' : '',
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   return {
